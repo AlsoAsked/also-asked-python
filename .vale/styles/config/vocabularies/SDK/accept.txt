@@ -1,0 +1,7 @@
+httpx2
+asyncio
+Django
+Flask
+FastAPI
+Celery
+uv
