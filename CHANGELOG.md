@@ -10,3 +10,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - The conformance contract, pinned as the `conformance` submodule, and its shared checks: typos, rumdl, Vale,
   Biome, tombi and the shared-block drift check.
+- The signature-only stub of the v1 public API: `AlsoAskedClient`, `AsyncAlsoAskedClient`, the models, the error
+  classes, the enums and the generated `Language` and `Region` constants, `verify_webhook` and the
+  `alsoasked.testing` module. Every call raises `NotImplementedError`; nothing is published.
+- The lint, type and docstring gates of the plan (ruff, mypy, basedpyright, pydoclint and the `--verifytypes`
+  gate), the tests, and the names check against the contract.
