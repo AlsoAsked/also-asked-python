@@ -1,0 +1,13 @@
+.venv/
+.cache/
+__pycache__/
+dist/
+.coverage
+.mypy_cache/
+.ruff_cache/
+.rumdl_cache/
+.pytest_cache/
+.vale/styles/*
+!.vale/styles/config/
+.vale/styles/config/*
+!.vale/styles/config/vocabularies/

@@ -5,3 +5,8 @@ All notable changes to this project are documented in this file. The format is b
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Added
+
+- The conformance contract, pinned as the `conformance` submodule, and its shared checks: typos, rumdl, Vale,
+  Biome, tombi and the shared-block drift check.

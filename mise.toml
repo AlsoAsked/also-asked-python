@@ -4,17 +4,55 @@ minimum_release_age = "7d"
 # BEGIN shared
 [tools]
 actionlint = "1.7.12"
+gh = "2.106.0"
+rumdl = "0.3.9"
 shellcheck = "0.11.0"
+typos = "1.52.2"
+vale = "3.28.1"
 zizmor = "1.33.1"
 # END shared
+biome = "2.6.9"
+tombi = "1.11.3"
+# The uv_build range in pyproject.toml covers this uv's minor; bump the two together.
+uv = "0.13.10"
+
+[env]
+# Python comes from actions/setup-python in CI and from the machine locally, never a uv download.
+UV_PYTHON_DOWNLOADS = "never"
+UV_NO_PROGRESS = "1"
+# Every Python tool runs from uv.lock through `uv run --locked`, never uvx (plan section 3). The
+# shared conformance scripts are standard-library Python and run on the project's interpreter too,
+# so a pyenv shim that lacks the .python-version interpreter isn't in the way.
+PY = "uv run --locked python"
+
+[tasks.fmt]
+description = "Format JSON and TOML"
+run = [
+  "git ls-files -z --cached --others --exclude-standard -- '*.json' ':!:biome.json' | xargs -0 -r biome format --write",
+  "tombi format",
+]
 
 [tasks.lint]
-description = "Lint the workflows"
+description = "The shared checks: workflows, spelling, Markdown, prose, JSON, TOML and shared-block drift"
 run = [
-  'actionlint -shellcheck="$(mise which shellcheck)"',
-  "zizmor --offline .",
+  'actionlint -config-file conformance/shared/actionlint.yaml -shellcheck="$(mise which shellcheck)"',
+  # An empty GH_TOKEN makes zizmor try (and fail) to authenticate even offline.
+  '[ -n "${GH_TOKEN:-}" ] || unset GH_TOKEN; [ -n "${GITHUB_TOKEN:-}" ] || unset GITHUB_TOKEN; zizmor --offline --config conformance/shared/zizmor.yml .',
+  "typos --config conformance/shared/_typos.toml",
+  "rumdl check --config conformance/shared/.rumdl.toml .",
+  "vale sync",
+  "vale README.md CHANGELOG.md",
+  # biome.json stays on one line, as conformance/tools/sync_shared.py writes and checks it, so Biome
+  # formats every other JSON file.
+  "git ls-files -z --cached --others --exclude-standard -- '*.json' ':!:biome.json' | xargs -0 -r biome ci",
+  "tombi format --check",
+  "python3 conformance/tools/sync_shared.py --check .",
 ]
 
 [tasks.check]
 description = "Run every check CI runs on a push"
 depends = ["lint"]
+
+[tasks.sync-shared]
+description = "Copy the shared blocks of mise.toml, .editorconfig and .gitattributes into this repo"
+run = "python3 conformance/tools/sync_shared.py --write ."
