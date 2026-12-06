@@ -26,14 +26,17 @@ UV_NO_PROGRESS = "1"
 PY = "uv run --locked python"
 
 [tasks.fmt]
-description = "Format JSON and TOML"
+description = "Format Python, JSON and TOML, apply safe lint fixes and regenerate the locale constants"
 run = [
+  "uv run --locked python tools/generate_locales.py",
+  "uv run --locked ruff format",
+  "uv run --locked ruff check --fix",
   "git ls-files -z --cached --others --exclude-standard -- '*.json' ':!:biome.json' | xargs -0 -r biome format --write",
   "tombi format",
 ]
 
 [tasks.lint]
-description = "The shared checks: workflows, spelling, Markdown, prose, JSON, TOML and shared-block drift"
+description = "Formatters in check mode, linters, type checks, docs gates and drift checks"
 run = [
   'actionlint -config-file conformance/shared/actionlint.yaml -shellcheck="$(mise which shellcheck)"',
   # An empty GH_TOKEN makes zizmor try (and fail) to authenticate even offline.
@@ -46,13 +49,41 @@ run = [
   # formats every other JSON file.
   "git ls-files -z --cached --others --exclude-standard -- '*.json' ':!:biome.json' | xargs -0 -r biome ci",
   "tombi format --check",
-  "python3 conformance/tools/sync_shared.py --check .",
+  "$PY conformance/tools/sync_shared.py --check .",
+  "$PY tools/generate_locales.py --check",
+  "uv lock --check",
+  "uv run --locked ruff format --check",
+  "uv run --locked ruff check",
+  "uv run --locked mypy",
+  "uv run --locked basedpyright",
+  "uv run --locked pydoclint src",
+  # basedpyright exits non-zero below a score of 1; the script then says why.
+  "mkdir -p .cache && { uv run --locked basedpyright --verifytypes alsoasked --ignoreexternal --outputjson > .cache/verifytypes.json || true; }",
+  "$PY tools/check_verifytypes.py .cache/verifytypes.json",
+]
+
+[tasks.ty]
+description = "ty, advisory only (plan section 3)"
+run = "uv run --locked ty check"
+
+[tasks.test]
+description = "The test suite, with branch coverage"
+run = [
+  "uv run --locked coverage run -m pytest",
+  "uv run --locked coverage report",
+]
+
+[tasks.names]
+description = "Compare the exported names with the conformance names table"
+run = [
+  "$PY tools/extract_surface.py --output .cache/names/surface.json",
+  "$PY conformance/tools/surface.py check --language python --actual .cache/names/surface.json",
 ]
 
 [tasks.check]
-description = "Run every check CI runs on a push"
-depends = ["lint"]
+description = "Run every check CI runs on a push, except the version matrix"
+depends = ["lint", "test", "names"]
 
 [tasks.sync-shared]
 description = "Copy the shared blocks of mise.toml, .editorconfig and .gitattributes into this repo"
-run = "python3 conformance/tools/sync_shared.py --write ."
+run = "$PY conformance/tools/sync_shared.py --write ."
