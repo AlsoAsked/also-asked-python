@@ -17,3 +17,4 @@ All notable changes to this project are documented in this file. The format is b
   gate), the tests, and the names check against the contract.
 - The README draft, and the quick start, error and Django webhook examples it copies, which type-check against
   the stub in their own uv project.
+- CI for lint, type checks, tests on Python 3.11 and 3.15, and the names check.
