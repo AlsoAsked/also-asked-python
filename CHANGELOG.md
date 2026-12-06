@@ -15,3 +15,5 @@ All notable changes to this project are documented in this file. The format is b
   `alsoasked.testing` module. Every call raises `NotImplementedError`; nothing is published.
 - The lint, type and docstring gates of the plan (ruff, mypy, basedpyright, pydoclint and the `--verifytypes`
   gate), the tests, and the names check against the contract.
+- The README draft, and the quick start, error and Django webhook examples it copies, which type-check against
+  the stub in their own uv project.
