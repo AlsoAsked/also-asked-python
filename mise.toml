@@ -31,6 +31,7 @@ run = [
   "uv run --locked python tools/generate_locales.py",
   "uv run --locked ruff format",
   "uv run --locked ruff check --fix",
+  "cd examples && uv run --locked ruff format",
   "git ls-files -z --cached --others --exclude-standard -- '*.json' ':!:biome.json' | xargs -0 -r biome format --write",
   "tombi format",
 ]
@@ -50,6 +51,8 @@ run = [
   "git ls-files -z --cached --others --exclude-standard -- '*.json' ':!:biome.json' | xargs -0 -r biome ci",
   "tombi format --check",
   "$PY conformance/tools/sync_shared.py --check .",
+  "$PY conformance/tools/readme_check.py README.md --language python --pre-release",
+  "$PY conformance/tools/snippets.py check --language python --target README.md --no-coverage",
   "$PY tools/generate_locales.py --check",
   "uv lock --check",
   "uv run --locked ruff format --check",
@@ -61,10 +64,21 @@ run = [
   "mkdir -p .cache && { uv run --locked basedpyright --verifytypes alsoasked --ignoreexternal --outputjson > .cache/verifytypes.json || true; }",
   "$PY tools/check_verifytypes.py .cache/verifytypes.json",
 ]
+depends = ["examples-lint"]
 
 [tasks.ty]
 description = "ty, advisory only (plan section 3)"
 run = "uv run --locked ty check"
+
+[tasks.examples-lint]
+description = "Format check and type checks of the examples, a separate uv project, against the SDK"
+dir = "examples"
+run = [
+  "uv lock --check",
+  "uv run --locked ruff format --check",
+  "uv run --locked mypy",
+  "uv run --locked basedpyright",
+]
 
 [tasks.test]
 description = "The test suite, with branch coverage"

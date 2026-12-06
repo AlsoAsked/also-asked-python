@@ -1,0 +1,47 @@
+# The examples are their own uv project with their own uv.lock, so framework and job-library
+# dependencies never enter the SDK's manifest or lockfile (plan section 2.17). They run on one
+# Python, the newest, which Django 6.1 needs to be 3.12 or later.
+[project]
+name = "alsoasked-examples"
+version = "0.0.0"
+description = "Examples for the AlsoAsked Python SDK"
+requires-python = ">=3.12"
+dependencies = [
+  "alsoasked",
+  # 6.1.4 is Django's security release of 2026-12-02, inside the cooldown (below).
+  "django>=6.1.4,<6.2",
+]
+
+[dependency-groups]
+dev = ["basedpyright==1.40.2", "django-stubs==6.1.2", "mypy==2.4.1", "ruff==0.17.6"]
+
+[tool.basedpyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+include = ["core", "webhooks"]
+executionEnvironments = [{ root = "webhooks/django", extraPaths = ["webhooks/django"] }]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+warn_unreachable = true
+files = ["core", "webhooks"]
+explicit_package_bases = true
+# Each webhook framework directory is its own top-level program.
+mypy_path = ["webhooks/django"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.uv]
+package = false
+exclude-newer = "7 days"
+# A cooldown never delays a security fix (plan section 4.7): Django 6.1.4 fixes seven CVEs.
+exclude-newer-package = { django = false }
+
+[tool.uv.sources]
+alsoasked = { path = "..", editable = true }
