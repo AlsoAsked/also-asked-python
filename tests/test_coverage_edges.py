@@ -338,7 +338,7 @@ def test_local_argument_validation() -> None:
     with pytest.raises(alsoasked.InvalidArgumentError):
         client.get_search("bad/id")
     with pytest.raises(alsoasked.InvalidArgumentError):
-        client.perform_search("ok", idempotency_key="not-a-uuid")
+        client.perform_search("ok", idempotency_key="bad key")
     client.close()
 
 

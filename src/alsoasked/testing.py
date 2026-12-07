@@ -38,6 +38,12 @@ def sign_webhook_for_testing(raw_body: bytes, signing_key: str, timestamp: int) 
 
     Returns:
         The ``x-alsoasked-signature`` and ``x-alsoasked-timestamp`` headers, with lowercase names.
+
+    Examples:
+        >>> import time
+        >>> headers = sign_webhook_for_testing(SAMPLE_WEBHOOK_BODY, signing_key, int(time.time()))
+        >>> sorted(headers)
+        ['x-alsoasked-signature', 'x-alsoasked-timestamp']
     """
     message = raw_body + b"." + str(timestamp).encode("ascii")
     signature = hmac.new(signing_key.encode("utf-8"), message, hashlib.sha384).hexdigest()

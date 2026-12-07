@@ -170,8 +170,11 @@ def test_make_config_and_argument_validation() -> None:
         validate_terms(cast("Any", [b"a"]))
     with pytest.raises(alsoasked.InvalidArgumentError):
         validate_terms(cast("Any", [1]))
-    with pytest.raises(alsoasked.InvalidArgumentError):
-        validate_idempotency_key("not-a-uuid")
+    for bad_key in ("not a key", 'bad"key', "bad,key", "bad\\key", "", "x" * 256):
+        with pytest.raises(alsoasked.InvalidArgumentError):
+            validate_idempotency_key(bad_key)
+    assert validate_idempotency_key("not-a-uuid") == "not-a-uuid"
+    assert validate_idempotency_key("x" * 255) == "x" * 255
     for bad_id in ("", ".x", "../account", "a b"):
         with pytest.raises(alsoasked.InvalidArgumentError):
             validate_search_id(bad_id)
@@ -1191,3 +1194,133 @@ async def test_async_unreadable_response_flips_async_before_retry() -> None:
     assert async_state["async"] is True
     assert sleeps
     await http.aclose()
+
+
+def test_async_retry_sleep_is_cancellable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 429 sleep on the async client is awaitable and honouring task cancellation."""
+    import asyncio
+
+    calls = {"count": 0}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls["count"] += 1
+        return httpx2.Response(
+            429,
+            headers={"Retry-After": "30"},
+            json={"status": "rate_limit_exceeded", "message": "Slow down."},
+        )
+
+    async def run() -> None:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http:
+            client = AsyncAlsoAskedClient(
+                KEY, base_url="https://example.invalid/v1.1", http_client=http
+            )
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.05):
+                    await client.get_account()
+            assert calls["count"] == 1
+
+    asyncio.run(run())
+
+
+def test_sync_retry_state_is_per_call() -> None:
+    """A concurrent successful call can't change another call's retry classification."""
+    import threading
+
+    gate = threading.Event()
+    delete_first = threading.Event()
+    seen = {"delete": 0}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "DELETE":
+            seen["delete"] += 1
+            if seen["delete"] == 1:
+                delete_first.set()
+                return httpx2.Response(
+                    429,
+                    headers={"Retry-After": "0"},
+                    json={"status": "rate_limit_exceeded", "message": "Slow down."},
+                )
+            return httpx2.Response(
+                404, json={"status": "not_found", "message": "Search not found."}
+            )
+        if request.url.path.endswith("/account"):
+            delete_first.wait(timeout=2)
+            return httpx2.Response(
+                503,
+                headers={"Content-Type": "text/html"},
+                content=b"<html>busy</html>",
+            )
+        return httpx2.Response(200, json={"id": "abc123", "deleted": True})
+
+    http = httpx2.Client(transport=httpx2.MockTransport(handler))
+    client = AlsoAskedClient(KEY, base_url="https://example.invalid/v1.1", http_client=http)
+    outcome: list[BaseException] = []
+
+    def delete() -> None:
+        try:
+            client.delete_search("abc123")
+        except BaseException as error:  # noqa: BLE001 - thread outcome
+            outcome.append(error)
+
+    def account() -> None:
+        try:
+            client.get_account()
+        except BaseException:  # noqa: BLE001 - the concurrent 503 is expected
+            pass
+        finally:
+            gate.set()
+
+    first = threading.Thread(target=delete)
+    second = threading.Thread(target=account)
+    first.start()
+    second.start()
+    first.join(timeout=5)
+    second.join(timeout=5)
+    assert gate.is_set()
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], alsoasked.NotFoundError), outcome
+
+
+def test_explicit_zero_request_timeout_is_not_the_default() -> None:
+    """An explicit 0 stays an immediate bound; only None selects the 30 s default."""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            json={
+                "id": "abc123",
+                "status": "success",
+                "deleted": False,
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "queries": [],
+            },
+        )
+
+    def observed(request_timeout: float | None) -> float | None:
+        observed_limits: list[float | None] = []
+        http = httpx2.Client(transport=httpx2.MockTransport(handler))
+        original = http.build_request
+
+        def build(*args: object, **kwargs: object) -> httpx2.Request:
+            built = original(*args, **kwargs)  # type: ignore[arg-type]
+            timeout = kwargs.get("timeout")
+            limit = getattr(timeout, "read", None)
+            observed_limits.append(limit)
+            built.extensions["x-alsoasked-time-to-headers"] = limit
+            return built
+
+        http.build_request = build  # type: ignore[method-assign]
+        client = AlsoAskedClient(
+            KEY,
+            base_url="https://example.invalid/v1.1",
+            request_timeout=request_timeout,
+            http_client=http,
+        )
+        client.start_search("coffee")
+        return observed_limits.pop()
+
+    assert observed(None) == 30.0
+    assert observed(45.0) == 45.0
+    assert observed(0.0) == pytest.approx(0.001)

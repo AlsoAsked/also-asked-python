@@ -67,8 +67,8 @@ BODY_INACTIVITY_LIMIT: Final[float] = 30.0
 POLL_GAPS: Final[tuple[float, ...]] = (5.0, 10.0, 20.0, 40.0)
 POLL_INTERVAL: Final[float] = 60.0
 IDEMPOTENCY_KEY_RETENTION: Final[float] = 86400.0
-UUID4_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+IDEMPOTENCY_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"^[\x21\x23-\x2B\x2D-\x5B\x5D-\x7E]{1,255}$"
 )
 SEARCH_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9]+$")
 
@@ -99,7 +99,7 @@ class ClientConfig:
         clock: The clock.
     """
 
-    api_key: str
+    api_key: str = field(repr=False)
     environment: Environment | None
     base_url: str
     request_timeout: float | None
@@ -213,6 +213,16 @@ class _Deadline:
         """
         remaining = self.remaining()
         return remaining is not None and remaining <= 0.0
+
+
+_HandleOutcome = tuple[
+    Response | None,
+    ResponseMeta,
+    tuple[int, int, bool],
+    bool,
+    float,
+    bool,
+]
 
 
 @final
@@ -437,7 +447,7 @@ def validate_search_id(search_id: str) -> str:
 
 
 def validate_idempotency_key(key: str) -> str:
-    """Validate the UUID v4 form of an idempotency key.
+    """Validate the server's idempotency-key format without trimming or rewriting it.
 
     Args:
         key: The key.
@@ -448,8 +458,11 @@ def validate_idempotency_key(key: str) -> str:
     Raises:
         InvalidArgumentError: When the operation raises ``InvalidArgumentError``.
     """
-    if not UUID4_PATTERN.fullmatch(key):
-        msg = "idempotency_key must be a lowercase UUID v4, for example from new_idempotency_key()."
+    if IDEMPOTENCY_KEY_PATTERN.fullmatch(key) is None:
+        msg = (
+            "idempotency_key must be 1 to 255 visible ASCII characters, with no space, "
+            "double quote, comma, backslash, CR or LF."
+        )
         raise InvalidArgumentError("idempotency_key", msg)
     return key
 
@@ -1226,7 +1239,7 @@ class Transport:
         *,
         body: dict[str, object] | None = None,
         idempotency_key: str | None = None,
-        request_timeout: float,
+        request_timeout: float | None,
         deadline: _Deadline | None,
         max_retries: int | None = None,
         search_state: _SearchState | None = None,
@@ -1247,7 +1260,7 @@ class Transport:
             path: The path.
             body: The body.
             idempotency_key: The idempotency key.
-            request_timeout: The request timeout.
+            request_timeout: The request timeout; None uses 30 s.
             deadline: The deadline.
             max_retries: The max retries.
             search_state: The search state.
@@ -1263,6 +1276,7 @@ class Transport:
         Returns:
             The result.
         """
+        timeout = 30.0 if request_timeout is None else request_timeout
         retries = self.config.max_retries if max_retries is None else max_retries
         request_ids: list[str] = []
         ray_ids: list[str] = []
@@ -1287,9 +1301,7 @@ class Transport:
                 )
             attempt_number += 1
             remaining = deadline.remaining() if deadline is not None else None
-            effective_timeout = (
-                request_timeout if remaining is None else min(request_timeout, remaining)
-            )
+            effective_timeout = timeout if remaining is None else min(timeout, remaining)
             if wait_deadline is not None:
                 wait_remaining = wait_deadline.remaining()
                 if wait_remaining is not None:
@@ -1300,6 +1312,10 @@ class Transport:
                 if async_decider is not None and not async_value:
                     async_value = async_decider(effective_timeout)
                 request_body = {**(body or {}), "async": async_value}
+                if async_value and self.config.request_timeout is None:
+                    effective_timeout = min(effective_timeout, 30.0)
+                if self.config.request_timeout is not None:
+                    effective_timeout = min(effective_timeout, self.config.request_timeout)
             sent_at = self.clock.now()
             response: Response | None = None
             error: BaseException | None = None
@@ -1328,38 +1344,57 @@ class Transport:
                 except _BodyFailure as exc:
                     response, error, timed_out = exc.response, exc.cause, False
                 else:
-                    outcome: tuple[Response | None, ResponseMeta, tuple[int, int, bool], bool] = (
-                        self._handle_response(
-                            response=response,
-                            meta=self._decode_response(response, idempotency_key=idempotency_key),
-                            method=method,
-                            path=path,
-                            attempt_number=attempt_number,
-                            request_ids=request_ids,
-                            ray_ids=ray_ids,
-                            idempotency_key=idempotency_key,
-                            search_state=search_state,
-                            search_id=search_id,
-                            is_post=is_post,
-                            poll=poll,
-                            retries=retries,
-                            async_state=async_state,
-                            conflict_deadline=conflict_deadline,
-                            deadline=deadline,
-                            wait_deadline=wait_deadline,
-                            delete_search_id=delete_search_id,
-                            client=client,
-                            request_timeout=request_timeout,
-                            conflict_attempt=conflict_attempt,
-                            retry_number=retry_number,
-                            last_failure_retryable=last_failure_retryable,
-                        )
+                    outcome: _HandleOutcome = self._handle_response(
+                        response=response,
+                        meta=self._decode_response(response, idempotency_key=idempotency_key),
+                        method=method,
+                        path=path,
+                        attempt_number=attempt_number,
+                        request_ids=request_ids,
+                        ray_ids=ray_ids,
+                        idempotency_key=idempotency_key,
+                        search_state=search_state,
+                        search_id=search_id,
+                        is_post=is_post,
+                        poll=poll,
+                        retries=retries,
+                        async_state=async_state,
+                        conflict_deadline=conflict_deadline,
+                        deadline=deadline,
+                        wait_deadline=wait_deadline,
+                        delete_search_id=delete_search_id,
+                        client=client,
+                        request_timeout=timeout,
+                        conflict_attempt=conflict_attempt,
+                        retry_number=retry_number,
+                        last_failure_retryable=last_failure_retryable,
                     )
-                    result, result_meta, carry, failure_retryable = outcome
+                    (
+                        result,
+                        result_meta,
+                        carry,
+                        failure_retryable,
+                        retry_sleep,
+                        retry_cut,
+                    ) = outcome
                     if result is not None:
                         return result, result_meta
                     conflict_attempt, retry_number, ambiguous = carry
                     last_failure_retryable = failure_retryable
+                    self._sleep(retry_sleep)
+                    if retry_cut:
+                        self._deadline_expired(
+                            search_state=search_state,
+                            search_id=search_id,
+                            idempotency_key=idempotency_key,
+                            request_ids=request_ids,
+                            ray_ids=ray_ids,
+                            method=method,
+                            path=path,
+                            attempts=attempt_number,
+                            last_response=response,
+                            ambiguous=ambiguous,
+                        )
                     continue
             # No usable response, or a 2xx body cut off.
             if response is not None:
@@ -1513,7 +1548,7 @@ class Transport:
         conflict_attempt: int,
         retry_number: int,
         last_failure_retryable: bool,
-    ) -> tuple[Response | None, ResponseMeta, tuple[int, int, bool], bool]:
+    ) -> _HandleOutcome:
         if response.header("X-Request-Id"):
             request_ids.append(response.header("X-Request-Id") or "")
         if response.header("CF-Ray"):
@@ -1522,7 +1557,7 @@ class Transport:
             response.request_ids = tuple(request_ids)
             response.ray_ids = tuple(ray_ids)
             response.attempts = attempt_number
-            return response, meta, (conflict_attempt, retry_number, False), False
+            return response, meta, (conflict_attempt, retry_number, False), False, 0.0, False
         retry_after = parse_retry_after(response, now=self.clock.now())
         if (
             method == "DELETE"
@@ -1541,7 +1576,7 @@ class Transport:
                 response.request_ids = tuple(request_ids)
                 response.ray_ids = tuple(ray_ids)
                 response.attempts = attempt_number
-                return response, meta, (conflict_attempt, retry_number, False), True
+                return response, meta, (conflict_attempt, retry_number, False), True, 0.0, False
             self._raise_response_error(
                 response,
                 method=method,
@@ -1609,25 +1644,13 @@ class Transport:
             conflict_deadline=conflict_deadline,
             wait_deadline=wait_deadline,
         )
-        self._sleep(sleep)
-        if cut:
-            self._deadline_expired(
-                search_state=search_state,
-                search_id=search_id,
-                idempotency_key=idempotency_key,
-                request_ids=request_ids,
-                ray_ids=ray_ids,
-                method=method,
-                path=path,
-                attempts=attempt_number,
-                last_response=response,
-                ambiguous=ambiguous,
-            )
         return (
             None,
             meta,
             (conflict_attempt, retry_number, ambiguous),
             last_failure_retryable,
+            sleep,
+            cut,
         )
 
     def _connection_error(
@@ -1660,7 +1683,7 @@ class Transport:
         *,
         body: dict[str, object] | None = None,
         idempotency_key: str | None = None,
-        request_timeout: float,
+        request_timeout: float | None,
         max_retries: int | None = None,
         search_state: _SearchState | None = None,
         search_id: str | None = None,
@@ -1680,7 +1703,7 @@ class Transport:
             path: The path.
             body: The body.
             idempotency_key: The idempotency key.
-            request_timeout: The request timeout.
+            request_timeout: The request timeout; None uses 30 s.
             max_retries: The max retries.
             search_state: The search state.
             search_id: The search id.
@@ -1695,6 +1718,7 @@ class Transport:
         Returns:
             The result.
         """
+        timeout = 30.0 if request_timeout is None else request_timeout
         retries = self.config.max_retries if max_retries is None else max_retries
         request_ids: list[str] = []
         ray_ids: list[str] = []
@@ -1705,12 +1729,18 @@ class Transport:
         ambiguous = False
         while True:
             attempt_number += 1
+            remaining = wait_deadline.remaining() if wait_deadline is not None else None
+            effective_timeout = timeout if remaining is None else min(timeout, remaining)
             request_body = body
             if is_post and search_state is not None and async_state is not None:
                 async_value = async_state["async"]
                 if async_decider is not None and not async_value:
-                    async_value = async_decider(request_timeout)
+                    async_value = async_decider(effective_timeout)
                 request_body = {**(body or {}), "async": async_value}
+                if async_value and self.config.request_timeout is None:
+                    effective_timeout = min(effective_timeout, 30.0)
+                if self.config.request_timeout is not None:
+                    effective_timeout = min(effective_timeout, self.config.request_timeout)
             sent_at = self.clock.now()
             response: Response | None = None
             error: BaseException | None = None
@@ -1721,7 +1751,7 @@ class Transport:
                     self._url(path),
                     json=request_body,
                     headers=self._headers(post=is_post, idempotency_key=idempotency_key),
-                    timeout=self._attempt_headers(request_timeout),
+                    timeout=self._attempt_headers(effective_timeout),
                 )
                 raw = await client.send(http_request, stream=True, follow_redirects=False)
             except httpx2.TimeoutException as exc:
@@ -1750,7 +1780,7 @@ class Transport:
                         if await self._confirm_deleted_async(
                             client,
                             delete_search_id,
-                            request_timeout=request_timeout,
+                            request_timeout=timeout,
                         ):
                             response.request_ids = tuple(request_ids)
                             response.ray_ids = tuple(ray_ids)
@@ -1758,38 +1788,57 @@ class Transport:
                             return response, self._decode_response(
                                 response, idempotency_key=idempotency_key
                             )
-                    outcome: tuple[Response | None, ResponseMeta, tuple[int, int, bool], bool] = (
-                        self._handle_response(
-                            response=response,
-                            meta=self._decode_response(response, idempotency_key=idempotency_key),
-                            method=method,
-                            path=path,
-                            attempt_number=attempt_number,
-                            request_ids=request_ids,
-                            ray_ids=ray_ids,
-                            idempotency_key=idempotency_key,
-                            search_state=search_state,
-                            search_id=search_id,
-                            is_post=is_post,
-                            poll=poll,
-                            retries=retries,
-                            async_state=async_state,
-                            conflict_deadline=conflict_deadline,
-                            deadline=None,
-                            wait_deadline=wait_deadline,
-                            delete_search_id=delete_search_id,
-                            client=client,
-                            request_timeout=request_timeout,
-                            conflict_attempt=conflict_attempt,
-                            retry_number=retry_number,
-                            last_failure_retryable=last_failure_retryable,
-                        )
+                    outcome: _HandleOutcome = self._handle_response(
+                        response=response,
+                        meta=self._decode_response(response, idempotency_key=idempotency_key),
+                        method=method,
+                        path=path,
+                        attempt_number=attempt_number,
+                        request_ids=request_ids,
+                        ray_ids=ray_ids,
+                        idempotency_key=idempotency_key,
+                        search_state=search_state,
+                        search_id=search_id,
+                        is_post=is_post,
+                        poll=poll,
+                        retries=retries,
+                        async_state=async_state,
+                        conflict_deadline=conflict_deadline,
+                        deadline=None,
+                        wait_deadline=wait_deadline,
+                        delete_search_id=delete_search_id,
+                        client=client,
+                        request_timeout=timeout,
+                        conflict_attempt=conflict_attempt,
+                        retry_number=retry_number,
+                        last_failure_retryable=last_failure_retryable,
                     )
-                    result, result_meta, carry, failure_retryable = outcome
+                    (
+                        result,
+                        result_meta,
+                        carry,
+                        failure_retryable,
+                        retry_sleep,
+                        retry_cut,
+                    ) = outcome
                     if result is not None:
                         return result, result_meta
                     conflict_attempt, retry_number, ambiguous = carry
                     last_failure_retryable = failure_retryable
+                    await self._async_sleep(retry_sleep)
+                    if retry_cut:
+                        self._deadline_expired(
+                            search_state=search_state,
+                            search_id=search_id,
+                            idempotency_key=idempotency_key,
+                            request_ids=request_ids,
+                            ray_ids=ray_ids,
+                            method=method,
+                            path=path,
+                            attempts=attempt_number,
+                            last_response=response,
+                            ambiguous=ambiguous,
+                        )
                     continue
             if response is not None:
                 if response.header("X-Request-Id"):

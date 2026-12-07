@@ -118,6 +118,8 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
                 self._lane_exchanges.setdefault(int(lane), []).append(exchange)
         self._lane_positions: dict[int, int] = dict.fromkeys(self._lane_exchanges, 0)
         self._lane_by_key: dict[str, int] = {}
+        self._lane_started: dict[int, float] = {}
+        self._request_limits: dict[int, float] = {}
 
     @override
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
@@ -167,6 +169,8 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         if position >= len(lane_items):
             return None
         self._lane_positions[lane] = position + 1
+        if lane not in self._lane_started:
+            self._lane_started[lane] = self.clock.mono
         return lane_items[position]
 
     @property
@@ -189,6 +193,21 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
                 return httpx2.Response(418, json={"message": "unexpected"})
         expected = exchange["request"]
         problems: list[str] = []
+        window = expected.get("window")
+        lane = exchange.get("lane")
+        if window is not None:
+            elapsed = (
+                self.clock.mono - self._lane_started.get(lane, 0.0)
+                if lane is not None
+                else self.clock.mono
+            )
+            if not float(window[0]) <= elapsed <= float(window[1]):
+                problems.append(f"request at {elapsed} outside window {window[0]}..{window[1]}")
+        expected_limit = expected.get("timeToHeaders")
+        if expected_limit is not None:
+            actual_limit = request.extensions.get("x-alsoasked-time-to-headers")
+            if actual_limit is None or abs(float(actual_limit) - float(expected_limit)) > 0.05:
+                problems.append(f"timeToHeaders {actual_limit} != {expected_limit}")
         if request.method != expected["method"]:
             problems.append(f"method {request.method} != {expected['method']}")
         if path != expected["path"]:
@@ -623,13 +642,14 @@ def _match(actual: Any, expected: Any) -> bool:
             and len(actual) == len(expected)
             and all(_match(a, e) for a, e in zip(actual, expected, strict=True))
         )
-    if isinstance(expected, (int, float)) and not isinstance(expected, bool):
-        if isinstance(actual, (int, float)) and not isinstance(actual, bool):
-            return float(actual) == float(expected)
+    if isinstance(expected, bool):
+        return type(actual) is bool and actual == expected
+    if isinstance(expected, (int, float)):
+        if isinstance(actual, bool) or not isinstance(actual, (int, float)):
+            return False
+        return float(actual) == float(expected)
     if isinstance(actual, dt.datetime):
         return _rfc3339(actual) == cast("str", expected)
-    if isinstance(expected, str) and expected.startswith("{"):
-        return True
     return cast("bool", actual == expected)
 
 
@@ -872,6 +892,17 @@ def _build_client(
         client = cls(key, http_client=cast("Any", http), **kwargs)
     client._transport.clock = cast("Any", clock)
     client._transport.random = _sequence(scenario.get("random", [0]))
+    if isinstance(transport, InProcessTransport):
+        original_build_request = http.build_request
+
+        def build_request(*args: Any, **kwargs: Any) -> httpx2.Request:
+            built = original_build_request(*args, **kwargs)
+            timeout = kwargs.get("timeout")
+            if timeout is not None:
+                built.extensions["x-alsoasked-time-to-headers"] = getattr(timeout, "read", None)
+            return built
+
+        http.build_request = build_request  # type: ignore[method-assign]
     if async_client:
 
         async def virtual_sleep(seconds: float) -> None:
@@ -887,10 +918,10 @@ def _build_client(
             for value in [
                 exchange["request"].get("headers", {}).get("required", {}).get("Idempotency-Key")
             ]
-            if isinstance(value, str) and re.fullmatch(r"[0-9a-f-]{36}", value)
+            if isinstance(value, str) and value and not value.startswith("$")
         ]
     if scripted_keys:
-        client._transport.key_factory = _sequence(scripted_keys)
+        client._transport.key_factory = _key_sequence(scripted_keys)
     else:
         client._transport.key_factory = lambda: str(uuid.uuid4())
     if "bodyInactivityLimit" in seam:
@@ -915,6 +946,20 @@ def _sequence(values: list[Any]) -> Any:
         return value
 
     return next_value
+
+
+def _key_sequence(values: list[str]) -> Any:
+    index = 0
+
+    def next_key() -> str:
+        nonlocal index
+        if index >= len(values):
+            raise AssertionError("the SDK asked for more keys than the key seam holds")
+        value = values[index]
+        index += 1
+        return value
+
+    return next_key
 
 
 def _keys_for(client_spec: dict[str, Any]) -> list[str]:
@@ -955,8 +1000,8 @@ def _run_construct(
                 failures.append(f"construct secret forms failed: {exc}")
             try:
                 forms.append(repr(__import__("pickle").loads(__import__("pickle").dumps(error))))
-            except Exception:  # noqa: BLE001 - a dedicated test checks pickling
-                pass
+            except Exception as exc:  # noqa: BLE001
+                failures.append(f"pickle form failed: {exc}")
             if secret and any(secret in str(form) for form in forms):
                 failures.append("API key appears in construction error")
         return failures
