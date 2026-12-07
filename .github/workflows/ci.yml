@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: true
 # END template: top
 
-# The stub step runs the floor (3.11) and the newest Python (3.15). The full per-push matrix of plan
-# section 4.1 (3.11 to 3.15 plus the free-threaded 3.14t and 3.15t), the lowest-dependency job, the
-# packaging test and the mock-server scenarios join with the pilot (plan section 6 step 4).
+env:
+  MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
 jobs:
   lint:
     name: lint
@@ -62,13 +62,9 @@ jobs:
         run: mise install --locked
       # END template: install-tools
       - name: Lint
-        env:
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
         run: mise run lint
       - name: ty (advisory)
         continue-on-error: true
-        env:
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
         run: mise run ty
 
   test:
@@ -82,7 +78,12 @@ jobs:
       matrix:
         python:
           - "3.11.18"
+          - "3.12.13"
+          - "3.13.12"
+          - "3.14.3"
+          - "3.14.3t"
           - "3.15.2"
+          - "3.15.2t"
     steps:
       # BEGIN template: checkout
       - name: Check out
@@ -92,6 +93,7 @@ jobs:
           submodules: true
       # END template: checkout
       - name: Set up Python
+        id: setup-python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
@@ -119,12 +121,11 @@ jobs:
       # END template: install-tools
       - name: Test
         env:
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-          UV_PYTHON: ${{ matrix.python }}
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: mise run test
 
-  names:
-    name: names
+  coverage:
+    name: coverage and conformance results
     # BEGIN template: runner
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
@@ -163,12 +164,246 @@ jobs:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
         run: mise install --locked
       # END template: install-tools
-      # Until the coordinating agent merges this repo's proposed names into names.json, this job
-      # fails only on alsoasked.testing.SAMPLE_WEBHOOK_BODY (the stub brief allows it).
+      - name: Test with coverage
+        run: mise run test
+      - name: Coverage floors
+        run: mise run coverage
+      - name: Conformance results
+        run: mise run results
       - name: Names check
-        env:
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
         run: mise run names
+
+  lowest-direct:
+    name: lowest-direct
+    # BEGIN template: runner
+    runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
+    timeout-minutes: 15
+    # END template: runner
+    steps:
+      # BEGIN template: checkout
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      # END template: checkout
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.11.18
+      # BEGIN template: install-mise
+      - name: Install mise
+        env:
+          MISE_VERSION: v2026.11.14
+          MISE_SHA256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
+        run: |
+          bin="$RUNNER_TEMP/mise-bin"
+          mkdir -p "$bin"
+          curl -fsSL --proto '=https' -m 120 -o "$bin/mise" \
+            "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
+          echo "${MISE_SHA256}  $bin/mise" | sha256sum -c -
+          chmod 0755 "$bin/mise"
+          echo "$bin" >> "$GITHUB_PATH"
+      # END template: install-mise
+      # BEGIN template: install-tools
+      - name: Install tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MISE_LOCKED_VERIFY_PROVENANCE: "true"
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        run: mise install --locked
+      # END template: install-tools
+      - name: Install the lowest direct dependencies and test
+        run: mise run lowest-direct
+      - name: Dependency audit at the floor
+        run: mise run audit-lowest
+        continue-on-error: true
+
+  package:
+    name: package (${{ matrix.python }})
+    # BEGIN template: runner
+    runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
+    timeout-minutes: 15
+    # END template: runner
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11.18", "3.15.2"]
+    steps:
+      # BEGIN template: checkout
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      # END template: checkout
+      - name: Set up Python
+        id: setup-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      # BEGIN template: install-mise
+      - name: Install mise
+        env:
+          MISE_VERSION: v2026.11.14
+          MISE_SHA256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
+        run: |
+          bin="$RUNNER_TEMP/mise-bin"
+          mkdir -p "$bin"
+          curl -fsSL --proto '=https' -m 120 -o "$bin/mise" \
+            "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
+          echo "${MISE_SHA256}  $bin/mise" | sha256sum -c -
+          chmod 0755 "$bin/mise"
+          echo "$bin" >> "$GITHUB_PATH"
+      # END template: install-mise
+      # BEGIN template: install-tools
+      - name: Install tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MISE_LOCKED_VERIFY_PROVENANCE: "true"
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        run: mise install --locked
+      # END template: install-tools
+      - name: Build, check contents and install the wheel
+        run: mise run package
+      - name: Quickstart against a mock session
+        run: mise run package:quickstart
+
+  examples:
+    name: examples
+    # BEGIN template: runner
+    runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
+    timeout-minutes: 15
+    # END template: runner
+    steps:
+      # BEGIN template: checkout
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      # END template: checkout
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.15.2
+      # BEGIN template: install-mise
+      - name: Install mise
+        env:
+          MISE_VERSION: v2026.11.14
+          MISE_SHA256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
+        run: |
+          bin="$RUNNER_TEMP/mise-bin"
+          mkdir -p "$bin"
+          curl -fsSL --proto '=https' -m 120 -o "$bin/mise" \
+            "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
+          echo "${MISE_SHA256}  $bin/mise" | sha256sum -c -
+          chmod 0755 "$bin/mise"
+          echo "$bin" >> "$GITHUB_PATH"
+      # END template: install-mise
+      # BEGIN template: install-tools
+      - name: Install tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MISE_LOCKED_VERIFY_PROVENANCE: "true"
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        run: mise install --locked
+      # END template: install-tools
+      - name: Example lint and type checks
+        run: mise run examples-lint
+      - name: Run the examples against mock sessions
+        run: mise run examples:run
+      - name: Handler tests
+        run: mise run examples:test
+      - name: Snippet check
+        run: mise run snippets
+
+  api-break:
+    name: api-break (report only)
+    # BEGIN template: runner
+    runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
+    timeout-minutes: 15
+    # END template: runner
+    steps:
+      # BEGIN template: checkout
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      # END template: checkout
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.11.18
+      # BEGIN template: install-mise
+      - name: Install mise
+        env:
+          MISE_VERSION: v2026.11.14
+          MISE_SHA256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
+        run: |
+          bin="$RUNNER_TEMP/mise-bin"
+          mkdir -p "$bin"
+          curl -fsSL --proto '=https' -m 120 -o "$bin/mise" \
+            "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
+          echo "${MISE_SHA256}  $bin/mise" | sha256sum -c -
+          chmod 0755 "$bin/mise"
+          echo "$bin" >> "$GITHUB_PATH"
+      # END template: install-mise
+      # BEGIN template: install-tools
+      - name: Install tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MISE_LOCKED_VERIFY_PROVENANCE: "true"
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        run: mise install --locked
+      # END template: install-tools
+      - name: griffe API report
+        run: mise run api-break
+        continue-on-error: true
+
+  audit:
+    name: dependency audit
+    # BEGIN template: runner
+    runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
+    timeout-minutes: 15
+    # END template: runner
+    steps:
+      # BEGIN template: checkout
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      # END template: checkout
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.11.18
+      # BEGIN template: install-mise
+      - name: Install mise
+        env:
+          MISE_VERSION: v2026.11.14
+          MISE_SHA256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
+        run: |
+          bin="$RUNNER_TEMP/mise-bin"
+          mkdir -p "$bin"
+          curl -fsSL --proto '=https' -m 120 -o "$bin/mise" \
+            "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
+          echo "${MISE_SHA256}  $bin/mise" | sha256sum -c -
+          chmod 0755 "$bin/mise"
+          echo "$bin" >> "$GITHUB_PATH"
+      # END template: install-mise
+      # BEGIN template: install-tools
+      - name: Install tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MISE_LOCKED_VERIFY_PROVENANCE: "true"
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        run: mise install --locked
+      # END template: install-tools
+      - name: Audit runtime dependencies
+        run: mise run audit
 
   # BEGIN template: ci-passed
   ci-passed:
@@ -189,4 +424,9 @@ jobs:
     needs:
       - lint
       - test
-      - names
+      - coverage
+      - lowest-direct
+      - package
+      - examples
+      - api-break
+      - audit

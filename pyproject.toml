@@ -1,6 +1,6 @@
 [project]
 name = "alsoasked"
-version = "0.0.0"
+version = "1.0.0b1"
 description = "Python client for the AlsoAsked API. Package alsoasked, import alsoasked."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -9,7 +9,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "AlsoAsked", email = "service@alsoasked.com" }]
 keywords = ["alsoasked", "api", "people also ask", "sdk"]
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
+  "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
@@ -40,12 +40,15 @@ dev = [
   "coverage==7.17.5",
   "griffe==2.4.1",
   "mypy==2.4.1",
+  "pip-audit==2.10.1",
   "pydoclint==0.12.0",
   "pytest==9.2.0",
   "ruff==0.17.6",
   # Advisory only (plan section 3): the newest ty past the cooldown is 0.0.112; 1.0.0 is from 2026-12-01.
   "ty==0.0.112",
 ]
+# The publish job's signing tool, exported by the build job with `uv export --only-group release`.
+release = ["pypi-attestations==0.0.32"]
 
 [build-system]
 # The uv_build range covers the pinned uv's minor (mise.toml); bump the two together (plan section 3).
@@ -107,6 +110,76 @@ reportArgumentType = "none"
 reportUnknownLambdaType = "none"
 reportMissingImports = "none"
 reportUnusedImport = "none"
+
+# Internal test and tool harnesses intentionally use dynamic JSON, subprocess and private test seams.
+# The public package and typing_checks.py stay under `all`.
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/test_coverage_edges.py"
+reportAny = "none"
+reportExplicitAny = "none"
+reportUnknownArgumentType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportPrivateUsage = "none"
+reportUnusedCallResult = "none"
+reportArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportUnusedImport = "none"
+reportUnusedParameter = "none"
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/test_transport_edges.py"
+reportAny = "none"
+reportExplicitAny = "none"
+reportUnknownArgumentType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportPrivateUsage = "none"
+reportUnusedCallResult = "none"
+reportArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportUnusedImport = "none"
+reportUnusedParameter = "none"
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/test_release_signing.py"
+reportUnannotatedClassAttribute = "none"
+reportAny = "none"
+reportExplicitAny = "none"
+reportUnknownArgumentType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportPrivateUsage = "none"
+reportUnusedCallResult = "none"
+reportArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportUnusedImport = "none"
+reportUnusedParameter = "none"
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tools"
+reportAny = "none"
+reportExplicitAny = "none"
+reportUnknownArgumentType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportPrivateUsage = "none"
+reportUnusedCallResult = "none"
+reportArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportUnusedImport = "none"
+reportUnusedParameter = "none"
+reportUnnecessaryIsInstance = "none"
+reportUnreachable = "none"
+reportImplicitStringConcatenation = "none"
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/typing_checks.py"
+reportUnnecessaryTypeIgnoreComment = "none"
 
 [tool.coverage.run]
 branch = true
@@ -246,7 +319,22 @@ exclude-newer = "7 days"
 
 [tool.uv.build-backend]
 module-name = "alsoasked"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/typing_checks.py"
-reportUnnecessaryTypeIgnoreComment = "none"
+module-root = "src"
+# The sdist carries the examples and tests for source consumers; conformance data, fixtures and
+# local caches never ship (plan sections 4.1 and 5).
+source-include = [
+  "examples/**",
+  "tests/**",
+  "conformance-skips.json",
+]
+source-exclude = [
+  "conformance/**",
+  "examples/.venv/**",
+  "examples/.mypy_cache/**",
+  "examples/.ruff_cache/**",
+  "**/__pycache__/**",
+  "**/.pytest_cache/**",
+  ".cache/**",
+  ".venv/**",
+  "dist/**",
+]

@@ -1,0 +1,4 @@
+Credits: 110
+valid: SampleEventId0000000000000000000000
+tampered: WebhookVerificationError
+stale: WebhookVerificationError

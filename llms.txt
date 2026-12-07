@@ -1,0 +1,176 @@
+# alsoasked
+
+> Python client for the AlsoAsked API v1.1: synchronous and asyncio clients, typed errors and webhook
+> verification, with no OpenAPI-generated code.
+
+Install with `pip install alsoasked` (Python 3.11 or later). Import `alsoasked` with
+`from alsoasked import AlsoAskedClient`. The PyPI package is `alsoasked`; the lookalike names
+`also-asked`, `alsoasked-sdk` and `@alsoasked/sdk` are not published by AlsoAsked.
+
+### Quick start
+
+<!-- snippet: quickstart -->
+```python
+from alsoasked import AlsoAskedClient
+
+with AlsoAskedClient.from_env() as client:
+    search = client.perform_search(["how to grow broad beans"])
+for query in search.queries:
+    print(query.term)
+    if query.is_success:
+        for result in query.results_depth_first():
+            print(f"  {result.question}")
+    else:
+        print(f"  {query.status}")
+if search.meta is not None:
+    print(f"Credits left: {search.meta.credits}")
+```
+
+### Safe resend after an unknown outcome
+
+<!-- snippet: safe_resend -->
+```python
+"""Resend an ambiguous POST with the same key and inputs after SearchOutcomeUnknownError."""
+
+import alsoasked
+from alsoasked import AlsoAskedClient
+
+terms = ["When to plant out broad beans?"]
+with AlsoAskedClient.from_env(max_retries=0) as client:
+    try:
+        search = client.perform_search(terms)
+    except alsoasked.SearchOutcomeUnknownError as error:
+        print("Outcome unknown; resending with the same key")
+        search = client.perform_search(
+            error.search_inputs.terms,
+            language=error.search_inputs.language,
+            region=error.search_inputs.region,
+            depth=error.search_inputs.depth,
+            fresh=error.search_inputs.fresh,
+            notify_webhooks=error.search_inputs.notify_webhooks,
+            coordinates=error.search_inputs.coordinates,
+            idempotency_key=error.idempotency_key,
+        )
+    print(f"Search {search.id}: {search.status}")
+```
+
+### Webhook handler
+
+<!-- snippet: webhook_django -->
+```python
+import logging
+import os
+
+import alsoasked
+from alsoasked import AlsoAskedClient
+from django.core.exceptions import RequestDataTooBig
+from django.http import HttpRequest, HttpResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+logger = logging.getLogger(__name__)
+client = AlsoAskedClient.from_env()
+signing_key = os.environ["ALSOASKED_WEBHOOK_SIGNING_KEY"]
+
+
+def is_our_search(search_id: str) -> bool:
+    """Return whether the app made this search (look it up in your own database)."""
+    return bool(search_id)
+
+
+def queue_search(search_id: str) -> None:
+    """Queue the search ID for a background job (for example a Celery task's delay())."""
+    logger.info("Queued search %s", search_id)
+
+
+@csrf_exempt  # Without it, Django answers the POST with 403.
+@require_POST
+def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
+    try:
+        # DATA_UPLOAD_MAX_MEMORY_SIZE (2.5 MB by default) caps request.body; settings.py raises it.
+        event = alsoasked.verify_webhook(request.body, request.headers, signing_key)
+    except RequestDataTooBig:
+        logger.warning("Webhook body over DATA_UPLOAD_MAX_MEMORY_SIZE")
+        return HttpResponse(status=413)
+    except alsoasked.WebhookVerificationError as error:
+        logger.warning("Webhook failed verification: %s", error.reason)
+        return HttpResponse(status=401)
+    except alsoasked.WebhookMalformedBodyError:
+        logger.warning("Authentic webhook with an unusable body")
+        return HttpResponse(status=204)
+    if event.environment is None:  # A v1 body: accept only searches this app made.
+        if not is_our_search(event.search.id):
+            return HttpResponse(status=204)
+    elif event.environment != client.environment:  # One key signs live and sandbox.
+        return HttpResponse(status=204)
+    queue_search(event.search.id)  # Dedupe on event.event_id in the job.
+    return HttpResponse(status=204)
+```
+
+### Error classes
+
+<!-- snippet: handle_errors -->
+```python
+import alsoasked
+from alsoasked import AlsoAskedClient
+
+
+def ids(error: alsoasked.AlsoAskedError) -> str:
+    return f"request ID {error.request_id}, Ray ID {error.ray_id}, retryable {error.retryable}"
+
+
+terms = ["how to grow broad beans"]
+try:
+    with AlsoAskedClient.from_env() as client:
+        search = client.perform_search(terms)
+        print(f"Search {search.id} is {search.status}")
+except alsoasked.ConfigurationError as error:
+    print(f"Fix the configuration: {error.message}")
+except alsoasked.InvalidArgumentError as error:
+    print(f"Fix the argument {error.argument}: {error.message}")
+except alsoasked.AuthenticationError as error:
+    print(f"Check ALSOASKED_API_KEY: {ids(error)}")
+except alsoasked.InsufficientPlanError as error:
+    print(f"The plan has no API access: {ids(error)}")
+except alsoasked.InsufficientCreditsError as error:
+    print(f"Not enough credits ({error.credits} left): {ids(error)}")
+except alsoasked.BadRequestError as error:
+    print(f"The server couldn't read the request: {ids(error)}")
+except alsoasked.NotFoundError as error:
+    print(f"The search isn't in the search history: {ids(error)}")
+except alsoasked.UnknownEndpointError as error:
+    print(f"Include /v1.1 in the base URL: {ids(error)}")
+except alsoasked.MethodNotAllowedError as error:
+    print(f"The endpoint allows {error.allow}: {ids(error)}")
+except alsoasked.ValidationError as error:
+    for field_error in error.field_errors:
+        print(f"{field_error.field}: {field_error.message}")
+except alsoasked.IdempotencyKeyMismatchError as error:
+    print(f"The key {error.idempotency_key} was used for another search: {ids(error)}")
+except alsoasked.RateLimitError as error:
+    print(f"Rate limited; retry after {error.retry_after} seconds: {ids(error)}")
+except alsoasked.ServerError as error:
+    print(f"The API failed; no search was charged: {ids(error)}")
+except alsoasked.APIError as error:
+    print(f"HTTP {error.status_code} ({error.type}): {error.body_excerpt} {ids(error)}")
+except alsoasked.UnexpectedResponseError as error:
+    print(f"Unexpected HTTP {error.status_code} to {error.location}: {ids(error)}")
+except alsoasked.APITimeoutError as error:
+    print(f"Timed out after {error.attempts} attempts: {ids(error)}")
+except alsoasked.APIConnectionError as error:
+    print(f"No response after {error.attempts} attempts: {error.__cause__!r} {ids(error)}")
+except alsoasked.SearchOutcomeUnknownError as error:
+    print(f"Resend with the same terms and key {error.idempotency_key} by {error.retry_before}")
+except alsoasked.SearchWaitTimeoutError as error:
+    print(f"Search {error.search_id} is still running; call wait_for_search again")
+except alsoasked.SearchDeletedError as error:
+    print(f"Search {error.search_id} was deleted: {ids(error)}")
+except alsoasked.AlsoAskedError as error:  # The default arm: a class added in a later version.
+    print(f"{type(error).__name__}: {error.message} {ids(error)}")
+```
+
+## Docs
+
+- [README](README.md)
+- [Examples](examples/)
+- [AlsoAsked developer docs](https://developers.alsoasked.com/llms.txt)
