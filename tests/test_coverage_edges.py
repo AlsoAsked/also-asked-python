@@ -34,9 +34,9 @@ from alsoasked._errors import (
     WebhookBodyTooLargeError,
     WebhookMalformedBodyError,
     WebhookVerificationError,
-    error_json,
 )
 from alsoasked.testing import SAMPLE_WEBHOOK_BODY, sign_webhook_for_testing
+from error_helpers import error_json
 
 KEY = "0" * 96
 NOW = 1796126400
