@@ -103,6 +103,12 @@ class AsyncAlsoAskedClient:
                 ``follow_redirects=False`` on every request. Unit tests pass
                 ``httpx2.AsyncClient(transport=httpx2.MockTransport(...))``.
             user_agent_suffix: Text appended to the User-Agent after a space.
+
+        Examples:
+            >>> from alsoasked import AsyncAlsoAskedClient
+            >>> client = AsyncAlsoAskedClient("aa-sandbox-" + "0" * 32)
+            >>> client.environment
+            <Environment.SANDBOX: 'sandbox'>
         """
         self._config = make_config(
             api_key,
@@ -158,6 +164,13 @@ class AsyncAlsoAskedClient:
 
         Raises:
             ConfigurationError: When the operation raises ``ConfigurationError``.
+
+        Examples:
+            >>> import os
+            >>> os.environ["ALSOASKED_API_KEY"] = "aa-sandbox-" + "0" * 32
+            >>> client = AsyncAlsoAskedClient.from_env()
+            >>> client.environment
+            <Environment.SANDBOX: 'sandbox'>
         """
         import os
 
@@ -210,6 +223,11 @@ class AsyncAlsoAskedClient:
 
         Returns:
             The result.
+
+        Examples:
+            >>> async with AsyncAlsoAskedClient("aa-sandbox-" + "0" * 32) as client:
+            ...     client.environment
+            <Environment.SANDBOX: 'sandbox'>
         """
         return self
 
@@ -274,9 +292,16 @@ class AsyncAlsoAskedClient:
 
         Returns:
             The account, with the response's ``meta``.
+
+        Examples:
+            >>> account = await client.get_account()
+            >>> account.credits >= 0
+            True
         """
         response, meta = await self._request("GET", "/account")
-        return cast("Account", _decode_or_unexpected(response, meta, "account"))
+        return cast(
+            "Account", _decode_or_unexpected(response, meta, "account", operation="GET /account")
+        )
 
     async def list_searches(
         self,
@@ -295,6 +320,11 @@ class AsyncAlsoAskedClient:
 
         Returns:
             The page.
+
+        Examples:
+            >>> page = await client.list_searches(count=20)
+            >>> len(page.results) <= 20
+            True
         """
         _check_page_count(page, count)
         query: list[str] = []
@@ -304,7 +334,9 @@ class AsyncAlsoAskedClient:
             query.append(f"count={count}")
         path = "/search" + ("?" + "&".join(query) if query else "")
         response, meta = await self._request("GET", path)
-        return cast("SearchPage", _decode_or_unexpected(response, meta, "page"))
+        return cast(
+            "SearchPage", _decode_or_unexpected(response, meta, "page", operation="GET /search")
+        )
 
     async def iterate_searches(
         self,
@@ -327,6 +359,10 @@ class AsyncAlsoAskedClient:
 
         Raises:
             RateLimitError: When a 429's ``Retry-After`` exceeds ``max_retry_wait``.
+
+        Examples:
+            >>> async for summary in client.iterate_searches(count=100):
+            ...     print(summary.id, summary.terms)
         """
         _check_page_count(page, count)
         seen: set[str] = set()
@@ -356,10 +392,17 @@ class AsyncAlsoAskedClient:
 
         Returns:
             The search, with the response's ``meta``.
+
+        Examples:
+            >>> search = await client.get_search("9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba")
+            >>> search.is_complete
+            True
         """
         valid = validate_search_id(search_id)
         response, meta = await self._request("GET", f"/search/{valid}")
-        return cast("Search", _decode_or_unexpected(response, meta, "search"))
+        return cast(
+            "Search", _decode_or_unexpected(response, meta, "search", operation="GET /search")
+        )
 
     async def delete_search(self, search_id: str) -> ResponseMeta:
         """Delete a search from the search history.
@@ -369,6 +412,11 @@ class AsyncAlsoAskedClient:
 
         Returns:
             The response metadata of the ``DELETE``.
+
+        Examples:
+            >>> meta = await client.delete_search("9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba")
+            >>> meta.request_id is not None
+            True
         """
         valid = validate_search_id(search_id)
         _, meta = await self._request("DELETE", f"/search/{valid}", delete_search_id=valid)
@@ -413,12 +461,16 @@ class AsyncAlsoAskedClient:
         wait_bound = _Deadline(wait_timeout, self._transport.clock.monotonic)
         conflict_bound = None if wait else _Deadline(15.0, self._transport.clock.monotonic)
         async_decider = _async_decider(_Deadline(None, self._transport.clock.monotonic), wait_bound)
-        post_default = 130.0 if len(values) == 1 else 30.0
+        post_default = 130.0 if wait and len(values) == 1 else 30.0
         response, meta = await self._request(
             "POST",
             "/search",
             body=body,
-            request_timeout=self._config.request_timeout or post_default,
+            request_timeout=(
+                self._config.request_timeout
+                if self._config.request_timeout is not None
+                else post_default
+            ),
             idempotency_key=key,
             search_state=state,
             is_post=True,
@@ -539,6 +591,11 @@ class AsyncAlsoAskedClient:
 
         Returns:
             The complete search.
+
+        Examples:
+            >>> search = await client.perform_search(["when to plant broad beans"], depth=2)
+            >>> search.is_complete
+            True
         """
         return await self._perform_or_start(
             terms,
@@ -572,7 +629,7 @@ class AsyncAlsoAskedClient:
         ``fresh`` is, and terms that are equal after the server's trimming count once.
 
         Get the results from a webhook event or ``wait_for_search``. If it raises
-        ``SearchOutcomeUnknownError``, call ``start_search`` again with the same terms in the
+        ``SearchOutcomeUnknownError``, call ``perform_search`` again with the same terms in the
         same order, the same options and ``idempotency_key=error.idempotency_key`` before
         ``error.retry_before``.
 
@@ -588,6 +645,11 @@ class AsyncAlsoAskedClient:
 
         Returns:
             The search as created, usually still running.
+
+        Examples:
+            >>> search = await client.start_search("when to plant broad beans")
+            >>> (await client.wait_for_search(search.id)).is_complete
+            True
         """
         return await self._perform_or_start(
             terms,
@@ -620,6 +682,11 @@ class AsyncAlsoAskedClient:
 
         Returns:
             The complete search.
+
+        Examples:
+            >>> search = await client.wait_for_search("9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba")
+            >>> search.is_complete
+            True
         """
         valid = validate_search_id(search_id)
         state = _SearchState(
@@ -671,17 +738,26 @@ class AsyncAlsoAskedClient:
                     request_ids=state.last_request_ids,
                     ray_ids=state.last_ray_ids,
                 )
+            remaining = wait_deadline.remaining()
+            configured = self._config.request_timeout
+            default_timeout = 30.0 if configured is None else configured
             response, meta = await self._request(
                 "GET",
                 f"/search/{search_id}",
-                request_timeout=self._config.request_timeout,
+                request_timeout=(
+                    default_timeout
+                    if remaining is None
+                    else min(default_timeout, max(0.0, remaining))
+                ),
                 search_state=state,
                 search_id=search_id,
                 idempotency_key=state.idempotency_key or None,
                 poll=True,
                 wait_deadline=wait_deadline,
             )
-            search = decode_search(_json(response), meta=meta)
+            search = cast(
+                "Search", _decode_or_unexpected(response, meta, "search", operation="GET /search")
+            )
             state.last_search = search
             state.last_meta = meta
             state.last_request_ids = response.request_ids
@@ -715,5 +791,10 @@ class AsyncAlsoAskedClient:
 
         Returns:
             The key.
+
+        Examples:
+            >>> key = client.new_idempotency_key()
+            >>> len(key)
+            36
         """
         return self._transport.new_idempotency_key()

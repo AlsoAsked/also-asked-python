@@ -98,6 +98,12 @@ class AlsoAskedClient:
                 every request. Unit tests pass
                 ``httpx2.Client(transport=httpx2.MockTransport(...))``.
             user_agent_suffix: Text appended to the User-Agent after a space.
+
+        Examples:
+            >>> from alsoasked import AlsoAskedClient
+            >>> client = AlsoAskedClient("aa-sandbox-" + "0" * 32)
+            >>> client.environment
+            <Environment.SANDBOX: 'sandbox'>
         """
         self._config: ClientConfig = make_config(
             api_key,
@@ -153,6 +159,13 @@ class AlsoAskedClient:
 
         Raises:
             ConfigurationError: When the operation raises ``ConfigurationError``.
+
+        Examples:
+            >>> import os
+            >>> os.environ["ALSOASKED_API_KEY"] = "aa-sandbox-" + "0" * 32
+            >>> client = AlsoAskedClient.from_env()
+            >>> client.environment
+            <Environment.SANDBOX: 'sandbox'>
         """
         import os
 
@@ -205,6 +218,11 @@ class AlsoAskedClient:
 
         Returns:
             The result.
+
+        Examples:
+            >>> with AlsoAskedClient("aa-sandbox-" + "0" * 32) as client:
+            ...     client.environment
+            <Environment.SANDBOX: 'sandbox'>
         """
         return self
 
@@ -275,9 +293,16 @@ class AlsoAskedClient:
 
         Returns:
             The account, with the response's ``meta``.
+
+        Examples:
+            >>> account = client.get_account()
+            >>> account.credits >= 0
+            True
         """
         response, meta = self._request("GET", "/account", deadline=deadline)
-        return cast("Account", _decode_or_unexpected(response, meta, "account"))
+        return cast(
+            "Account", _decode_or_unexpected(response, meta, "account", operation="GET /account")
+        )
 
     def list_searches(
         self,
@@ -298,6 +323,11 @@ class AlsoAskedClient:
 
         Returns:
             The page.
+
+        Examples:
+            >>> page = client.list_searches(count=20)
+            >>> len(page.results) <= 20
+            True
         """
         _check_page_count(page, count)
         query: list[str] = []
@@ -307,7 +337,9 @@ class AlsoAskedClient:
             query.append(f"count={count}")
         path = "/search" + ("?" + "&".join(query) if query else "")
         response, meta = self._request("GET", path, deadline=deadline)
-        return cast("SearchPage", _decode_or_unexpected(response, meta, "page"))
+        return cast(
+            "SearchPage", _decode_or_unexpected(response, meta, "page", operation="GET /search")
+        )
 
     def iterate_searches(
         self,
@@ -332,6 +364,10 @@ class AlsoAskedClient:
 
         Raises:
             RateLimitError: When a 429's ``Retry-After`` exceeds ``max_retry_wait``.
+
+        Examples:
+            >>> for summary in client.iterate_searches(count=100):
+            ...     print(summary.id, summary.terms)
         """
         _check_page_count(page, count)
         seen: set[str] = set()
@@ -363,10 +399,17 @@ class AlsoAskedClient:
 
         Returns:
             The search, with the response's ``meta``.
+
+        Examples:
+            >>> search = client.get_search("9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba")
+            >>> search.is_complete
+            True
         """
         valid = validate_search_id(search_id)
         response, meta = self._request("GET", f"/search/{valid}", deadline=deadline)
-        return cast("Search", _decode_or_unexpected(response, meta, "search"))
+        return cast(
+            "Search", _decode_or_unexpected(response, meta, "search", operation="GET /search")
+        )
 
     def delete_search(self, search_id: str, *, deadline: float | None = None) -> ResponseMeta:
         """Delete a search from the search history.
@@ -377,6 +420,11 @@ class AlsoAskedClient:
 
         Returns:
             The response metadata of the ``DELETE``.
+
+        Examples:
+            >>> meta = client.delete_search("9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba")
+            >>> meta.request_id is not None
+            True
         """
         valid = validate_search_id(search_id)
         _, meta = self._request(
@@ -425,13 +473,17 @@ class AlsoAskedClient:
         wait_bound = _Deadline(wait_timeout, self._transport.clock.monotonic)
         conflict_bound = None if wait else _Deadline(15.0, self._transport.clock.monotonic)
         async_decider = _async_decider(bound, wait_bound)
-        post_default = 130.0 if len(values) == 1 else 30.0
+        post_default = 130.0 if wait and len(values) == 1 else 30.0
         response, meta = self._request(
             "POST",
             "/search",
             body=body,
             deadline=deadline,
-            request_timeout=self._config.request_timeout or post_default,
+            request_timeout=(
+                self._config.request_timeout
+                if self._config.request_timeout is not None
+                else post_default
+            ),
             idempotency_key=key,
             search_state=state,
             is_post=True,
@@ -466,7 +518,7 @@ class AlsoAskedClient:
                     rate_limit=meta.rate_limit,
                     cause=exc,
                 ) from exc
-            raise
+            raise _unexpected_decode(response, meta, operation="POST /search", cause=exc) from exc
         if search.is_deleted:
             if not wait:
                 return search
@@ -550,6 +602,11 @@ class AlsoAskedClient:
 
         Returns:
             The complete search.
+
+        Examples:
+            >>> search = client.perform_search(["when to plant broad beans"], depth=2)
+            >>> search.is_complete
+            True
         """
         return self._perform_or_start(
             terms,
@@ -585,7 +642,7 @@ class AlsoAskedClient:
         ``fresh`` is, and terms that are equal after the server's trimming count once.
 
         Get the results from a webhook event or ``wait_for_search``. If it raises
-        ``SearchOutcomeUnknownError``, call ``start_search`` again with the same terms in the
+        ``SearchOutcomeUnknownError``, call ``perform_search`` again with the same terms in the
         same order, the same options and ``idempotency_key=error.idempotency_key`` before
         ``error.retry_before``.
 
@@ -602,6 +659,11 @@ class AlsoAskedClient:
 
         Returns:
             The search as created, usually still running.
+
+        Examples:
+            >>> search = client.start_search("when to plant broad beans")
+            >>> client.wait_for_search(search.id).is_complete
+            True
         """
         return self._perform_or_start(
             terms,
@@ -637,6 +699,11 @@ class AlsoAskedClient:
 
         Returns:
             The complete search.
+
+        Examples:
+            >>> search = client.wait_for_search("9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba")
+            >>> search.is_complete
+            True
         """
         valid = validate_search_id(search_id)
         state = _SearchState(
@@ -691,18 +758,31 @@ class AlsoAskedClient:
                     request_ids=state.last_request_ids,
                     ray_ids=state.last_ray_ids,
                 )
+            remaining = [
+                value
+                for value in (deadline.remaining(), wait_deadline.remaining())
+                if value is not None
+            ]
+            poll_bound = max(0.0, min(remaining)) if remaining else None
+            configured = self._config.request_timeout
+            default_timeout = 30.0 if configured is None else configured
             response, meta = self._request(
                 "GET",
                 f"/search/{search_id}",
-                deadline=None,
-                request_timeout=self._config.request_timeout,
+                deadline=poll_bound,
+                request_timeout=(
+                    default_timeout if poll_bound is None else min(default_timeout, poll_bound)
+                ),
                 search_state=state,
                 search_id=search_id,
                 idempotency_key=state.idempotency_key or None,
                 poll=True,
                 wait_deadline=wait_deadline,
             )
-            search = decode_search(_json(response), meta=meta)
+            search = cast(
+                "Search",
+                _decode_or_unexpected(response, meta, "search", operation="GET /search"),
+            )
             state.last_search = search
             state.last_meta = meta
             state.last_request_ids = response.request_ids
@@ -736,26 +816,60 @@ class AlsoAskedClient:
 
         Returns:
             The key.
+
+        Examples:
+            >>> key = client.new_idempotency_key()
+            >>> len(key)
+            36
         """
         return self._transport.new_idempotency_key()
 
 
-def _decode_or_unexpected(response: Response, meta: ResponseMeta, kind: str) -> object:
+def _unexpected_decode(
+    response: Response, meta: ResponseMeta, *, operation: str, cause: BaseException
+) -> BaseException:
+    from alsoasked._errors import UnexpectedResponseError
+
+    body = response.body
+    content_type = response.header("Content-Type")
+    when = dt.datetime.fromtimestamp(response.arrived_at, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    message = "The AlsoAsked API returned HTTP 200 with a body that doesn't decode."
+    message += (
+        f" Request IDs: {', '.join(response.request_ids)}."
+        if response.request_ids
+        else f" No request ID; last response at {when}, {operation}."
+    )
+    return UnexpectedResponseError(
+        message,
+        status_code=200,
+        request_ids=response.request_ids,
+        ray_ids=response.ray_ids,
+        attempts=response.attempts,
+        content_type=content_type,
+        body_excerpt=body.decode("utf-8", errors="replace")[:500],
+        request_id=meta.request_id,
+        ray_id=meta.ray_id,
+        credits=meta.credits,
+        rate_limit=meta.rate_limit,
+        cause=cause,
+    )
+
+
+def _decode_or_unexpected(
+    response: Response, meta: ResponseMeta, kind: str, *, operation: str
+) -> object:
     """Decode a successful body, turning any malformed 2xx into UnexpectedResponseError.
 
     Args:
         response: The response.
         meta: The meta.
         kind: The kind.
+        operation: The operation.
 
     Returns:
         The result.
 
-    Raises:
-        UnexpectedResponseError: When the operation raises ``UnexpectedResponseError``.
-    """
-    from alsoasked._errors import UnexpectedResponseError
-
+    """  # noqa: DOC501, DOC503 - the helper returns an SDK error
     try:
         wire = _json(response)
         if kind == "account":
@@ -764,28 +878,7 @@ def _decode_or_unexpected(response: Response, meta: ResponseMeta, kind: str) -> 
             return decode_page(wire, meta=meta)
         return decode_search(wire, meta=meta)
     except Exception as exc:
-        body = response.body
-        content_type = response.header("Content-Type")
-        message = "The AlsoAsked API returned HTTP 200 with a body that doesn't decode."
-        message += (
-            f" Request IDs: {meta.request_id}."
-            if meta.request_id
-            else " No request ID; last response at 2026-12-01T12:00:00Z, GET /account."
-        )
-        raise UnexpectedResponseError(
-            message,
-            status_code=200,
-            request_ids=(meta.request_id,) if meta.request_id else (),
-            ray_ids=(meta.ray_id,) if meta.ray_id else (),
-            attempts=1,
-            content_type=content_type,
-            body_excerpt=body.decode("utf-8", errors="replace")[:500],
-            request_id=meta.request_id,
-            ray_id=meta.ray_id,
-            credits=meta.credits,
-            rate_limit=meta.rate_limit,
-            cause=exc,
-        ) from exc
+        raise _unexpected_decode(response, meta, operation=operation, cause=exc) from exc
 
 
 def _json(response: Response) -> object:

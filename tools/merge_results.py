@@ -19,17 +19,21 @@ def merge(into: dict[str, Any], new: dict[str, Any]) -> None:
             target[key] = result
             continue
         if existing["status"] != result["status"]:
-            if "skipped" in {existing["status"], result["status"]}:
+            statuses = {existing["status"], result["status"]}
+            if "skipped" in statuses:
                 skipped = existing if existing["status"] == "skipped" else result
-                passed = result if skipped is existing else existing
-                skipped.clear()
-                skipped.update(passed)
-                existing = skipped
+                other = result if skipped is existing else existing
+                reason = skipped.get("reason", "skipped in one pass")
+                if other["status"] == "passed":
+                    other["status"] = "skipped"
+                    other["reason"] = reason
+                skipped["status"] = "skipped"
+                skipped["reason"] = reason
+                existing = skipped if other["status"] == "skipped" else other
             else:
+                previous = existing["status"]
                 existing["status"] = "failed"
-                existing["reason"] = (
-                    f"{existing['status']} in one pass, {result['status']} in another"
-                )
+                existing["reason"] = f"{previous} in one pass, {result['status']} in another"
         existing["pass"] = sorted(set(existing.get("pass", [])) | set(result.get("pass", [])))
 
 

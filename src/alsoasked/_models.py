@@ -216,7 +216,12 @@ class Query:
 
     @property
     def is_success(self) -> bool:
-        """Whether ``status`` is ``success``. It doesn't mean there is at least one result."""
+        """Whether ``status`` is ``success``. It doesn't mean there is at least one result.
+
+        Examples:
+            >>> query.is_success
+            True
+        """
         return self.status == "success"
 
     def results_depth_first(self) -> Iterator[Result]:
@@ -224,6 +229,10 @@ class Query:
 
         Yields:
             Result: Every result, each before its children.
+
+        Examples:
+            >>> for result in query.results_depth_first():
+            ...     print(result.question)
         """
         for result in self.results:
             yield result
@@ -276,6 +285,10 @@ class Search:
 
         For a status this SDK version doesn't know, it is true when the server sent the
         queries, the same rule ``wait_for_search`` stops on.
+
+        Examples:
+            >>> search.is_complete
+            True
         """
         if self.status in {"success", "no_results", "error"}:
             return True
@@ -285,7 +298,12 @@ class Search:
 
     @property
     def is_deleted(self) -> bool:
-        """Whether the search was deleted."""
+        """Whether the search was deleted.
+
+        Examples:
+            >>> search.is_deleted
+            False
+        """
         return self.deleted
 
     def results_depth_first(self) -> Iterator[Result]:
@@ -293,6 +311,10 @@ class Search:
 
         Yields:
             Result: Every result, query by query, each before its children.
+
+        Examples:
+            >>> for result in search.results_depth_first():
+            ...     print(result.question)
         """
         for query in self.queries:
             yield from query.results_depth_first()
@@ -336,7 +358,12 @@ class SearchSummary:
 
     @property
     def is_deleted(self) -> bool:
-        """Whether the search was deleted."""
+        """Whether the search was deleted.
+
+        Examples:
+            >>> summary.is_deleted
+            False
+        """
         return self.deleted
 
 

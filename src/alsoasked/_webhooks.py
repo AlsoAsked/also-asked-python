@@ -69,10 +69,10 @@ def verify_webhook(
     Returns:
         The verified event.
 
-    Args:
-        raw_body: The raw body.
-        headers: The headers.
-        signing_key: The signing key.
+    Examples:
+        >>> event = verify_webhook(request.body, request.headers, signing_key)
+        >>> if event.environment == client.environment:
+        ...     queue(event.search.id)
 
     Raises:
         TypeError: When the operation raises ``TypeError``.
