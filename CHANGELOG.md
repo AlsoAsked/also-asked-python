@@ -24,6 +24,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The conformance submodule moves to 234d219, the commit the contract-v1.0.0 tag will name.
 - The `conformance` submodule moves to b29858b, whose names table lists the stub's names, and Biome now checks
   `biome.json`, which the shared sync writes in Biome's own format.
 - The `conformance` submodule moves to fc35551, whose names table holds the owner's triage answers and lists
