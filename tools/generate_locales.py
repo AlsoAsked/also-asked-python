@@ -54,7 +54,10 @@ def render(locales: dict[str, dict[str, object]]) -> str:
         if not isinstance(codes, list):
             msg = f"{SOURCE}: {key}.codes isn't a list"
             raise TypeError(msg)
-        pairs = [(str(c["code"]), str(c["name"])) for c in codes]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+        pairs = [
+            (str(cast("dict[str, object]", c)["code"]), str(cast("dict[str, object]", c)["name"]))
+            for c in codes
+        ]
         lines += [
             "",
             "",
@@ -75,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the command line."""
     parser = argparse.ArgumentParser(description="Write the Language and Region constants.")
     _ = parser.add_argument("--check", action="store_true", help="fail when the file differs")
-    check = bool(parser.parse_args(argv).check)  # pyright: ignore[reportAny]
+    check = bool(parser.parse_args(argv).check)
     locales = cast("dict[str, dict[str, object]]", json.loads(SOURCE.read_text(encoding="utf-8")))
     text = render(locales)
     if check:
