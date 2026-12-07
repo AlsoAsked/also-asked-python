@@ -819,7 +819,7 @@ def test_request_policy_poll_429_and_conflict() -> None:
 
 
 def test_error_json_for_non_api_error() -> None:
-    from alsoasked._errors import error_json
+    from error_helpers import error_json
 
     assert "message" in error_json(alsoasked.ConfigurationError("bad"))
 

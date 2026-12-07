@@ -375,9 +375,7 @@ class AlsoAskedClient:
         while True:
             try:
                 result = self.list_searches(page=current, count=count, deadline=deadline)
-            except RateLimitError as error:
-                if error.page is None:
-                    error._set_resume_page(current)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+            except RateLimitError:
                 raise
             for item in result.results:
                 if item.id not in seen:
@@ -494,7 +492,7 @@ class AlsoAskedClient:
         )
         try:
             search = decode_search(_json(response), meta=_search_meta(meta, key, response))
-        except Exception as exc:
+        except (DecodeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             if state.ambiguous:
                 from alsoasked._errors import UnexpectedResponseError
 
@@ -524,7 +522,7 @@ class AlsoAskedClient:
                 return search
             raise SearchDeletedError(
                 f"Search {search.id} was deleted. Perform a new search with a new "  # pyright: ignore[reportImplicitStringConcatenation]
-                "{input.idempotencyKey}.",
+                "idempotency_key.",
                 search_id=search.id,
                 idempotency_key=key,
                 request_ids=response.request_ids,
@@ -877,7 +875,7 @@ def _decode_or_unexpected(
         if kind == "page":
             return decode_page(wire, meta=meta)
         return decode_search(wire, meta=meta)
-    except Exception as exc:
+    except (DecodeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise _unexpected_decode(response, meta, operation=operation, cause=exc) from exc
 
 
