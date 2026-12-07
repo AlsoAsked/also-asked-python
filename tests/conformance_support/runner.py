@@ -68,6 +68,7 @@ class VirtualClock:
         self.server_offset = server_offset
         self.sleeps: list[float] = []
         self.cancel_at: float | None = None
+        self._lock = threading.Lock()
 
     def now(self) -> float:
         return self.wall
@@ -77,15 +78,20 @@ class VirtualClock:
 
     def sleep(self, seconds: float) -> None:
         seconds = max(0.0, seconds)
-        self.sleeps.append(seconds)
-        if self.cancel_at is not None and self.mono < self.cancel_at <= self.mono + seconds:
-            elapsed = self.cancel_at - self.mono
-            self.wall += elapsed
-            self.mono = self.cancel_at
-            self.cancel_at = None
+        with self._lock:
+            self.sleeps.append(seconds)
+            if self.cancel_at is not None and self.mono < self.cancel_at <= self.mono + seconds:
+                elapsed = self.cancel_at - self.mono
+                self.wall += elapsed
+                self.mono = self.cancel_at
+                self.cancel_at = None
+                cancelled = True
+            else:
+                self.wall += seconds
+                self.mono += seconds
+                cancelled = False
+        if cancelled:
             raise _Cancelled
-        self.wall += seconds
-        self.mono += seconds
 
 
 class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
@@ -104,21 +110,84 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         self.index = 0
         self.base_path = base_path
         self.unexpected: list[str] = []
+        self._lock = threading.Lock()
+        self._lane_exchanges: dict[int, list[dict[str, Any]]] = {}
+        for exchange in self.exchanges:
+            lane = exchange.get("lane")
+            if lane is not None:
+                self._lane_exchanges.setdefault(int(lane), []).append(exchange)
+        self._lane_positions: dict[int, int] = dict.fromkeys(self._lane_exchanges, 0)
+        self._lane_by_key: dict[str, int] = {}
 
     @override
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         """Serve the async client from the same scripted exchange."""
         return self.handle_request(request)
 
+    def _next_exchange(self, request: httpx2.Request, path: str) -> dict[str, Any] | None:
+        """Return the next exchange for a request, honouring lanes (CONTRACT.md runners).
+
+        A keyed request takes the next free lane and keeps it for its key; a keyless request takes
+        the lane whose next exchange has its method and path. Without lanes, exchanges stay in
+        script order. The lock makes the selection atomic on free-threaded Python.
+        """
+        if not self._lane_exchanges:
+            if self.index >= len(self.exchanges):
+                return None
+            exchange = cast("dict[str, Any]", self.exchanges[self.index])
+            self.index += 1
+            return exchange
+        key = request.headers.get("Idempotency-Key")
+        lane: int | None = None
+        if key is not None:
+            lane = self._lane_by_key.get(key)
+            if lane is None:
+                for candidate in sorted(self._lane_exchanges):
+                    if (
+                        self._lane_positions[candidate] < len(self._lane_exchanges[candidate])
+                        and candidate not in self._lane_by_key.values()
+                    ):
+                        lane = candidate
+                        self._lane_by_key[key] = candidate
+                        break
+        else:
+            for candidate in sorted(self._lane_exchanges):
+                position = self._lane_positions[candidate]
+                lane_items = self._lane_exchanges[candidate]
+                if position >= len(lane_items):
+                    continue
+                expected = lane_items[position]["request"]
+                if expected["method"] == request.method and expected["path"] == path:
+                    lane = candidate
+                    break
+        if lane is None:
+            return None
+        position = self._lane_positions[lane]
+        lane_items = self._lane_exchanges[lane]
+        if position >= len(lane_items):
+            return None
+        self._lane_positions[lane] = position + 1
+        return lane_items[position]
+
+    @property
+    def consumed(self) -> int:
+        """The number of exchanges consumed, in all lanes and in script order."""
+        return self.index + sum(self._lane_positions.values())
+
+    @property
+    def remaining(self) -> int:
+        """The number of exchanges not consumed."""
+        return len(self.exchanges) - self.consumed
+
     @override
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
-        if self.index >= len(self.exchanges):
-            self.unexpected.append(f"{request.method} {request.url.path}")
-            return httpx2.Response(418, json={"message": "unexpected"})
-        exchange = self.exchanges[self.index]
-        self.index += 1
-        expected = exchange["request"]
         path = request.url.path[len(self.base_path) :] or "/"
+        with self._lock:
+            exchange = self._next_exchange(request, path)
+            if exchange is None:
+                self.unexpected.append(f"{request.method} {request.url.path}")
+                return httpx2.Response(418, json={"message": "unexpected"})
+        expected = exchange["request"]
         problems: list[str] = []
         if request.method != expected["method"]:
             problems.append(f"method {request.method} != {expected['method']}")
@@ -1017,8 +1086,8 @@ def run_scenario(
         if not bounds.get("min", 0) <= elapsed <= bounds.get("max", float("inf")):
             failures.append(f"elapsed {elapsed} outside {bounds}")
     if inprocess is not None and not cancel_events:
-        if inprocess.index < len(inprocess.exchanges):
-            failures.append(f"unconsumed exchanges: {len(inprocess.exchanges) - inprocess.index}")
+        if inprocess.remaining:
+            failures.append(f"unconsumed exchanges: {inprocess.remaining}")
         for exchange in inprocess.exchanges:
             failures.extend(exchange.get("failures", []))
         failures.extend(f"unexpected request {item}" for item in inprocess.unexpected)
@@ -1377,10 +1446,8 @@ def run_async_scenario(
             if not bounds.get("min", 0) <= elapsed <= bounds.get("max", float("inf")):
                 failures.append(f"elapsed {elapsed} outside {bounds}")
         if inprocess is not None and not cancel_events:
-            if inprocess.index < len(inprocess.exchanges):
-                failures.append(
-                    f"unconsumed exchanges: {len(inprocess.exchanges) - inprocess.index}"
-                )
+            if inprocess.remaining:
+                failures.append(f"unconsumed exchanges: {inprocess.remaining}")
             for exchange in inprocess.exchanges:
                 failures.extend(exchange.get("failures", []))
             failures.extend(f"unexpected request {item}" for item in inprocess.unexpected)

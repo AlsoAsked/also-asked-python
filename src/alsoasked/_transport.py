@@ -655,8 +655,6 @@ class Transport:
         self._async_sleep_seam: Callable[[float], Awaitable[None]] | None = async_sleep
         self._used_idempotency_keys: set[str] = set()
         self._key_lock = threading.Lock()
-        self._last_failure_retryable: bool = False
-        self._carry: tuple[int, int, bool] = (0, 0, False)
 
     # -- construction helpers -------------------------------------------------
 
@@ -1330,35 +1328,38 @@ class Transport:
                 except _BodyFailure as exc:
                     response, error, timed_out = exc.response, exc.cause, False
                 else:
-                    result, result_meta = self._handle_response(
-                        response=response,
-                        meta=self._decode_response(response, idempotency_key=idempotency_key),
-                        method=method,
-                        path=path,
-                        attempt_number=attempt_number,
-                        request_ids=request_ids,
-                        ray_ids=ray_ids,
-                        idempotency_key=idempotency_key,
-                        search_state=search_state,
-                        search_id=search_id,
-                        is_post=is_post,
-                        poll=poll,
-                        retries=retries,
-                        async_state=async_state,
-                        conflict_deadline=conflict_deadline,
-                        deadline=deadline,
-                        wait_deadline=wait_deadline,
-                        delete_search_id=delete_search_id,
-                        client=client,
-                        request_timeout=request_timeout,
-                        conflict_attempt=conflict_attempt,
-                        retry_number=retry_number,
-                        last_failure_retryable=last_failure_retryable,
+                    outcome: tuple[Response | None, ResponseMeta, tuple[int, int, bool], bool] = (
+                        self._handle_response(
+                            response=response,
+                            meta=self._decode_response(response, idempotency_key=idempotency_key),
+                            method=method,
+                            path=path,
+                            attempt_number=attempt_number,
+                            request_ids=request_ids,
+                            ray_ids=ray_ids,
+                            idempotency_key=idempotency_key,
+                            search_state=search_state,
+                            search_id=search_id,
+                            is_post=is_post,
+                            poll=poll,
+                            retries=retries,
+                            async_state=async_state,
+                            conflict_deadline=conflict_deadline,
+                            deadline=deadline,
+                            wait_deadline=wait_deadline,
+                            delete_search_id=delete_search_id,
+                            client=client,
+                            request_timeout=request_timeout,
+                            conflict_attempt=conflict_attempt,
+                            retry_number=retry_number,
+                            last_failure_retryable=last_failure_retryable,
+                        )
                     )
+                    result, result_meta, carry, failure_retryable = outcome
                     if result is not None:
                         return result, result_meta
-                    conflict_attempt, retry_number, ambiguous = self._carry
-                    last_failure_retryable = getattr(self, "_last_failure_retryable", False)
+                    conflict_attempt, retry_number, ambiguous = carry
+                    last_failure_retryable = failure_retryable
                     continue
             # No usable response, or a 2xx body cut off.
             if response is not None:
@@ -1512,7 +1513,7 @@ class Transport:
         conflict_attempt: int,
         retry_number: int,
         last_failure_retryable: bool,
-    ) -> tuple[Response | None, ResponseMeta]:
+    ) -> tuple[Response | None, ResponseMeta, tuple[int, int, bool], bool]:
         if response.header("X-Request-Id"):
             request_ids.append(response.header("X-Request-Id") or "")
         if response.header("CF-Ray"):
@@ -1521,7 +1522,7 @@ class Transport:
             response.request_ids = tuple(request_ids)
             response.ray_ids = tuple(ray_ids)
             response.attempts = attempt_number
-            return response, meta
+            return response, meta, (conflict_attempt, retry_number, False), False
         retry_after = parse_retry_after(response, now=self.clock.now())
         if (
             method == "DELETE"
@@ -1540,7 +1541,7 @@ class Transport:
                 response.request_ids = tuple(request_ids)
                 response.ray_ids = tuple(ray_ids)
                 response.attempts = attempt_number
-                return response, meta
+                return response, meta, (conflict_attempt, retry_number, False), True
             self._raise_response_error(
                 response,
                 method=method,
@@ -1565,10 +1566,7 @@ class Transport:
         # the request may have reached the server and charged a search.
         if ambiguous_attempt and search_state is not None:
             search_state.ambiguous = True
-        if action == "retry":
-            self._last_failure_retryable = response.status != 429
-        else:
-            self._last_failure_retryable = False
+        last_failure_retryable = action == "retry" and response.status != 429
         if action == "raise":
             self._raise_response_error(
                 response,
@@ -1625,9 +1623,12 @@ class Transport:
                 last_response=response,
                 ambiguous=ambiguous,
             )
-        # The caller's loop continues; mutable counters are carried via attributes.
-        self._carry = (conflict_attempt, retry_number, ambiguous)
-        return None, meta
+        return (
+            None,
+            meta,
+            (conflict_attempt, retry_number, ambiguous),
+            last_failure_retryable,
+        )
 
     def _connection_error(
         self,
@@ -1757,35 +1758,38 @@ class Transport:
                             return response, self._decode_response(
                                 response, idempotency_key=idempotency_key
                             )
-                    result, result_meta = self._handle_response(
-                        response=response,
-                        meta=self._decode_response(response, idempotency_key=idempotency_key),
-                        method=method,
-                        path=path,
-                        attempt_number=attempt_number,
-                        request_ids=request_ids,
-                        ray_ids=ray_ids,
-                        idempotency_key=idempotency_key,
-                        search_state=search_state,
-                        search_id=search_id,
-                        is_post=is_post,
-                        poll=poll,
-                        retries=retries,
-                        async_state=async_state,
-                        conflict_deadline=conflict_deadline,
-                        deadline=None,
-                        wait_deadline=wait_deadline,
-                        delete_search_id=delete_search_id,
-                        client=client,
-                        request_timeout=request_timeout,
-                        conflict_attempt=conflict_attempt,
-                        retry_number=retry_number,
-                        last_failure_retryable=last_failure_retryable,
+                    outcome: tuple[Response | None, ResponseMeta, tuple[int, int, bool], bool] = (
+                        self._handle_response(
+                            response=response,
+                            meta=self._decode_response(response, idempotency_key=idempotency_key),
+                            method=method,
+                            path=path,
+                            attempt_number=attempt_number,
+                            request_ids=request_ids,
+                            ray_ids=ray_ids,
+                            idempotency_key=idempotency_key,
+                            search_state=search_state,
+                            search_id=search_id,
+                            is_post=is_post,
+                            poll=poll,
+                            retries=retries,
+                            async_state=async_state,
+                            conflict_deadline=conflict_deadline,
+                            deadline=None,
+                            wait_deadline=wait_deadline,
+                            delete_search_id=delete_search_id,
+                            client=client,
+                            request_timeout=request_timeout,
+                            conflict_attempt=conflict_attempt,
+                            retry_number=retry_number,
+                            last_failure_retryable=last_failure_retryable,
+                        )
                     )
+                    result, result_meta, carry, failure_retryable = outcome
                     if result is not None:
                         return result, result_meta
-                    conflict_attempt, retry_number, ambiguous = self._carry
-                    last_failure_retryable = getattr(self, "_last_failure_retryable", False)
+                    conflict_attempt, retry_number, ambiguous = carry
+                    last_failure_retryable = failure_retryable
                     continue
             if response is not None:
                 if response.header("X-Request-Id"):
