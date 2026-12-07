@@ -73,7 +73,7 @@ def test_models_are_frozen_slotted_keyword_only(model: type) -> None:
 
 
 def test_every_exported_name_resolves() -> None:
-    assert len(MODELS) == 11
+    assert len(MODELS) == 12
     assert all(value is not None for value in EXPORTED)
     for name in alsoasked.testing.__all__:
         assert cast("object", getattr(alsoasked.testing, name)) is not None

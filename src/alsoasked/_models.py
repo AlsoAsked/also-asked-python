@@ -19,6 +19,7 @@ __all__ = [
     "ResponseMeta",
     "Result",
     "Search",
+    "SearchInputs",
     "SearchPage",
     "SearchSummary",
     "WebhookEvent",
@@ -41,6 +42,52 @@ class Coordinates:
 
     latitude: float
     longitude: float
+
+
+@final
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class SearchInputs:
+    """The terms and inputs ``POST /search`` sent, on ``SearchOutcomeUnknownError.search_inputs``.
+
+    It holds what the request body carried, never headers. Pass it back with the error's
+    ``idempotency_key`` to get the search without paying twice; an input the call didn't set is
+    ``None`` and stays unset::
+
+        try:
+            search = client.perform_search(["coffee", "tea"], language=alsoasked.Language.EN)
+        except alsoasked.SearchOutcomeUnknownError as error:
+            inputs = error.search_inputs
+            search = client.perform_search(
+                inputs.terms,
+                language=inputs.language,
+                region=inputs.region,
+                depth=inputs.depth,
+                fresh=inputs.fresh,
+                notify_webhooks=inputs.notify_webhooks,
+                coordinates=inputs.coordinates,
+                idempotency_key=error.idempotency_key,
+            )
+
+    Resend before ``error.retry_before``, with the terms in the same order.
+
+    Attributes:
+        terms: The terms in the order sent; one term is a tuple of one.
+        language: The language code sent, or ``None`` when the call didn't set it.
+        region: The region code sent, or ``None`` when the call didn't set it.
+        depth: The depth sent, or ``None`` when the call didn't set it.
+        fresh: The ``fresh`` input sent, or ``None`` when the call didn't set it.
+        notify_webhooks: The ``notify_webhooks`` input sent, or ``None`` when the call didn't
+            set it.
+        coordinates: The coordinates sent, or ``None`` when the call didn't set them.
+    """
+
+    terms: tuple[str, ...]
+    language: str | None
+    region: str | None
+    depth: int | None
+    fresh: bool | None
+    notify_webhooks: bool | None
+    coordinates: Coordinates | None
 
 
 @final
