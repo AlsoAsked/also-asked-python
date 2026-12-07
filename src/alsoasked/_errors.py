@@ -5,9 +5,8 @@ are read-only properties. A class's fields include its parents' fields.
 """
 
 import datetime as dt
-from collections.abc import Mapping
 
-from alsoasked._models import FieldError, RateLimit, Search
+from alsoasked._models import FieldError, RateLimit, Search, SearchInputs
 
 __all__ = [
     "APIConnectionError",
@@ -450,7 +449,8 @@ class SearchOutcomeUnknownError(AlsoAskedError):
 
     The search may have been created and charged. To get it without paying twice, call
     ``perform_search`` again with the same terms in the same order, the same options and
-    ``idempotency_key=error.idempotency_key`` before ``error.retry_before``. ``retryable`` is
+    ``idempotency_key=error.idempotency_key`` before ``error.retry_before``; ``search_inputs``
+    holds the terms and options as sent, and ``SearchInputs`` shows the resend. ``retryable`` is
     false, because calling ``perform_search`` again without the key can create and charge a
     second search.
     """
@@ -465,8 +465,8 @@ class SearchOutcomeUnknownError(AlsoAskedError):
         raise NotImplementedError
 
     @property
-    def search_inputs(self) -> Mapping[str, object]:
-        """The terms and options as sent in the request body, never headers.
+    def search_inputs(self) -> SearchInputs:
+        """The terms and inputs as sent in the request body, never headers, for the resend.
 
         Raises:
             NotImplementedError: Always; this is the signature-only stub.

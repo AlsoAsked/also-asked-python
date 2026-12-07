@@ -18,8 +18,13 @@ All notable changes to this project are documented in this file. The format is b
 - The README draft, and the quick start, error and Django webhook examples it copies, which type-check against
   the stub in their own uv project.
 - CI for lint, type checks, tests on Python 3.11 and 3.15, and the names check.
+- `alsoasked.SearchInputs`, a frozen dataclass of the terms and the six search inputs as sent (`None` when the
+  call didn't set one), which `SearchOutcomeUnknownError.search_inputs` now returns instead of a `Mapping`. Its
+  docstring shows the safe resend with the error's idempotency key.
 
 ### Changed
 
 - The `conformance` submodule moves to b29858b, whose names table lists the stub's names, and Biome now checks
   `biome.json`, which the shared sync writes in Biome's own format.
+- The `conformance` submodule moves to fc35551, whose names table holds the owner's triage answers and lists
+  `type.SearchInputs`.
