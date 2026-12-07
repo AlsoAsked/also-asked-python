@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -1222,7 +1223,8 @@ class MockServer:
     def __init__(self) -> None:
         self.process: subprocess.Popen[bytes] | None = None
         self.port = 0
-        self.port_file = Path("/tmp/alsoasked-python-mock-port")
+        self.tempdir = tempfile.TemporaryDirectory(prefix=f"alsoasked-mock-{os.getpid()}-")
+        self.port_file = Path(self.tempdir.name) / "port"
 
     def start(self) -> None:
         self.port_file.unlink(missing_ok=True)
@@ -1252,6 +1254,7 @@ class MockServer:
             self.process.terminate()
             self.process.wait(timeout=10)
             self.process = None
+        self.tempdir.cleanup()
 
     def _request(
         self, method: str, path: str, body: dict[str, Any] | None = None

@@ -38,9 +38,6 @@ def _verify_signing_key(signing_key: str) -> None:
     if not signing_key or signing_key.strip() != signing_key:
         msg = "The webhook signing key is empty or has leading or trailing whitespace."
         raise ConfigurationError(msg)
-    if not signing_key.strip():
-        msg = "The webhook signing key is blank."
-        raise ConfigurationError(msg)
 
 
 def verify_webhook(
@@ -135,6 +132,6 @@ def verify_webhook(
         ) from exc
 
 
-def _now() -> float:
-    # Replaced through the webhook clock seam by conformance tests.
+# Replaced through the webhook clock seam by conformance tests.
+def _now() -> float:  # pragma: no cover
     return dt.datetime.now(dt.UTC).timestamp()

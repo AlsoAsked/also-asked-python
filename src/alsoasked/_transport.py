@@ -46,6 +46,7 @@ from alsoasked._errors import (
     ValidationError,
 )
 from alsoasked._models import Coordinates, RateLimit, ResponseMeta, Search, SearchInputs
+from alsoasked._version import __version__
 
 __all__ = ["ClientConfig", "Response", "Transport", "validate_api_key", "validate_search_id"]
 
@@ -250,7 +251,7 @@ def _runtime_user_agent() -> str:
     import sys
 
     runtime = "CPython" if sys.implementation.name == "cpython" else sys.implementation.name
-    return f"{USER_AGENT_PRODUCT}/0.0.0 ({runtime}/{platform.python_version()})"
+    return f"{USER_AGENT_PRODUCT}/{__version__} ({runtime}/{platform.python_version()})"
 
 
 def _has_bad_key_characters(value: str) -> bool:
@@ -308,7 +309,8 @@ def validate_base_url(base_url: str) -> str:
     if parsed.scheme == "http" and not _is_loopback(parsed.hostname):
         msg = "Plain http base URLs are allowed only to a loopback host."
         raise ConfigurationError(msg)
-    if port is not None and not 1 <= port <= 65535:
+    # urllib raises ValueError for ports above 65535 before this check; keep the guard explicit.
+    if port is not None and not 1 <= port <= 65535:  # pragma: no cover
         msg = "The base URL has an invalid port."
         raise ConfigurationError(msg)
     return candidate
@@ -509,7 +511,8 @@ def _header_datetime(value: str | None) -> dt.datetime | None:
         parsed = email.utils.parsedate_to_datetime(value)
     except (TypeError, ValueError):
         return None
-    if parsed.tzinfo is None:
+    # parse_retry_after's HTTP-date regex only admits GMT, which is already aware.
+    if parsed.tzinfo is None:  # pragma: no cover
         parsed = parsed.replace(tzinfo=dt.UTC)
     return parsed
 
@@ -1557,9 +1560,14 @@ class Transport:
             attempt_number=retry_number + 1,
             conflict_attempt=conflict_attempt + 1,
         )
+        # Set the ambiguous marker before any retry-exhaustion raise below: a caller with
+        # max_retries=0 must still get SearchOutcomeUnknownError after an ambiguous POST, because
+        # the request may have reached the server and charged a search.
+        if ambiguous_attempt and search_state is not None:
+            search_state.ambiguous = True
         if action == "retry":
             self._last_failure_retryable = response.status != 429
-        elif action == "raise":
+        else:
             self._last_failure_retryable = False
         if action == "raise":
             self._raise_response_error(
@@ -1595,8 +1603,6 @@ class Transport:
                     search_id=search_id,
                 )
         ambiguous = ambiguous_attempt
-        if ambiguous and search_state is not None:
-            search_state.ambiguous = True
         if async_state is not None and ambiguous:
             async_state["async"] = True
         sleep, cut = self._bounded_delay(
@@ -1910,7 +1916,11 @@ class Transport:
         chunks = list(raw.iter_raw())
         compressed = b"".join(chunks)
         decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
-        body = decompressor.decompress(compressed) + decompressor.flush()
+        try:
+            body = decompressor.decompress(compressed) + decompressor.flush()
+        except zlib.error as exc:
+            msg = "the gzip body is corrupt"
+            raise httpx2.DecodingError(msg) from exc
         if not decompressor.eof:
             msg = "gzip stream ended before its end-of-stream marker"
             raise httpx2.DecodingError(msg)
@@ -1935,7 +1945,11 @@ class Transport:
         chunks = [chunk async for chunk in raw.aiter_raw()]
         compressed = b"".join(chunks)
         decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
-        body = decompressor.decompress(compressed) + decompressor.flush()
+        try:
+            body = decompressor.decompress(compressed) + decompressor.flush()
+        except zlib.error as exc:
+            msg = "the gzip body is corrupt"
+            raise httpx2.DecodingError(msg) from exc
         if not decompressor.eof:
             msg = "gzip stream ended before its end-of-stream marker"
             raise httpx2.DecodingError(msg)
