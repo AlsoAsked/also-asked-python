@@ -7,9 +7,13 @@ only ``__cause__`` (plan section 2.2), never an attribute.
 
 import datetime as dt
 import json
+import sys
 from typing import TypedDict, cast
 
-from typing_extensions import override
+if sys.version_info >= (3, 12):
+    from typing import override  # pyright: ignore[reportUnreachable]  # pragma: no cover - 3.11 floor
+else:
+    from typing_extensions import override
 
 from alsoasked._models import FieldError, RateLimit, Search, SearchInputs
 
