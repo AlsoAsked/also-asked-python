@@ -235,6 +235,7 @@ docstring-code-format = true
 
 [tool.ruff.lint]
 select = ["ALL"]
+external = ["DOC501", "DOC503"]
 ignore = [
   # Rules that conflict with the formatter.
   "W191",

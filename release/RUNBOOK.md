@@ -56,3 +56,8 @@ Status: not run yet.
   lowest-direct job. The probe's exact install of `httpx2==2.18.1` (published 2026-12-07, inside the
   7-day cooldown) was filtered, while the lowest-direct resolution selected httpx2 2.12.0. The
   standalone `uv` 0.9.28 also failed to build the sdist, so CI and local tasks use the pinned uv.
+- The independent review (2026-12-07) ran against the private checkout. Its 14 findings were fixed or
+  triaged before go-public; the review report is kept with the session records. Re-run the failed
+  checks after any change to retry, timeout, release, webhook or results code.
+- The mock-server key-regeneration gap is a contract-repo issue: the SDK's own key seam now fails on
+  over-use, but the socket mock must enforce the same rule for every SDK.

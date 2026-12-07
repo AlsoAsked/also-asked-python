@@ -87,6 +87,15 @@ jobs:
           mise exec -- uv export --only-group release --format requirements-txt --no-emit-project --output-file release-requirements.txt
       - name: Check package contents
         run: mise exec -- uv run --locked python tools/check_package.py dist
+      - name: Check the built version against the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          version="${version//-beta./b}"
+          test -f "dist/alsoasked-$version-py3-none-any.whl" || {
+            echo "no wheel for $version"; ls -l dist; exit 1;
+          }
       # BEGIN template: write-sums
       - name: Write SHA256SUMS
         id: sums
@@ -249,8 +258,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      attestations: write
     steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
       # BEGIN template: download-dist
       - name: Download the built files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -319,8 +332,7 @@ jobs:
       # END template: install-mise
       - name: Publish to PyPI
         run: |
-          "$RUNNER_TEMP/mise-bin/mise" install --locked uv
-          "$RUNNER_TEMP/mise-bin/mise" exec -- uv publish --trusted-publishing always \
+          mise exec -- uv publish --trusted-publishing always \
             --check-url https://pypi.org/simple/ dist/*.whl dist/*.tar.gz
 
   finish:
@@ -463,6 +475,13 @@ jobs:
           mise exec -- uv export --only-group release --format requirements-txt --no-emit-project --output-file release-requirements.txt
       - name: Check package contents
         run: mise exec -- uv run --locked python tools/check_package.py dist
+      - name: Check the built version against the rehearsal version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          test -f "dist/alsoasked-$VERSION-py3-none-any.whl" || {
+            echo "no wheel for $VERSION"; ls -l dist; exit 1;
+          }
       # BEGIN template: write-sums
       - name: Write SHA256SUMS
         id: sums
@@ -537,8 +556,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      attestations: write
     steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
       - name: Download the built files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -601,8 +624,7 @@ jobs:
       # END template: install-mise
       - name: Publish to TestPyPI
         run: |
-          "$RUNNER_TEMP/mise-bin/mise" install --locked uv
-          "$RUNNER_TEMP/mise-bin/mise" exec -- uv publish --trusted-publishing always \
+          mise exec -- uv publish --trusted-publishing always \
             --check-url https://test.pypi.org/simple/ dist/*.whl dist/*.tar.gz
       - name: Install the rehearsal from TestPyPI and check its metadata
         env:

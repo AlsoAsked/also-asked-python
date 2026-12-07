@@ -30,8 +30,9 @@ dev = [
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 include = ["core", "webhooks", "jobs", "serverless", "testing_example.py", "run_example.py"]
+extraPaths = ["."]
 executionEnvironments = [
-  { root = "webhooks/django", extraPaths = ["webhooks/django"] },
+  { root = "webhooks/django", extraPaths = [".", "webhooks/django"] },
   { root = "jobs", reportMissingTypeStubs = "none", reportUnknownMemberType = "none", reportUnknownVariableType = "none", reportUnknownArgumentType = "none", reportUntypedFunctionDecorator = "none", reportCallIssue = "none" },
 ]
 

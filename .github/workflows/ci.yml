@@ -269,6 +269,8 @@ jobs:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: mise run package
       - name: Quickstart against a mock session
+        env:
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: mise run package:quickstart
 
   examples:

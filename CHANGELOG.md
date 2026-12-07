@@ -33,6 +33,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- Async retry sleeps now use `asyncio.sleep`, and retry state is per call, so concurrent calls on one
+  client don't interfere and an enclosing asyncio timeout can cancel a retry sleep.
+- `start_search` uses the 30 s default, polls are bounded by the remaining `wait_timeout` and
+  `deadline`, malformed 2xx bodies raise `UnexpectedResponseError`, and caller idempotency keys
+  accept the contract's full 1–255 visible-ASCII form.
+- The independent review's release fixes: publish jobs check out the repo, verify the built version,
+  use only the permissions they need, and keep release requirements out of the distributions.
+- Webhook handler tests now receive production-shaped mock deliveries on loopback ports, including
+  tampered, stale, empty, other-environment and over-limit bodies.
 - Ambiguous POST retries now set the outcome-unknown state before retry exhaustion, so
   `max_retries=0` raises `SearchOutcomeUnknownError` when a search may have been created.
 - A truncated or corrupt gzip response now raises the SDK's decoding error path rather than leaking
