@@ -1,4 +1,4 @@
-# snippet:start quickstart ctor.fromEnv op.performSearch helper.Query.isSuccess helper.Query.resultsDepthFirst
+# snippet:start quickstart ctor.fromEnv op.performSearch helper.Search.isComplete helper.Search.isDeleted helper.Query.isSuccess helper.Query.resultsDepthFirst
 from alsoasked import AlsoAskedClient
 
 with AlsoAskedClient.from_env() as client:

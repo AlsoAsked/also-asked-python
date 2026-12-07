@@ -95,8 +95,93 @@ run = [
 
 [tasks.check]
 description = "Run every check CI runs on a push, except the version matrix"
-depends = ["lint", "test", "names"]
+depends = ["lint", "test", "coverage", "names", "results", "package", "package:quickstart", "examples:run", "examples:test", "snippets", "api-break", "audit", "lowest-direct"]
 
 [tasks.sync-shared]
 description = "Copy the shared blocks of mise.toml, .editorconfig and .gitattributes into this repo"
 run = "$PY conformance/tools/sync_shared.py --write ."
+
+[tasks.coverage]
+description = "Enforce the 90% overall and 100% critical-file coverage floors"
+depends = ["test"]
+run = "$PY tools/check_coverage.py"
+
+[tasks.results]
+description = "Run both conformance passes, merge, and validate every expected result"
+run = [
+  "PYTHONPATH=tests $PY tests/conformance_support/run_results.py --mode in-process --client both --sdk-version 1.0.0b1 --output .cache/results-in-process.json",
+  "PYTHONPATH=tests $PY tests/conformance_support/run_results.py --mode socket --client both --sdk-version 1.0.0b1 --output .cache/results-socket.json",
+  "$PY tools/merge_results.py .cache/results-in-process.json .cache/results-socket.json .cache/results.json",
+  "$PY conformance/tools/check_results.py .cache/results.json --language python --skips conformance-skips.json --sdk-version 1.0.0b1 --contract contract-v1.0.0 --socket-pass",
+]
+
+[tasks.package]
+description = "Build the wheel and sdist, check their contents allow-list, and install the wheel"
+run = [
+  "rm -rf .cache/dist .cache/install && mkdir -p .cache/dist .cache/install",
+  "mise exec -- uv build --wheel --force-pep517 -o .cache/dist",
+  "mise exec -- uv build --sdist --force-pep517 -o .cache/dist",
+  "$PY tools/check_package.py .cache/dist",
+  "uv run --locked python -m venv .cache/install",
+  ".cache/install/bin/python -m pip install --no-index --no-deps .cache/dist/alsoasked-*.whl",
+  "mise exec -- uv export --frozen --no-dev --no-emit-project --format requirements.txt -o .cache/dist/runtime-requirements.txt",
+  "mise exec -- uv pip install --python .cache/install/bin/python --requirement .cache/dist/runtime-requirements.txt",
+  ".cache/install/bin/python -c 'import importlib.metadata, importlib.resources; assert importlib.resources.files(\"alsoasked\").joinpath(\"py.typed\").is_file(); print(importlib.metadata.version(\"alsoasked\"))'",
+]
+
+[tasks."package:quickstart"]
+description = "Run the quickstart against a mock session from the installed wheel"
+depends = ["package"]
+run = "$PY tools/run_package_quickstart.py"
+
+[tasks.api-break]
+description = "Report public API changes against the last tag (report-only before 1.0.0)"
+run = "$PY tools/api_break.py"
+
+[tasks.audit]
+description = "Audit the locked runtime dependencies with pip-audit"
+run = "mise exec -- uv export --frozen --no-dev --no-emit-project --format requirements.txt | uv run --locked pip-audit --strict --disable-pip --require-hashes -r /dev/stdin"
+
+[tasks."audit-lowest"]
+description = "Audit the lowest-direct resolution; advisory before 1.0.0"
+run = "uv run --locked pip-audit --strict --disable-pip --path .cache/lowest-direct/lib/python3.11/site-packages --progress-spinner off"
+
+[tasks.snippets]
+description = "Check that README and llms.txt snippets match their example regions"
+run = "$PY conformance/tools/snippets.py check --language python"
+
+[tasks."lowest-direct"]
+description = "Install the lowest declared dependencies in a fresh venv and run the suite"
+run = "mise exec -- uv run --locked python tools/lowest_direct.py"
+
+[tasks."examples:run"]
+description = "Run every runnable example against an example mock session"
+run = "$PY tools/run_examples.py"
+
+[tasks."examples:test"]
+description = "Run the webhook handler tests of the examples project"
+run = "cd examples && uv run --locked pytest -q"
+
+[tasks."health:memory"]
+description = "Decode the 1,000-term depth-3 body and record peak memory and time"
+run = "$PY tools/memory_budget.py"
+
+[tasks."health:newest"]
+description = "Resolve the newest allowed dependencies in a fresh venv and test"
+run = "mise exec -- uv run --locked python tools/newest.py"
+
+[tasks."health:audit"]
+description = "Audit runtime dependencies for the weekly health run"
+run = "mise run audit"
+
+[tasks."health:smoke"]
+description = "The sandbox smoke suite (skips when no sandbox key is configured)"
+run = "$PY tools/sandbox_smoke.py"
+
+[tasks."health:examples"]
+description = "Advisory: run all examples with their lockfiles upgraded"
+run = "cd examples && uv lock --upgrade && uv run --locked pytest -q"
+
+[tasks.release]
+description = "Check the release preconditions and push the annotated tag"
+run = "$PY conformance/ci/release/release.py"

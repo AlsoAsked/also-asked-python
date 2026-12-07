@@ -8,24 +8,32 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- The conformance contract, pinned as the `conformance` submodule, and its shared checks: typos, rumdl, Vale,
-  Biome, tombi and the shared-block drift check.
-- The signature-only stub of the v1 public API: `AlsoAskedClient`, `AsyncAlsoAskedClient`, the models, the error
-  classes, the enums and the generated `Language` and `Region` constants, `verify_webhook` and the
-  `alsoasked.testing` module. Every call raises `NotImplementedError`; nothing is published.
-- The lint, type and docstring gates of the plan (ruff, mypy, basedpyright, pydoclint and the `--verifytypes`
-  gate), the tests, and the names check against the contract.
-- The README draft, and the quick start, error and Django webhook examples it copies, which type-check against
-  the stub in their own uv project.
-- CI for lint, type checks, tests on Python 3.11 and 3.15, and the names check.
-- `alsoasked.SearchInputs`, a frozen dataclass of the terms and the six search inputs as sent (`None` when the
-  call didn't set one), which `SearchOutcomeUnknownError.search_inputs` now returns instead of a `Mapping`. Its
-  docstring shows the safe resend with the error's idempotency key.
+- The full v1 SDK against the frozen `contract-v1.0.0`: sync and asyncio clients, models, errors,
+  generated language and region constants, webhook verification and the `alsoasked.testing` helpers.
+- Sync and async conformance runners, result merging and local edge tests. All 259 expected Python
+  results pass through the frozen checker; the coverage floor is 90% overall and 100% on the
+  webhook, retry and error files.
+- The memory-budget probe for the 1,000-term depth-3 body, the package allow-list check, lowest-direct
+  and newest-dependency jobs, the dependency audit, API-break report and sandbox smoke task.
+- The full examples project: core operations, safe resend, retries, rate limits, timeouts, bulk search,
+  Celery, Lambda-style serverless, Django, Flask, FastAPI and testing examples, each with its expected
+  output or handler test.
+- Release automation for a TestPyPI rehearsal, PyPI trusted publishing, PEP 740 attestations, GitHub
+  artifact attestations, the draft GitHub release and same-bytes verification.
+- CI on Python 3.11 to 3.15 plus the free-threaded 3.14t and 3.15t builds, with the shared lint,
+  type, docstring, packaging, examples, snippet and dependency gates.
+- `alsoasked.SearchInputs`, a frozen dataclass of the terms and the six search inputs as sent (`None`
+  when the call did not set one), which `SearchOutcomeUnknownError.search_inputs` returns.
 
 ### Changed
 
-- The conformance submodule moves to 234d219, the commit the contract-v1.0.0 tag will name.
-- The `conformance` submodule moves to b29858b, whose names table lists the stub's names, and Biome now checks
-  `biome.json`, which the shared sync writes in Biome's own format.
-- The `conformance` submodule moves to fc35551, whose names table holds the owner's triage answers and lists
-  `type.SearchInputs`.
+- The conformance submodule is pinned to 234d219, the commit the `contract-v1.0.0` tag names.
+- The README, `llms.txt`, examples and agent notes now describe the implemented SDK, including the
+  measured memory budget and release verification.
+
+### Fixed
+
+- Ambiguous POST retries now set the outcome-unknown state before retry exhaustion, so
+  `max_retries=0` raises `SearchOutcomeUnknownError` when a search may have been created.
+- A truncated or corrupt gzip response now raises the SDK's decoding error path rather than leaking
+  `zlib.error`.

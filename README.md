@@ -2,8 +2,9 @@
 
 Package `alsoasked`, import `alsoasked`. The Python client for the [AlsoAsked API](https://developers.alsoasked.com) v1.1.
 
-Status: pre-release; names may change before 1.0.0. This is the signature-only stub: every call raises
-`NotImplementedError`, and nothing is published to PyPI yet.
+Status: pre-release; names may change before 1.0.0. `1.0.0b1` is the pilot beta. Install it with
+`pip install alsoasked`; until 1.0.0 it is the default version pip picks, so pin `alsoasked==1.0.0b1` if you
+need a reproducible environment.
 
 ## Install
 
@@ -11,7 +12,7 @@ Status: pre-release; names may change before 1.0.0. This is the signature-only s
 pip install alsoasked
 ```
 
-Needs Python 3.11 or later. Its one dependency is httpx2 2.x.
+Needs Python 3.11 or later. Its one dependency is httpx2 2.x; httpx2 3.x means a new SDK major.
 
 Create a sandbox key at <https://alsoasked.com/developer/keys> (any plan) and set `ALSOASKED_API_KEY`.
 
@@ -132,21 +133,48 @@ except alsoasked.AlsoAskedError as error:  # The default arm: a class added in a
 ```
 
 `retryable` means sending the exact call again is safe. It is false on `SearchOutcomeUnknownError`, because
-calling `perform_search` again generates a new idempotency key and can create and charge a second search. To get
-the search without paying twice, call `perform_search` again with the same terms in the same order, the same
-options and `idempotency_key=error.idempotency_key` before `error.retry_before`. A request body over 8 MB gets an
-HTML 413, raised as `APIError`.
+calling `perform_search` again without the stored key generates a new one and can create and charge a second
+search. To get the search without paying twice, call `perform_search` again with the same terms in the same
+order, the same options and `idempotency_key=error.idempotency_key` before `error.retry_before`. A request body
+over 8 MB gets an HTML 413, raised as `APIError`.
 
 ## Retrying yourself
 
-The client already retries no response, 5xx responses and 429s. For your own retry loop, create the key once,
-outside the loop, with `client.new_idempotency_key()`, and pass `idempotency_key=` on every attempt with the same
-terms in the same order. A search exists under its key for 24 hours.
+<!-- snippet: safe_resend -->
+```python
+"""Resend an ambiguous POST with the same key and inputs after SearchOutcomeUnknownError."""
+
+import alsoasked
+from alsoasked import AlsoAskedClient
+
+terms = ["When to plant out broad beans?"]
+with AlsoAskedClient.from_env(max_retries=0) as client:
+    try:
+        search = client.perform_search(terms)
+    except alsoasked.SearchOutcomeUnknownError as error:
+        print("Outcome unknown; resending with the same key")
+        search = client.perform_search(
+            error.search_inputs.terms,
+            language=error.search_inputs.language,
+            region=error.search_inputs.region,
+            depth=error.search_inputs.depth,
+            fresh=error.search_inputs.fresh,
+            notify_webhooks=error.search_inputs.notify_webhooks,
+            coordinates=error.search_inputs.coordinates,
+            idempotency_key=error.idempotency_key,
+        )
+    print(f"Search {search.id}: {search.status}")
+```
+
+For your own retry loop, create the key once, outside the loop, with `client.new_idempotency_key()`, and pass
+`idempotency_key=` on every attempt with the same terms in the same order. A search exists under its key for
+24 hours. `retry_loop` and `queue_job` in `examples/` show the shape.
 
 ## Queue jobs
 
-Store the idempotency key with the job when you queue it, and pass it on every run, so a redelivered job gets the
-same search rather than a second one. The `queue_job` example (a Celery task) follows with the pilot.
+Store the idempotency key with the job when you queue it, and pass it on every run, so a redelivered job gets
+the same search rather than a second one. The Celery example `jobs/celery_job.py` creates the key before
+`apply_async()` and takes it as a task argument.
 
 ## Webhooks
 
@@ -160,13 +188,12 @@ sandbox webhook events.
 import logging
 import os
 
+import alsoasked
+from alsoasked import AlsoAskedClient
 from django.core.exceptions import RequestDataTooBig
 from django.http import HttpRequest, HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
-
-import alsoasked
-from alsoasked import AlsoAskedClient
 
 logger = logging.getLogger(__name__)
 client = AlsoAskedClient.from_env()
@@ -213,7 +240,7 @@ def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
 | Flask | `request.get_data()` | `MAX_CONTENT_LENGTH` is `None`, no limit. |
 | FastAPI | `await request.body()` | None by default; `max_body_size` on the app or route sets one. |
 
-The Flask and FastAPI handlers join `examples/webhooks/` with the pilot. Delivery facts:
+The Flask and FastAPI handlers are in `examples/webhooks/`. Delivery facts:
 
 - AlsoAsked waits 30 seconds in total for each delivery, so receive, verify and answer within that time. For very
   large searches, pass `notify_webhooks=False` and poll instead.
@@ -236,8 +263,11 @@ raises `RateLimitError` with `retry_after`. Pace yourself with `meta.rate_limit`
 
 ## Large bodies
 
-A 1,000-term search is about 67 MB at depth 2 and about 250 MB at depth 3. API responses have no body cap. The
-memory a large search needs is measured in the pilot and stated here.
+A 1,000-term search is about 67 MB at depth 2 and about 250 MB at depth 3. API responses have no body cap. This
+SDK's measured budget on CPython 3.11 is **1,708 MiB peak RSS** to decode the generated 1,000-term depth-3 body
+(541 MB of JSON) into the model tree, taking about **3 to 5 seconds** (`mise run health:memory`). The Python
+process needs no special setting beyond enough memory; the figure is the baseline the other SDKs compare with. For bodies that
+large, pass `notify_webhooks=False` and poll, because a webhook handler must answer within 30 seconds.
 
 ## Blocking times
 
@@ -256,23 +286,32 @@ search.
 ## Network
 
 With its default `trust_env`, httpx2 reads `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and trusts the system's CA
-store (`SSL_CERT_FILE` and `SSL_CERT_DIR` override it); the pilot's proxy check confirms the proxy part. To change either, pass your own `httpx2.Client` as `http_client`; the client still
-sets the URL, headers, timeouts and `follow_redirects=False` on every request.
+store (`SSL_CERT_FILE` and `SSL_CERT_DIR` override it). To change either, pass your own `httpx2.Client` as
+`http_client`, as `examples/core/custom_http_client.py` shows; the client still sets the URL, headers, timeouts
+and `follow_redirects=False` on every request. An injected client's own 5 s default is replaced per request.
 
 ## Verifying a release
 
-Releases will carry PyPI attestations. Once 1.0.0 is out, check a downloaded wheel with `gh attestation verify`
-(gh 2.102.0 or later), giving `--repo AlsoAsked/also-asked-python` and `--signer-workflow`. Builds run on
-AlsoAsked's own runners, so `--deny-self-hosted-runners` rejects them.
+Releases carry PyPI attestations. Check a downloaded wheel with `gh attestation verify` (gh 2.102.0 or later):
+
+```sh
+gh attestation verify alsoasked-1.0.0b1-py3-none-any.whl \
+  --repo AlsoAsked/also-asked-python \
+  --signer-workflow AlsoAsked/also-asked-python/.github/workflows/release.yml
+```
+
+Builds run on AlsoAsked's own runners, so `--deny-self-hosted-runners` rejects them. The same-bytes check in the
+release run compares the files on PyPI with the attested build.
 
 ## Support policy
 
-The 1.x SDK targets the AlsoAsked API v1.1. Dropping a Python version after its end of life is a minor release
-(Python 3.11 after 2027-10-31). httpx2 3.x means a new SDK major. Only the latest major gets fixes. Report security
-problems as [SECURITY.md](SECURITY.md) says.
+The 1.x SDK targets the AlsoAsked API v1.1; this file was last checked against the changelog on 2026-12-07.
+Dropping a Python version after its end of life is a minor release (Python 3.11 after 2027-10-31). httpx2 3.x
+means a new SDK major. Only the latest major gets fixes. Report security problems as
+[SECURITY.md](SECURITY.md) says.
 
 ## Links
 
 - [API reference](https://developers.alsoasked.com) and its [llms.txt](https://developers.alsoasked.com/llms.txt)
-- [Examples](examples/)
+- [Examples](examples/) and this repo's [llms.txt](llms.txt)
 - [Changelog](CHANGELOG.md)
