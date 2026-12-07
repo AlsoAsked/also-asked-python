@@ -1,0 +1,26 @@
+[
+  {
+    "id": "lifecycle/deadline-ends-429-sleep-after-ambiguous",
+    "reason": "Async Python has no deadline option; asyncio cancellation is the native bound."
+  },
+  {
+    "id": "lifecycle/deadline-ends-429-sleep-before-ambiguous",
+    "reason": "Async Python has no deadline option; asyncio cancellation is the native bound."
+  },
+  {
+    "id": "lifecycle/deadline-option-error-carries-key#poll-sleep",
+    "reason": "Async Python has no deadline option; asyncio cancellation is the native bound."
+  },
+  {
+    "id": "lifecycle/deadline-option-error-carries-key#rate-limit-sleep",
+    "reason": "Async Python has no deadline option; asyncio cancellation is the native bound."
+  },
+  {
+    "id": "lifecycle/deadline-option-error-carries-key#synchronous-post",
+    "reason": "Async Python has no deadline option; asyncio cancellation is the native bound."
+  },
+  {
+    "id": "requests/deadline-below-request-timeout",
+    "reason": "Async Python has no deadline option; asyncio cancellation is the native bound."
+  }
+]

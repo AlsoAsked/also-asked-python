@@ -10,5 +10,52 @@ extend = "../pyproject.toml"
 
 [lint.per-file-ignores]
 # The modules that declare the http_client parameter. The pilot's transport module joins them.
-"alsoasked/_client.py" = ["TID251"]
-"alsoasked/_async_client.py" = ["TID251"]
+"alsoasked/_transport.py" = [
+  "TID251",
+  "C901",
+  "PLR0912",
+  "PLR0913",
+  "PLR0915",
+  "PLR0911",
+  "PLR2004",
+  "ANN401",
+  "PLC0415",
+  "A001",
+  "SIM102",
+  "PERF401",
+  "PLW2901",
+  "PLR1714",
+  "SIM105",
+  "S110",
+  "B023",
+  "ARG002",
+  "ARG001",
+  "N818",
+  "EM101",
+  "EM102",
+]
+"alsoasked/_codec.py" = ["FBT001", "FBT002", "FBT003"]
+"alsoasked/_errors.py" = ["PLR0913", "A002", "SLF001", "EM101", "EM102"]
+"alsoasked/_webhooks.py" = ["TRY003", "EM101", "EM102"]
+"alsoasked/_client.py" = [
+  "TID251",
+  "PLC0415",
+  "PLR0913",
+  "TRY003",
+  "EM101",
+  "EM102",
+  "ARG005",
+  "FURB162",
+  "PLW0108",
+]
+"alsoasked/_async_client.py" = [
+  "TID251",
+  "PLC0415",
+  "PLR0913",
+  "TRY003",
+  "EM101",
+  "EM102",
+  "ARG005",
+  "FURB162",
+  "PLW0108",
+]

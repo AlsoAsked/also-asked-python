@@ -107,5 +107,8 @@ __all__ = [
     "WebhookMalformedBodyError",
     "WebhookVerificationError",
     "WebhookVerificationReason",
+    "testing",
     "verify_webhook",
 ]
+
+from alsoasked import testing as testing

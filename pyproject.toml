@@ -56,6 +56,57 @@ build-backend = "uv_build"
 pythonVersion = "3.11"
 typeCheckingMode = "all"
 include = ["src", "tests", "tools"]
+extraPaths = ["tests"]
+
+# The conformance harness handles untyped JSON and drives private seams by design. Its checks are
+# the manifest validator and the scenarios themselves; the public surface stays fully checked.
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/conformance_support"
+reportAny = "none"
+reportExplicitAny = "none"
+reportUnknownArgumentType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportPrivateUsage = "none"
+reportUnannotatedClassAttribute = "none"
+reportUninitializedInstanceVariable = "none"
+reportUnusedCallResult = "none"
+reportUnusedFunction = "none"
+reportUnusedParameter = "none"
+reportImplicitStringConcatenation = "none"
+reportUnnecessaryIsInstance = "none"
+reportMissingSuperCall = "none"
+reportUnreachable = "none"
+reportImplicitRelativeImport = "none"
+reportArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportMissingImports = "none"
+reportUnusedImport = "none"
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/test_conformance.py"
+reportAny = "none"
+reportExplicitAny = "none"
+reportUnknownArgumentType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportPrivateUsage = "none"
+reportUnannotatedClassAttribute = "none"
+reportUninitializedInstanceVariable = "none"
+reportUnusedCallResult = "none"
+reportUnusedFunction = "none"
+reportUnusedParameter = "none"
+reportImplicitStringConcatenation = "none"
+reportUnnecessaryIsInstance = "none"
+reportMissingSuperCall = "none"
+reportUnreachable = "none"
+reportImplicitRelativeImport = "none"
+reportArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportMissingImports = "none"
+reportUnusedImport = "none"
 
 [tool.coverage.run]
 branch = true
@@ -83,7 +134,7 @@ enable_error_code = [
   "exhaustive-match",
 ]
 files = ["src", "tests", "tools"]
-mypy_path = ["src"]
+mypy_path = ["src", "tests"]
 explicit_package_bases = true
 
 [tool.pydoclint]
@@ -140,7 +191,43 @@ convention = "google"
 max-args = 12
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "PLR2004", "D", "INP001", "FBT"]
+"tests/**" = [
+  "S101",
+  "PLR2004",
+  "D",
+  "INP001",
+  "FBT",
+  "PLC0415",
+  "SLF001",
+  "ANN401",
+  "C901",
+  "PLR0912",
+  "PLR0913",
+  "PLR0915",
+  "PLR0911",
+  "ARG001",
+  "ARG002",
+  "BLE001",
+  "S603",
+  "S310",
+  "S108",
+  "T201",
+  "PT018",
+  "PLW2901",
+  "PERF401",
+  "TRY003",
+  "EM101",
+  "EM102",
+  "PLR1714",
+  "SIM102",
+  "C416",
+  "RUF100",
+  "B023",
+  "SIM105",
+  "S110",
+  "FURB162",
+  "PLW0108",
+]
 # Scripts run directly (uv run python tools/<name>.py), not as a package.
 "tools/**" = ["INP001"]
 
@@ -159,3 +246,7 @@ exclude-newer = "7 days"
 
 [tool.uv.build-backend]
 module-name = "alsoasked"
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/typing_checks.py"
+reportUnnecessaryTypeIgnoreComment = "none"

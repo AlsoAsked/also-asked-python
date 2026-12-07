@@ -100,21 +100,23 @@ def test_async_operations_are_coroutines() -> None:
         assert is_coroutine is (name != "iterate_searches"), name
 
 
-def test_stub_raises_not_implemented() -> None:
-    with pytest.raises(NotImplementedError):
-        _ = AlsoAskedClient("aa-sandbox-0000", environment=alsoasked.Environment.SANDBOX)
-    with pytest.raises(NotImplementedError):
-        _ = alsoasked.verify_webhook(b"{}", {}, "0" * 96)
-    with pytest.raises(NotImplementedError):
-        _ = alsoasked.testing.sign_webhook_for_testing(
-            alsoasked.testing.SAMPLE_WEBHOOK_BODY, "k", 0
-        )
+def test_clients_construct_with_a_sandbox_key() -> None:
+    assert (
+        AlsoAskedClient("aa-sandbox-0000", environment=alsoasked.Environment.SANDBOX).environment
+        is alsoasked.Environment.SANDBOX
+    )
+    with pytest.raises(alsoasked.ConfigurationError):
+        _ = alsoasked.verify_webhook(b"{}", {}, "")
+    headers = alsoasked.testing.sign_webhook_for_testing(
+        alsoasked.testing.SAMPLE_WEBHOOK_BODY, "k", 0
+    )
+    assert set(headers) == {"x-alsoasked-signature", "x-alsoasked-timestamp"}
 
 
 @pytest.mark.anyio
-async def test_async_stub_raises_not_implemented() -> None:
-    with pytest.raises(NotImplementedError):
-        _ = AsyncAlsoAskedClient.from_env(environment=alsoasked.Environment.SANDBOX)
+async def test_async_client_constructs_with_a_sandbox_key() -> None:
+    client = AsyncAlsoAskedClient("aa-sandbox-0000", environment=alsoasked.Environment.SANDBOX)
+    assert client.environment is alsoasked.Environment.SANDBOX
 
 
 @pytest.mark.parametrize(
