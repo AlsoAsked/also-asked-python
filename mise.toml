@@ -32,7 +32,7 @@ run = [
   "uv run --locked ruff format",
   "uv run --locked ruff check --fix",
   "cd examples && uv run --locked ruff format",
-  "git ls-files -z --cached --others --exclude-standard -- '*.json' ':!:biome.json' | xargs -0 -r biome format --write",
+  "git ls-files -z --cached --others --exclude-standard -- '*.json' | xargs -0 -r biome format --write",
   "tombi format",
 ]
 
@@ -46,9 +46,7 @@ run = [
   "rumdl check --config conformance/shared/.rumdl.toml .",
   "vale sync",
   "vale README.md CHANGELOG.md",
-  # biome.json stays on one line, as conformance/tools/sync_shared.py writes and checks it, so Biome
-  # formats every other JSON file.
-  "git ls-files -z --cached --others --exclude-standard -- '*.json' ':!:biome.json' | xargs -0 -r biome ci",
+  "git ls-files -z --cached --others --exclude-standard -- '*.json' | xargs -0 -r biome ci",
   "tombi format --check",
   "$PY conformance/tools/sync_shared.py --check .",
   "$PY conformance/ci/release/check_template.py .",

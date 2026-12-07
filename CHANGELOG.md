@@ -18,3 +18,8 @@ All notable changes to this project are documented in this file. The format is b
 - The README draft, and the quick start, error and Django webhook examples it copies, which type-check against
   the stub in their own uv project.
 - CI for lint, type checks, tests on Python 3.11 and 3.15, and the names check.
+
+### Changed
+
+- The `conformance` submodule moves to b29858b, whose names table lists the stub's names, and Biome now checks
+  `biome.json`, which the shared sync writes in Biome's own format.
