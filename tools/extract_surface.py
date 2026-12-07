@@ -76,7 +76,7 @@ def class_members(qualified: str, cls: type[object]) -> list[Entry]:
         return [entry(owner, name, "enum case") for name in cls.__members__]
     fields: set[str] = set()
     if dataclasses.is_dataclass(cls):
-        fields = {field.name for field in dataclasses.fields(cls)}
+        fields = {field.name for field in dataclasses.fields(cls) if not field.name.startswith("_")}
     entries = [entry(owner, name, "field") for name in sorted(fields)]
     plain = class_kind(cls) == "class"
     own = cast("Mapping[str, object]", vars(cls))

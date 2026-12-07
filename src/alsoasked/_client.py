@@ -1,17 +1,47 @@
-# The stub's bodies only raise NotImplementedError, so no parameter is read yet. Remove this
-# line with the first real body (plan section 6 step 4).
-# pyright: reportUnusedParameter=false
 """The synchronous client (plan sections 2.1 to 2.10)."""
 
+import datetime as dt
+import json
 import types
-from collections.abc import Iterator, Sequence
-from typing import Self, final
+from collections.abc import Callable, Iterator, Sequence
+from typing import Self, cast, final
 
 import httpx2
 
+from alsoasked._codec import DecodeError, decode_account, decode_page, decode_search
 from alsoasked._enums import Environment
+from alsoasked._errors import (
+    InvalidArgumentError,
+    RateLimitError,
+    SearchDeletedError,
+    SearchWaitTimeoutError,
+)
 from alsoasked._locales import Language, Region
-from alsoasked._models import Account, Coordinates, ResponseMeta, Search, SearchPage, SearchSummary
+from alsoasked._models import (
+    Account,
+    Coordinates,
+    ResponseMeta,
+    Search,
+    SearchInputs,
+    SearchPage,
+    SearchSummary,
+)
+from alsoasked._transport import (
+    ASYNC_FIRST_MARGIN,
+    POLL_GAPS,
+    POLL_INTERVAL,
+    SERVER_SYNCHRONOUS_WAIT,
+    ClientConfig,
+    Response,
+    Transport,
+    _Deadline,  # pyright: ignore[reportPrivateUsage]
+    _SearchState,  # pyright: ignore[reportPrivateUsage]
+    make_config,
+    validate_coordinates,
+    validate_idempotency_key,
+    validate_search_id,
+    validate_terms,
+)
 
 __all__ = ["AlsoAskedClient"]
 
@@ -68,11 +98,20 @@ class AlsoAskedClient:
                 every request. Unit tests pass
                 ``httpx2.Client(transport=httpx2.MockTransport(...))``.
             user_agent_suffix: Text appended to the User-Agent after a space.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        self._config: ClientConfig = make_config(
+            api_key,
+            environment=environment,
+            base_url=base_url,
+            request_timeout=request_timeout,
+            max_retries=max_retries,
+            max_retry_wait=max_retry_wait,
+            user_agent_suffix=user_agent_suffix,
+        )
+        self._transport = Transport(self._config)
+        self._http = http_client if http_client is not None else httpx2.Client()
+        self._owns_http = http_client is None
+        self._closed = False
 
     @classmethod
     def from_env(
@@ -103,38 +142,71 @@ class AlsoAskedClient:
         Returns:
             The client.
 
+        Args:
+            environment: The environment.
+            base_url: The base url.
+            request_timeout: The request timeout.
+            max_retries: The max retries.
+            max_retry_wait: The max retry wait.
+            http_client: The http client.
+            user_agent_suffix: The user agent suffix.
+
         Raises:
-            NotImplementedError: Always; this is the signature-only stub.
+            ConfigurationError: When the operation raises ``ConfigurationError``.
         """
-        raise NotImplementedError
+        import os
+
+        from alsoasked._errors import ConfigurationError
+
+        api_key = os.environ.get("ALSOASKED_API_KEY", "")
+        if not api_key:
+            msg = "ALSOASKED_API_KEY isn't set or is empty."
+            raise ConfigurationError(msg)
+        env_base = os.environ.get("ALSOASKED_BASE_URL")
+        resolved_base = base_url if base_url is not None else (env_base or None)
+        return cls(
+            api_key,
+            environment=environment,
+            base_url=resolved_base,
+            request_timeout=request_timeout,
+            max_retries=max_retries,
+            max_retry_wait=max_retry_wait,
+            http_client=http_client,
+            user_agent_suffix=user_agent_suffix,
+        )
 
     @property
     def environment(self) -> Environment | None:
-        """``live`` or ``sandbox``, or ``None`` for a custom base URL with an unknown key prefix.
+        """``live`` or ``sandbox``, or ``None`` for a custom base URL with an unknown key prefix."""
+        return self._config.environment
 
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
+    @property
+    def _base_url(self) -> str:
+        """The resolved base URL, for the conformance construction dump."""
+        return self._config.base_url
+
+    def _defaults(self) -> dict[str, object]:  # pyright: ignore[reportUnusedFunction]
+        """Return the defaults dump for the conformance construction check.
+
+        Returns:
+            The result.
         """
-        raise NotImplementedError
+        return self._transport.defaults_dump()
 
     def close(self) -> None:
-        """Close the HTTP client this client created; an injected ``http_client`` stays open.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
-        """
-        raise NotImplementedError
+        """Close the HTTP client this client created; an injected ``http_client`` stays open."""
+        if not self._closed:
+            self._closed = True
+            if self._owns_http:
+                self._http.close()
 
     def __enter__(self) -> Self:
         """Return the client, so ``with`` closes it at the end.
 
         Returns:
-            The client.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
+            The result.
         """
-        raise NotImplementedError
+        return self
 
     def __exit__(
         self,
@@ -148,11 +220,52 @@ class AlsoAskedClient:
             exc_type: The exception's type, if the block raised.
             exc: The exception, if the block raised.
             traceback: The exception's traceback, if the block raised.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        self.close()
+
+    # -- operations -----------------------------------------------------------
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: dict[str, object] | None = None,
+        deadline: float | None,
+        request_timeout: float | None = None,
+        idempotency_key: str | None = None,
+        search_state: _SearchState | None = None,
+        search_id: str | None = None,
+        is_post: bool = False,
+        async_state: dict[str, bool] | None = None,
+        async_decider: Callable[[float], bool] | None = None,
+        poll: bool = False,
+        conflict_deadline: _Deadline | None = None,
+        delete_search_id: str | None = None,
+        wait_deadline: _Deadline | None = None,
+    ) -> tuple[Response, ResponseMeta]:
+        bound = _Deadline(deadline, self._transport.clock.monotonic)
+        timeout = self._config.request_timeout if request_timeout is None else request_timeout
+        if timeout is None:
+            timeout = 30.0
+        return self._transport.request_sync(
+            self._http,
+            method,
+            path,
+            body=body,
+            idempotency_key=idempotency_key,
+            request_timeout=timeout,
+            deadline=bound,
+            search_state=search_state,
+            search_id=search_id,
+            is_post=is_post,
+            async_state=async_state,
+            async_decider=async_decider,
+            poll=poll,
+            conflict_deadline=conflict_deadline,
+            delete_search_id=delete_search_id,
+            wait_deadline=wait_deadline,
+        )
 
     def get_account(self, *, deadline: float | None = None) -> Account:
         """Get the account the API key belongs to, with its credits.
@@ -162,11 +275,9 @@ class AlsoAskedClient:
 
         Returns:
             The account, with the response's ``meta``.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        response, meta = self._request("GET", "/account", deadline=deadline)
+        return cast("Account", _decode_or_unexpected(response, meta, "account"))
 
     def list_searches(
         self,
@@ -187,11 +298,16 @@ class AlsoAskedClient:
 
         Returns:
             The page.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        _check_page_count(page, count)
+        query: list[str] = []
+        if page is not None:
+            query.append(f"page={page}")
+        if count is not None:
+            query.append(f"count={count}")
+        path = "/search" + ("?" + "&".join(query) if query else "")
+        response, meta = self._request("GET", path, deadline=deadline)
+        return cast("SearchPage", _decode_or_unexpected(response, meta, "page"))
 
     def iterate_searches(
         self,
@@ -211,13 +327,29 @@ class AlsoAskedClient:
             count: Searches per page request, 1 to 100.
             deadline: The overall bound on each page request, in seconds; none by default.
 
-        Returns:
-            An iterator over the search history.
+        Yields:
+            SearchSummary: Each search summary in the history, newest first.
 
         Raises:
-            NotImplementedError: Always; this is the signature-only stub.
+            RateLimitError: When a 429's ``Retry-After`` exceeds ``max_retry_wait``.
         """
-        raise NotImplementedError
+        _check_page_count(page, count)
+        seen: set[str] = set()
+        current = page
+        while True:
+            try:
+                result = self.list_searches(page=current, count=count, deadline=deadline)
+            except RateLimitError as error:
+                if error.page is None:
+                    error._set_resume_page(current)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+                raise
+            for item in result.results:
+                if item.id not in seen:
+                    seen.add(item.id)
+                    yield item
+            if not result.results or len(result.results) < count:
+                return
+            current += 1
 
     def get_search(self, search_id: str, *, deadline: float | None = None) -> Search:
         """Get a search by its ID, with its results.
@@ -231,11 +363,10 @@ class AlsoAskedClient:
 
         Returns:
             The search, with the response's ``meta``.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        valid = validate_search_id(search_id)
+        response, meta = self._request("GET", f"/search/{valid}", deadline=deadline)
+        return cast("Search", _decode_or_unexpected(response, meta, "search"))
 
     def delete_search(self, search_id: str, *, deadline: float | None = None) -> ResponseMeta:
         """Delete a search from the search history.
@@ -246,11 +377,125 @@ class AlsoAskedClient:
 
         Returns:
             The response metadata of the ``DELETE``.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        valid = validate_search_id(search_id)
+        _, meta = self._request(
+            "DELETE", f"/search/{valid}", deadline=deadline, delete_search_id=valid
+        )
+        return meta
+
+    def _perform_or_start(
+        self,
+        terms: str | Sequence[str],
+        *,
+        language: Language | str | None,
+        region: Region | str | None,
+        depth: int | None,
+        fresh: bool | None,
+        notify_webhooks: bool | None,
+        coordinates: Coordinates | None,
+        idempotency_key: str | None,
+        wait_timeout: float,
+        deadline: float | None,
+        wait: bool,
+    ) -> Search:
+        values = validate_terms(terms)
+        key = (
+            validate_idempotency_key(idempotency_key)
+            if idempotency_key is not None
+            else self._transport.next_key_for_call()
+        )
+        point = validate_coordinates(coordinates)
+        body, inputs = _search_body(
+            values,
+            language=language,
+            region=region,
+            depth=depth,
+            fresh=fresh,
+            notify_webhooks=notify_webhooks,
+            coordinates=point,
+        )
+        state = _SearchState(
+            idempotency_key=key,
+            search_inputs=inputs,
+            first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
+        )
+        async_state = {"async": (not wait) or len(values) > 1}
+        bound = _Deadline(deadline, self._transport.clock.monotonic)
+        wait_bound = _Deadline(wait_timeout, self._transport.clock.monotonic)
+        conflict_bound = None if wait else _Deadline(15.0, self._transport.clock.monotonic)
+        async_decider = _async_decider(bound, wait_bound)
+        post_default = 130.0 if len(values) == 1 else 30.0
+        response, meta = self._request(
+            "POST",
+            "/search",
+            body=body,
+            deadline=deadline,
+            request_timeout=self._config.request_timeout or post_default,
+            idempotency_key=key,
+            search_state=state,
+            is_post=True,
+            async_state=async_state,
+            async_decider=async_decider,
+            conflict_deadline=conflict_bound,
+            wait_deadline=wait_bound,
+        )
+        try:
+            search = decode_search(_json(response), meta=_search_meta(meta, key, response))
+        except Exception as exc:
+            if state.ambiguous:
+                from alsoasked._errors import UnexpectedResponseError
+
+                raise UnexpectedResponseError(
+                    "POST /search returned 200 with a body that doesn't decode, after an "
+                    "attempt whose outcome was unknown. The search may have been created and "  # pyright: ignore[reportImplicitStringConcatenation]
+                    "charged. To get it without paying twice, call "
+                    f'perform_search(terms, idempotency_key="{key}") again within 24 hours '
+                    "of the first attempt, with the same terms in the same order and the same "
+                    "options.",
+                    status_code=200,
+                    request_ids=response.request_ids,
+                    ray_ids=response.ray_ids,
+                    attempts=response.attempts,
+                    idempotency_key=key,
+                    content_type=response.header("Content-Type"),
+                    body_excerpt=response.body.decode("utf-8", errors="replace")[:500],
+                    request_id=meta.request_id,
+                    ray_id=meta.ray_id,
+                    credits=meta.credits,
+                    rate_limit=meta.rate_limit,
+                    cause=exc,
+                ) from exc
+            raise
+        if search.is_deleted:
+            if not wait:
+                return search
+            raise SearchDeletedError(
+                f"Search {search.id} was deleted. Perform a new search with a new "  # pyright: ignore[reportImplicitStringConcatenation]
+                "{input.idempotencyKey}.",
+                search_id=search.id,
+                idempotency_key=key,
+                request_ids=response.request_ids,
+                ray_ids=response.ray_ids,
+                request_id=meta.request_id,
+                ray_id=meta.ray_id,
+                credits=meta.credits,
+                rate_limit=meta.rate_limit,
+            )
+        state.search_id = search.id
+        state.last_search = search
+        state.replayed = search.meta.replayed if search.meta is not None else False
+        if not wait:
+            return search
+        if search.is_complete:
+            return search
+        return self._wait_sync(
+            search.id,
+            state=state,
+            deadline=bound,
+            wait_deadline=wait_bound,
+            poll_index=0,
+        )
 
     def perform_search(
         self,
@@ -305,11 +550,20 @@ class AlsoAskedClient:
 
         Returns:
             The complete search.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        return self._perform_or_start(
+            terms,
+            language=language,
+            region=region,
+            depth=depth,
+            fresh=fresh,
+            notify_webhooks=notify_webhooks,
+            coordinates=coordinates,
+            idempotency_key=idempotency_key,
+            wait_timeout=wait_timeout,
+            deadline=deadline,
+            wait=True,
+        )
 
     def start_search(
         self,
@@ -348,11 +602,20 @@ class AlsoAskedClient:
 
         Returns:
             The search as created, usually still running.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        return self._perform_or_start(
+            terms,
+            language=language,
+            region=region,
+            depth=depth,
+            fresh=fresh,
+            notify_webhooks=notify_webhooks,
+            coordinates=coordinates,
+            idempotency_key=idempotency_key,
+            wait_timeout=1200.0,
+            deadline=deadline,
+            wait=False,
+        )
 
     def wait_for_search(
         self,
@@ -374,19 +637,275 @@ class AlsoAskedClient:
 
         Returns:
             The complete search.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        valid = validate_search_id(search_id)
+        state = _SearchState(
+            idempotency_key="",
+            search_inputs=SearchInputs(
+                terms=(),
+                language=None,
+                region=None,
+                depth=None,
+                fresh=None,
+                notify_webhooks=None,
+                coordinates=None,
+            ),
+            first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
+        )
+        state.search_id = valid
+        return self._wait_sync(
+            valid,
+            state=state,
+            deadline=_Deadline(deadline, self._transport.clock.monotonic),
+            wait_deadline=_Deadline(wait_timeout, self._transport.clock.monotonic),
+            poll_index=0,
+            immediate=True,
+        )
+
+    def _wait_sync(
+        self,
+        search_id: str,
+        *,
+        state: _SearchState,
+        deadline: _Deadline,
+        wait_deadline: _Deadline,
+        poll_index: int,
+        immediate: bool = False,
+    ) -> Search:
+        while True:
+            if immediate:
+                gap = 0.0
+                immediate = False
+            else:
+                gap = POLL_GAPS[poll_index] if poll_index < len(POLL_GAPS) else POLL_INTERVAL
+                poll_index += 1
+            sleep = _bounded_sleep(gap, deadline, wait_deadline)
+            self._transport._sleep(  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+                sleep
+            )
+            if wait_deadline.expired() or (deadline.remaining() is not None and deadline.expired()):
+                raise _wait_timeout(
+                    state,
+                    search_id,
+                    meta=state.last_meta,
+                    request_ids=state.last_request_ids,
+                    ray_ids=state.last_ray_ids,
+                )
+            response, meta = self._request(
+                "GET",
+                f"/search/{search_id}",
+                deadline=None,
+                request_timeout=self._config.request_timeout,
+                search_state=state,
+                search_id=search_id,
+                idempotency_key=state.idempotency_key or None,
+                poll=True,
+                wait_deadline=wait_deadline,
+            )
+            search = decode_search(_json(response), meta=meta)
+            state.last_search = search
+            state.last_meta = meta
+            state.last_request_ids = response.request_ids
+            state.last_ray_ids = response.ray_ids
+            if search.is_deleted:
+                raise SearchDeletedError(
+                    f"Search {search.id} was deleted while waiting for it. "  # pyright: ignore[reportImplicitStringConcatenation]
+                    "Perform a new search to get results.",
+                    search_id=search.id,
+                    idempotency_key=state.idempotency_key or None,
+                    request_ids=response.request_ids,
+                    ray_ids=response.ray_ids,
+                    request_id=meta.request_id,
+                    ray_id=meta.ray_id,
+                    credits=meta.credits,
+                    rate_limit=meta.rate_limit,
+                )
+            if search.is_complete:
+                completed = _with_search_meta(search, meta, state.idempotency_key or None, response)
+                if state.replayed and completed.meta is not None:
+                    import dataclasses
+
+                    completed = dataclasses.replace(
+                        completed,
+                        meta=dataclasses.replace(completed.meta, replayed=True),
+                    )
+                return completed
 
     def new_idempotency_key(self) -> str:
         """Return a new idempotency key, a random UUID v4, to store before the call.
 
         Returns:
             The key.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        return self._transport.new_idempotency_key()
+
+
+def _decode_or_unexpected(response: Response, meta: ResponseMeta, kind: str) -> object:
+    """Decode a successful body, turning any malformed 2xx into UnexpectedResponseError.
+
+    Args:
+        response: The response.
+        meta: The meta.
+        kind: The kind.
+
+    Returns:
+        The result.
+
+    Raises:
+        UnexpectedResponseError: When the operation raises ``UnexpectedResponseError``.
+    """
+    from alsoasked._errors import UnexpectedResponseError
+
+    try:
+        wire = _json(response)
+        if kind == "account":
+            return decode_account(wire, meta=meta)
+        if kind == "page":
+            return decode_page(wire, meta=meta)
+        return decode_search(wire, meta=meta)
+    except Exception as exc:
+        body = response.body
+        content_type = response.header("Content-Type")
+        message = "The AlsoAsked API returned HTTP 200 with a body that doesn't decode."
+        message += (
+            f" Request IDs: {meta.request_id}."
+            if meta.request_id
+            else " No request ID; last response at 2026-12-01T12:00:00Z, GET /account."
+        )
+        raise UnexpectedResponseError(
+            message,
+            status_code=200,
+            request_ids=(meta.request_id,) if meta.request_id else (),
+            ray_ids=(meta.ray_id,) if meta.ray_id else (),
+            attempts=1,
+            content_type=content_type,
+            body_excerpt=body.decode("utf-8", errors="replace")[:500],
+            request_id=meta.request_id,
+            ray_id=meta.ray_id,
+            credits=meta.credits,
+            rate_limit=meta.rate_limit,
+            cause=exc,
+        ) from exc
+
+
+def _json(response: Response) -> object:
+    body = response.body
+    if not body:
+        msg = "empty body"
+        raise DecodeError(msg)
+    return cast("object", json.loads(body))
+
+
+def _search_body(
+    terms: tuple[str, ...],
+    *,
+    language: Language | str | None,
+    region: Region | str | None,
+    depth: int | None,
+    fresh: bool | None,
+    notify_webhooks: bool | None,
+    coordinates: Coordinates | None,
+) -> tuple[dict[str, object], SearchInputs]:
+    body: dict[str, object] = {"terms": list(terms)}
+    if language is not None:
+        body["language"] = str(language)
+    if region is not None:
+        body["region"] = str(region)
+    if depth is not None:
+        body["depth"] = depth
+    if fresh is not None:
+        body["fresh"] = fresh
+    if notify_webhooks is not None:
+        body["notify_webhooks"] = notify_webhooks
+    if coordinates is not None:
+        body["latitude"] = coordinates.latitude
+        body["longitude"] = coordinates.longitude
+    inputs = SearchInputs(
+        terms=terms,
+        language=None if language is None else str(language),
+        region=None if region is None else str(region),
+        depth=depth,
+        fresh=fresh,
+        notify_webhooks=notify_webhooks,
+        coordinates=coordinates,
+    )
+    return body, inputs
+
+
+def _search_meta(meta: ResponseMeta, key: str, response: Response) -> ResponseMeta:
+    replayed = response.header("Idempotent-Replayed") == "true"
+    return ResponseMeta(
+        request_id=meta.request_id,
+        ray_id=meta.ray_id,
+        credits=meta.credits,
+        rate_limit=meta.rate_limit,
+        idempotency_key=key,
+        replayed=replayed,
+    )
+
+
+def _with_search_meta(
+    search: Search, meta: ResponseMeta, key: str | None, response: Response
+) -> Search:
+    import dataclasses
+
+    return dataclasses.replace(
+        search, meta=_search_meta(meta, key, response) if key is not None else meta
+    )
+
+
+def _check_page_count(page: int | None, count: int | None) -> None:
+    if page is not None and (
+        isinstance(page, bool) or not isinstance(page, int)  # pyright: ignore[reportUnnecessaryIsInstance]
+    ):
+        raise InvalidArgumentError("page", "page must be an integer.")
+    if count is not None and (
+        isinstance(count, bool) or not isinstance(count, int)  # pyright: ignore[reportUnnecessaryIsInstance]
+    ):
+        raise InvalidArgumentError("count", "count must be an integer.")
+
+
+def _async_decider(deadline: _Deadline, wait_deadline: _Deadline) -> Callable[[float], bool]:
+    def decide(effective_timeout: float) -> bool:
+        remaining = [effective_timeout, wait_deadline.remaining(), deadline.remaining()]
+        return any(
+            value is not None and value < SERVER_SYNCHRONOUS_WAIT + ASYNC_FIRST_MARGIN
+            for value in remaining
+        )
+
+    return decide
+
+
+def _bounded_sleep(gap: float, deadline: _Deadline, wait_deadline: _Deadline) -> float:
+    remaining = [
+        value for value in (deadline.remaining(), wait_deadline.remaining()) if value is not None
+    ]
+    if not remaining:
+        return gap
+    return min(gap, *remaining)
+
+
+def _wait_timeout(
+    state: _SearchState,
+    search_id: str,
+    *,
+    meta: ResponseMeta | None = None,
+    request_ids: tuple[str, ...] = (),
+    ray_ids: tuple[str, ...] = (),
+) -> SearchWaitTimeoutError:
+    message = (
+        f'Search {search_id} is still running. Call wait_for_search("{search_id}") to keep '
+        "waiting; don't perform it again."
+    )
+    return SearchWaitTimeoutError(
+        message,
+        search_id=search_id,
+        last_search=state.last_search,
+        idempotency_key=state.idempotency_key or None,
+        request_ids=request_ids,
+        ray_ids=ray_ids,
+        request_id=meta.request_id if meta else None,
+        ray_id=meta.ray_id if meta else None,
+        credits=meta.credits if meta else None,
+        rate_limit=meta.rate_limit if meta else None,
+    )

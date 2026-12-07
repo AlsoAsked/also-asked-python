@@ -182,13 +182,12 @@ class Result:
     def results_depth_first(self) -> Iterator["Result"]:
         """Return this result's descendants in pre-order, not including this result.
 
-        Returns:
-            An iterator over every child, grandchild and so on, each before its children.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
+        Yields:
+            Result: Each child, grandchild and so on, each before its children.
         """
-        raise NotImplementedError
+        for child in self.results:
+            yield child
+            yield from child.results_depth_first()
 
 
 @final
@@ -217,23 +216,18 @@ class Query:
 
     @property
     def is_success(self) -> bool:
-        """Whether ``status`` is ``success``. It doesn't mean there is at least one result.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
-        """
-        raise NotImplementedError
+        """Whether ``status`` is ``success``. It doesn't mean there is at least one result."""
+        return self.status == "success"
 
     def results_depth_first(self) -> Iterator[Result]:
         """Return every result in the query's tree in pre-order, so one loop prints them all.
 
-        Returns:
-            An iterator over every result, each before its children.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
+        Yields:
+            Result: Every result, each before its children.
         """
-        raise NotImplementedError
+        for result in self.results:
+            yield result
+            yield from result.results_depth_first()
 
 
 @final
@@ -274,6 +268,7 @@ class Search:
     cached_at: dt.datetime | None
     queries: tuple[Query, ...]
     meta: ResponseMeta | None = dataclasses.field(default=None, compare=False)
+    _queries_present: bool = dataclasses.field(default=True, repr=False, compare=False)
 
     @property
     def is_complete(self) -> bool:
@@ -281,31 +276,26 @@ class Search:
 
         For a status this SDK version doesn't know, it is true when the server sent the
         queries, the same rule ``wait_for_search`` stops on.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
         """
-        raise NotImplementedError
+        if self.status in {"success", "no_results", "error"}:
+            return True
+        if self.status in {"queueing", "pending", "running", "fetching"}:
+            return False
+        return self._queries_present
 
     @property
     def is_deleted(self) -> bool:
-        """Whether the search was deleted.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
-        """
-        raise NotImplementedError
+        """Whether the search was deleted."""
+        return self.deleted
 
     def results_depth_first(self) -> Iterator[Result]:
         """Return every result of every query in pre-order, so one loop prints every question.
 
-        Returns:
-            An iterator over every result, query by query, each before its children.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
+        Yields:
+            Result: Every result, query by query, each before its children.
         """
-        raise NotImplementedError
+        for query in self.queries:
+            yield from query.results_depth_first()
 
 
 @final
@@ -346,12 +336,8 @@ class SearchSummary:
 
     @property
     def is_deleted(self) -> bool:
-        """Whether the search was deleted.
-
-        Raises:
-            NotImplementedError: Always; this is the signature-only stub.
-        """
-        raise NotImplementedError
+        """Whether the search was deleted."""
+        return self.deleted
 
 
 @final

@@ -1,12 +1,11 @@
-# The stub's bodies only raise NotImplementedError, so no parameter is read yet. Remove this
-# line with the first real body (plan section 6 step 4).
-# pyright: reportUnusedParameter=false
 """Test helpers: sign a webhook body so your handler's tests can deliver it (plan section 2.11).
 
 This is the only test helper in v1. Fake HTTP in your own tests with an httpx2 client on an
 ``httpx2.MockTransport``, passed as ``http_client``.
 """
 
+import hashlib
+import hmac
 from typing import Final
 
 __all__ = ["SAMPLE_WEBHOOK_BODY", "sign_webhook_for_testing"]
@@ -39,8 +38,10 @@ def sign_webhook_for_testing(raw_body: bytes, signing_key: str, timestamp: int) 
 
     Returns:
         The ``x-alsoasked-signature`` and ``x-alsoasked-timestamp`` headers, with lowercase names.
-
-    Raises:
-        NotImplementedError: Always; this is the signature-only stub.
     """
-    raise NotImplementedError
+    message = raw_body + b"." + str(timestamp).encode("ascii")
+    signature = hmac.new(signing_key.encode("utf-8"), message, hashlib.sha384).hexdigest()
+    return {
+        "x-alsoasked-signature": signature,
+        "x-alsoasked-timestamp": str(timestamp),
+    }

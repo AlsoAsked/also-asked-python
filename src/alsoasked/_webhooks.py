@@ -1,13 +1,46 @@
-# The stub's bodies only raise NotImplementedError, so no parameter is read yet. Remove this
-# line with the first real body (plan section 6 step 4).
-# pyright: reportUnusedParameter=false
 """Webhook verification (plan sections 2.11 and 2.12)."""
 
+import datetime as dt
+import hashlib
+import hmac
+import re
 from collections.abc import Mapping, Sequence
+from typing import Final
 
+from alsoasked._codec import decode_webhook
+from alsoasked._enums import WebhookVerificationReason
+from alsoasked._errors import (
+    ConfigurationError,
+    WebhookMalformedBodyError,
+    WebhookVerificationError,
+)
 from alsoasked._models import WebhookEvent
 
 __all__ = ["verify_webhook"]
+
+TOLERANCE_SECONDS: Final = 300
+TIMESTAMP_PATTERN: Final = re.compile(r"^[0-9]{1,12}$")
+SIGNATURE_PATTERN: Final = re.compile(r"^[0-9a-fA-F]{96}$")
+
+
+def _header(headers: Mapping[str, str | Sequence[str]], name: str) -> str | None:
+    lower = name.lower()
+    for key, value in headers.items():
+        if key.lower() == lower:
+            if isinstance(value, str):
+                return value.strip(" \t")
+            first = value[0] if value else None
+            return first.strip(" \t") if first is not None else None
+    return None
+
+
+def _verify_signing_key(signing_key: str) -> None:
+    if not signing_key or signing_key.strip() != signing_key:
+        msg = "The webhook signing key is empty or has leading or trailing whitespace."
+        raise ConfigurationError(msg)
+    if not signing_key.strip():
+        msg = "The webhook signing key is blank."
+        raise ConfigurationError(msg)
 
 
 def verify_webhook(
@@ -39,7 +72,69 @@ def verify_webhook(
     Returns:
         The verified event.
 
+    Args:
+        raw_body: The raw body.
+        headers: The headers.
+        signing_key: The signing key.
+
     Raises:
-        NotImplementedError: Always; this is the signature-only stub.
+        TypeError: When the operation raises ``TypeError``.
+        WebhookMalformedBodyError: When the operation raises ``WebhookMalformedBodyError``.
+        WebhookVerificationError: When the operation raises ``WebhookVerificationError``.
     """
-    raise NotImplementedError
+    _verify_signing_key(signing_key)
+    if not isinstance(raw_body, bytes):  # pyright: ignore[reportUnnecessaryIsInstance]
+        msg = "raw_body must be bytes: pass the raw request body, not a parsed object."  # type: ignore[unreachable]
+        raise TypeError(msg)  # pyright: ignore[reportUnreachable]
+    timestamp = _header(headers, "X-AlsoAsked-Timestamp")
+    signature = _header(headers, "X-AlsoAsked-Signature")
+    if timestamp is None or signature is None:
+        raise WebhookVerificationError(
+            WebhookVerificationReason.MISSING_HEADER,
+            "The webhook signature or timestamp header is missing.",
+        )
+    if TIMESTAMP_PATTERN.fullmatch(timestamp) is None:
+        raise WebhookVerificationError(
+            WebhookVerificationReason.INVALID_TIMESTAMP,
+            "The webhook timestamp header isn't 1 to 12 ASCII digits.",
+        )
+    if SIGNATURE_PATTERN.fullmatch(signature) is None:
+        raise WebhookVerificationError(
+            WebhookVerificationReason.INVALID_SIGNATURE_FORMAT,
+            "The webhook signature header isn't 96 hexadecimal characters.",
+        )
+    mac = hmac.new(signing_key.encode("utf-8"), digestmod=hashlib.sha384)
+    mac.update(raw_body)
+    mac.update(b".")
+    mac.update(timestamp.encode("ascii"))
+    expected = mac.hexdigest()
+    if not hmac.compare_digest(expected, signature.lower()):
+        if re.fullmatch(r"[0-9a-fA-F]{96}", signing_key) is None:
+            message = (
+                "The webhook signature doesn't match the body, and the signing key doesn't look "
+                "like a webhook signing key (96 hex characters); this looks like an API key."
+            )
+        else:
+            message = (
+                "The webhook signature doesn't match the body. The usual cause is a body that "
+                "was parsed and serialised again: verify the raw request body."
+            )
+        raise WebhookVerificationError(WebhookVerificationReason.SIGNATURE_MISMATCH, message)
+    now = _now()
+    skew = abs(now - int(timestamp))
+    if skew > TOLERANCE_SECONDS:
+        raise WebhookVerificationError(
+            WebhookVerificationReason.TIMESTAMP_OUTSIDE_TOLERANCE,
+            "The webhook is authentic but its timestamp is more than 300 seconds old or ahead.",
+        )
+    try:
+        return decode_webhook(raw_body)
+    except Exception as exc:
+        raise WebhookMalformedBodyError(
+            "The webhook body is authentic but empty, not a JSON object or can't be decoded."
+        ) from exc
+
+
+def _now() -> float:
+    # Replaced through the webhook clock seam by conformance tests.
+    return dt.datetime.now(dt.UTC).timestamp()

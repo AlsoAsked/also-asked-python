@@ -24,8 +24,8 @@ def test_mock_transport_answers_a_sync_client() -> None:
         assert http_client.get("https://example.invalid/v1.1/account").json() == {
             "path": "/v1.1/account"
         }
-        with pytest.raises(NotImplementedError):
-            _ = AlsoAskedClient(KEY, environment=Environment.SANDBOX, http_client=http_client)
+        client = AlsoAskedClient(KEY, environment=Environment.SANDBOX, http_client=http_client)
+        assert client.environment is Environment.SANDBOX
 
 
 @pytest.mark.anyio
@@ -33,8 +33,8 @@ async def test_mock_transport_answers_an_async_client() -> None:
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(async_handler)) as http_client:
         response = await http_client.get("https://example.invalid/v1.1/account")
         assert response.json() == {"path": "/v1.1/account"}
-        with pytest.raises(NotImplementedError):
-            _ = AsyncAlsoAskedClient(KEY, environment=Environment.SANDBOX, http_client=http_client)
+        client = AsyncAlsoAskedClient(KEY, environment=Environment.SANDBOX, http_client=http_client)
+        assert client.environment is Environment.SANDBOX
 
 
 @pytest.mark.parametrize(
