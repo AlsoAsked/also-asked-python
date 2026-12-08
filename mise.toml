@@ -142,7 +142,7 @@ run = [
   "$PY tools/check_package.py .cache/dist",
   "uv run --locked python -m venv .cache/install",
   ".cache/install/bin/python -m pip install --no-index --no-deps .cache/dist/alsoasked-*.whl",
-  "mise exec -- uv export --frozen --no-dev --no-emit-project --format requirements.txt -o .cache/dist/runtime-requirements.txt",
+  "mise exec -- uv export --frozen --no-default-groups --no-emit-project --format requirements.txt -o .cache/dist/runtime-requirements.txt",
   "mise exec -- uv pip install --python .cache/install/bin/python --requirement .cache/dist/runtime-requirements.txt",
   ".cache/install/bin/python -c 'import importlib.metadata, importlib.resources; assert importlib.resources.files(\"alsoasked\").joinpath(\"py.typed\").is_file(); print(importlib.metadata.version(\"alsoasked\"))'",
 ]
@@ -158,7 +158,7 @@ run = "$PY tools/api_break.py"
 
 [tasks.audit]
 description = "Audit the locked runtime dependencies with pip-audit"
-run = "mise exec -- uv export --frozen --no-dev --no-emit-project --format requirements.txt | uv run --locked pip-audit --strict --disable-pip --require-hashes -r /dev/stdin"
+run = "mise exec -- uv export --frozen --no-default-groups --no-emit-project --format requirements.txt | uv run --locked pip-audit --strict --disable-pip --require-hashes -r /dev/stdin"
 
 [tasks."audit-lowest"]
 description = "Audit the lowest-direct resolution; advisory before 1.0.0"

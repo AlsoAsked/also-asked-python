@@ -438,7 +438,6 @@ jobs:
       # END template: install-tools
       - name: griffe API report
         run: mise run api-break
-        continue-on-error: true
 
   audit:
     name: dependency audit
