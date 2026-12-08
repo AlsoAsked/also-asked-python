@@ -10,6 +10,7 @@ from typing import Self, cast, final
 
 import httpx2
 
+from alsoasked._call import _Deadline, _SearchState  # pyright: ignore[reportPrivateUsage]
 from alsoasked._client import (
     _async_decider,  # pyright: ignore[reportPrivateUsage]
     _bounded_sleep,  # pyright: ignore[reportPrivateUsage]
@@ -45,8 +46,6 @@ from alsoasked._transport import (
     POLL_INTERVAL,
     Response,
     Transport,
-    _Deadline,  # pyright: ignore[reportPrivateUsage]
-    _SearchState,  # pyright: ignore[reportPrivateUsage]
     make_config,
     validate_coordinates,
     validate_idempotency_key,

@@ -10,6 +10,7 @@ from typing import Self, cast, final
 
 import httpx2
 
+from alsoasked._call import _Deadline, _SearchState  # pyright: ignore[reportPrivateUsage]
 from alsoasked._codec import DecodeError, decode_account, decode_page, decode_search
 from alsoasked._enums import Environment
 from alsoasked._errors import (
@@ -37,8 +38,6 @@ from alsoasked._transport import (
     ClientConfig,
     Response,
     Transport,
-    _Deadline,  # pyright: ignore[reportPrivateUsage]
-    _SearchState,  # pyright: ignore[reportPrivateUsage]
     make_config,
     validate_coordinates,
     validate_idempotency_key,

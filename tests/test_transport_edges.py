@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import platform
 from typing import Any, cast
 
 import httpx2
@@ -16,6 +17,7 @@ from typing_extensions import override
 
 import alsoasked
 from alsoasked import AlsoAskedClient, AsyncAlsoAskedClient, Coordinates
+from alsoasked._call import _Call, _Deadline, _SearchState
 from alsoasked._codec import DecodeError
 from alsoasked._enums import Environment
 from alsoasked._errors import (
@@ -36,12 +38,10 @@ from alsoasked._transport import (
     Transport,
     _BodyFailure,
     _BodyTimeout,
-    _Deadline,
     _header_datetime,
-    _SearchState,
+    _runtime_user_agent,
     make_config,
     parse_retry_after,
-    state_attempts,
     validate_base_url,
     validate_coordinates,
     validate_idempotency_key,
@@ -186,7 +186,7 @@ def test_response_header_helpers() -> None:
     value = response(headers={"X-Test": "first", "x-test": "second"})
     assert value.header("X-TEST") == "first"
     assert value.header("absent") is None
-    assert value.has_header("X-Test")
+    assert value.has_header("x-test")
     assert not value.has_header("absent")
 
 
@@ -341,48 +341,18 @@ def test_unexpected_response_and_outcome_messages() -> None:
 
 def test_deadline_expiry_paths() -> None:
     client = transport()
+    engine = client._engine_for(_Call(method="GET", path="/account"))
     with pytest.raises(APITimeoutError) as caught:
-        client._deadline_expired(
-            search_state=None,
-            search_id=None,
-            idempotency_key=None,
-            request_ids=[],
-            ray_ids=[],
-            method="GET",
-            path="/account",
-            attempts=0,
-            last_response=None,
-        )
+        engine._raise_deadline_expired(None)
     assert "deadline passed" in str(caught.value)
     with pytest.raises(alsoasked.RateLimitError):
-        client._deadline_expired(
-            search_state=None,
-            search_id=None,
-            idempotency_key=None,
-            request_ids=[],
-            ray_ids=[],
-            method="GET",
-            path="/account",
-            attempts=1,
-            last_response=response(429, headers={"Retry-After": "3"}),
-        )
+        engine._raise_deadline_expired(response(429, headers={"Retry-After": "3"}))
+    wait_engine = client._engine_for(_Call(method="GET", path="/search/abc123", search_id="abc123"))
     with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught_wait:
-        client._deadline_expired(
-            search_state=None,
-            search_id="abc123",
-            idempotency_key=None,
-            request_ids=[],
-            ray_ids=[],
-            method="GET",
-            path="/search/abc123",
-            attempts=1,
-            last_response=response(200, body=b"{}"),
-        )
+        wait_engine._raise_deadline_expired(response(200, body=b"{}"))
     assert caught_wait.value.search_id == "abc123"
     assert _Deadline(None, lambda: 0).expired() is False
     assert _Deadline(0, lambda: 0).expired() is True
-    assert state_attempts([]) == 1
-    assert state_attempts(["a", "b"]) == 2
 
 
 def test_body_read_failures_and_timeout_marker() -> None:
@@ -598,8 +568,9 @@ def test_async_sleep_seam_sync_client_uses_clock() -> None:
     client._sleep(0.25)
     client._sleep(0)
     assert ticks == [0.25]
-    assert client._backoff(1) >= 0
-    assert client._jitter() >= 0
+    from alsoasked._policy import backoff
+
+    assert backoff(1, 0.5) >= 0
     assert client._attempt_headers(0).read == 0.001
 
 
@@ -647,18 +618,14 @@ def test_header_datetime_naive_and_malformed_retry_date() -> None:
 def test_header_error_ray_and_post_headers() -> None:
     client = transport()
     assert client._headers(post=True, idempotency_key="key")["Idempotency-Key"] == "key"
+    from alsoasked._engine import Sent
+
+    call = _Call(method="GET", path="/account", attempt_number=1)
+    call.record(response(500, headers={"CF-Ray": "ray-header"}))
+    engine = client._engine_for(call)
     with pytest.raises(APIConnectionError) as caught:
-        client._raise_connection(
-            httpx2.ConnectError("no"),
-            method="GET",
-            path="/account",
-            attempts=1,
-            request_ids=[],
-            ray_ids=[],
-            idempotency_key=None,
-            last_attempt_at=0,
-            timeout=False,
-            response=response(500, headers={"CF-Ray": "ray-header"}),
+        engine._raise_connection_error(
+            Sent(None, timed_out=False, error=httpx2.ConnectError("no"), sent_at=0)
         )
     assert caught.value.ray_ids == ("ray-header",)
 
@@ -779,35 +746,46 @@ def test_sync_raw_response_failure_headers_and_deadline_cut() -> None:
 
 
 def test_request_policy_poll_429_and_conflict() -> None:
-    client = transport()
-    polled = client._request_policy(
-        response(429, headers={"Retry-After": "999"}),
+    from alsoasked._policy import Retry, classify
+
+    polled = classify(
+        429,
+        typed_status=None,
         is_post=False,
         poll=True,
         retry_after=999,
-        attempt_number=1,
+        retry_number=1,
         conflict_attempt=1,
+        max_retry_wait=60,
+        draw=lambda: 0,
     )
-    assert polled[0] == "retry"
-    conflict = client._request_policy(
-        response(409, headers={"Retry-After": "2"}),
+    assert isinstance(polled, Retry)
+    conflict = classify(
+        409,
+        typed_status=None,
         is_post=True,
         poll=False,
         retry_after=2,
-        attempt_number=1,
+        retry_number=1,
         conflict_attempt=1,
+        max_retry_wait=60,
+        draw=lambda: 0,
     )
-    assert conflict[0] == "retry"
-    assert conflict[2] is True
-    typed = client._request_policy(
-        response(500, body=b'{"status": "internal_server"}'),
+    assert isinstance(conflict, Retry)
+    assert conflict.ambiguous is True
+    typed = classify(
+        500,
+        typed_status="internal_server",
         is_post=True,
         poll=False,
         retry_after=None,
-        attempt_number=1,
+        retry_number=1,
         conflict_attempt=1,
+        max_retry_wait=60,
+        draw=lambda: 0,
     )
-    assert typed[2] is False
+    assert isinstance(typed, Retry)
+    assert typed.ambiguous is False
 
 
 def test_error_json_for_non_api_error() -> None:
@@ -1406,3 +1384,8 @@ def test_response_from_raw_without_a_request() -> None:
     response = client._response_from_raw(raw, b"x", "GET", "/account")
     assert response.request_method == "GET"
     assert response.request_path == "/account"
+
+
+def test_runtime_user_agent_names_the_interpreter() -> None:
+    assert _runtime_user_agent().startswith("also-asked-python/")
+    assert platform.python_version() in _runtime_user_agent()
