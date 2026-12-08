@@ -24,6 +24,9 @@ All notable changes to this project are documented in this file. The format is b
   type, docstring, packaging, examples, snippet and dependency gates.
 - `alsoasked.SearchInputs`, a frozen dataclass of the terms and the six search inputs as sent (`None`
   when the call did not set one), which `SearchOutcomeUnknownError.search_inputs` returns.
+- The sans-IO retry engine: the retry budget, 409 conflict budget, deadline bounds, response-class
+  policy and error construction are written once in `_engine.py` and `_policy.py`, and the sync and
+  async transports are thin drivers that perform only I/O.
 
 ### Changed
 
@@ -46,3 +49,6 @@ All notable changes to this project are documented in this file. The format is b
   `max_retries=0` raises `SearchOutcomeUnknownError` when a search may have been created.
 - A truncated or corrupt gzip response now raises the SDK's decoding error path rather than leaking
   `zlib.error`.
+- The retry loop is now one shared engine instead of two hand-maintained copies: response-class
+  classification, 429 budgeting, poll behaviour, jitter draw order and idempotency-conflict handling
+  cannot drift between sync and async.

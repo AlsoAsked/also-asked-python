@@ -363,6 +363,10 @@ def test_webhook_bytes_and_sequence_headers(monkeypatch: pytest.MonkeyPatch) -> 
         webhooks.verify_webhook(body, {k: [v] for k, v in signed.items()}, KEY),
         alsoasked.WebhookEvent,
     )
+    assert isinstance(
+        webhooks.verify_webhook(body, cast("Any", {1: "ignored", **signed}), KEY),
+        alsoasked.WebhookEvent,
+    )
     with pytest.raises(alsoasked.WebhookVerificationError):
         webhooks.verify_webhook(body, {"X-AlsoAsked-Timestamp": [b"1"]}, KEY)  # type: ignore[list-item]
     with pytest.raises(alsoasked.WebhookVerificationError):
