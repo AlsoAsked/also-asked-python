@@ -83,6 +83,31 @@ the eval waiver, `mise run release`, and the `pypi` approval. The reduced eval d
   stderr.
 - Still for the owner: add the second PyPI owner (a `duties.yaml` duty).
 
+## .NET exchange-only rehearsal (run in parallel, plan section 4.8)
+
+Run on 2026-12-08, with the owner's yes for the admin batch, the temporary rule, the dispatch and the approval.
+
+- `also-asked-dotnet` was made public after a full-history scan (30 commits, no keys; the committed
+  `AlsoAsked.snk` is the planned strong-name key pair). `nuget` got the owner as required reviewer with no
+  admin bypass; `sandbox` lost its admin bypass. Private vulnerability reporting and immutable releases
+  are on, and a CodeQL workflow (`actions`, `csharp`, no build) ran green. Before and after JSON is in
+  `~/Documents/sdk-v2-backups/13/`.
+- The owner created the nuget.org policy (repository `AlsoAsked/also-asked-dotnet`, workflow `release.yml`,
+  environment `nuget`, package pattern `AlsoAsked`, scope "push new packages and package versions"). The
+  repo variable `NUGET_USER` is `AlsoAsked`.
+- `release.yml` holds a dispatch-only `exchange` job. It requests a GitHub OIDC token for audience
+  `https://www.nuget.org` (URL-encoded), POSTs it to `https://www.nuget.org/api/v2/token` with
+  `{"username": …, "tokenType": "ApiKey"}`, fails on an empty or `null` `apiKey`, masks the key and
+  pushes nothing. The template check needs the shared blocks, so a `pipeline` job (tag refs only, never
+  run today) carries them until the .NET build adds the real release jobs.
+- Run 48149870548, from `main` with a temporary `main` branch policy on `nuget` and the owner's approval:
+  nuget.org answered HTTP 200 and issued a key. No key appears in the log. The `main` rule was then
+  deleted, and `gh api` shows only `tag:v*` again, with the reviewer and no admin bypass.
+- Still open for the .NET beta: the policy is "temporarily active for 7 days" until a publish gives
+  nuget.org the repository and owner IDs; confirm it is active (restart the window if not) before the first
+  push, and switch its scope to "push only new package versions" afterwards. The owner adds the second
+  package owner, who creates the standby policy.
+
 ## Notes
 
 - The local standalone uv 0.9.28 fails to build the sdist with a malformed-pax error; the pinned
