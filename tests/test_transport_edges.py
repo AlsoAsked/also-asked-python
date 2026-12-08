@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import platform
+import zlib
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
@@ -1417,19 +1418,16 @@ def _runtime_has(module: str) -> bool:
     return True
 
 
-def _br_body(payload: bytes) -> bytes:
-    if not _runtime_has("brotli"):
-        return payload
-    brotli = __import__("brotli")
-    return bytes(brotli.compress(payload))
+def _deflate_body(payload: bytes) -> bytes:
+    return zlib.compress(payload)
 
 
 def test_stack_decoded_encodings_are_read_decoded() -> None:
     payload = b'{"id": "search"}'
     raw = httpx2.Response(
         200,
-        headers={"Content-Encoding": "br"},
-        stream=httpx2.ByteStream(_br_body(payload)),
+        headers={"Content-Encoding": "deflate"},
+        stream=httpx2.ByteStream(_deflate_body(payload)),
         request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
     )
     assert Transport._read_body_bytes(raw) == payload
@@ -1450,8 +1448,8 @@ async def test_async_stack_decoded_encodings_are_read_decoded() -> None:
     payload = b'{"id": "search"}'
     raw = httpx2.Response(
         200,
-        headers={"Content-Encoding": "br"},
-        stream=httpx2.ByteStream(_br_body(payload)),
+        headers={"Content-Encoding": "deflate"},
+        stream=httpx2.ByteStream(_deflate_body(payload)),
         request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
     )
     assert await Transport._read_body_bytes_async(raw) == payload

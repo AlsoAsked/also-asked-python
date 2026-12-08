@@ -30,7 +30,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- The conformance submodule is pinned to the `contract-v1.0.1` tag (fc40290), which adds the
+- The conformance submodule is pinned to the `contract-v1.0.1` tag (b21235d), which adds the
   scenario proving 409 retries don't spend `max_retries`.
 - The README, `llms.txt`, examples and agent notes now describe the implemented SDK, including the
   measured memory budget and release verification.

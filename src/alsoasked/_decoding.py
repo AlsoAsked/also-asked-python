@@ -170,6 +170,11 @@ class _Brotli:
     """Brotli through ``brotli`` or ``brotlicffi``, which both say whether the stream finished."""
 
     def __init__(self, module: _BrotliModule) -> None:
+        """Wrap a decompressor.
+
+        Args:
+            module: The ``brotli`` or ``brotlicffi`` module.
+        """
         self._decompressor: _BrotliDecompressor = module.Decompressor()
         self._error: type[Exception] = module.error
         self._fed: bool = False
@@ -228,6 +233,12 @@ class _Zstd:
     """Zstandard through ``compression.zstd`` (Python 3.14+) or the ``zstandard`` package."""
 
     def __init__(self, decompressor: _ZstdDecompressor, error: type[Exception]) -> None:
+        """Wrap a decompressor.
+
+        Args:
+            decompressor: The streaming decompressor.
+            error: The library's error type.
+        """
         self._decompressor: _ZstdDecompressor = decompressor
         self._error: type[Exception] = error
         self._fed: bool = False
@@ -300,9 +311,6 @@ class BodyDecoder:
 
         Args:
             content_encoding: The header value, a comma-separated list in the order applied.
-
-        Raises:
-            UnsupportedEncodingError: If a coding is unknown or its library isn't installed.
         """
         names = [item.strip().lower() for item in (content_encoding or "").split(",")]
         self._stages: list[_Stage] = [_stage(name) for name in reversed(names) if name]
@@ -325,9 +333,6 @@ class BodyDecoder:
 
         Returns:
             Any decoded bytes still held back.
-
-        Raises:
-            BodyDecodeError: If a compressed stream ended before its end-of-stream marker.
         """
         carry = b""
         for stage in self._stages:
