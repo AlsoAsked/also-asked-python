@@ -164,7 +164,8 @@ def test_verify_webhook_malformed_body_and_config(monkeypatch: pytest.MonkeyPatc
         "X-ALSOASKED-TIMESTAMP": [_signed(SAMPLE_WEBHOOK_BODY, NOW)["x-alsoasked-timestamp"], "x"],
     }
     event = webhooks.verify_webhook(SAMPLE_WEBHOOK_BODY, headers, KEY)
-    assert event.event_id == "SampleEventId0000000000000000000000"
+    assert event.event_id == "k3N8y7xBDvJMlXgy19pzKr14jGZamoQg"
+    assert event.search.queries[0].results[0].position == (1,)
     empty_list: dict[str, list[str]] = {
         "X-AlsoAsked-Signature": [],
         "X-AlsoAsked-Timestamp": [],
