@@ -930,21 +930,8 @@ def _build_client(
             clock.sleep(seconds)
 
         client._transport._async_sleep_seam = virtual_sleep  # noqa: SLF001
-    scripted_keys = scenario.get("client", {}).get("seams", {}).get("keys", [])
-    if not scripted_keys:
-        scripted_keys = [
-            value
-            for exchange in scenario["exchanges"]
-            if exchange["request"]["method"] == "POST"
-            for value in [
-                exchange["request"].get("headers", {}).get("required", {}).get("Idempotency-Key")
-            ]
-            if isinstance(value, str) and value and not value.startswith("$")
-        ]
-    if scripted_keys:
-        client._transport.key_factory = _key_sequence(scripted_keys)
-    else:
-        client._transport.key_factory = lambda: str(uuid.uuid4())
+    keys = scenario.get("keys")
+    client._transport.key_factory = KeySeam(keys)
     if "bodyInactivityLimit" in seam:
         client._transport.body_inactivity_limit = seam["bodyInactivityLimit"]["seconds"]
     return client, transport if isinstance(transport, InProcessTransport) else None
@@ -969,22 +956,38 @@ def _sequence(values: list[Any]) -> Any:
     return next_value
 
 
-def _key_sequence(values: list[str]) -> Any:
-    index = 0
+class KeySeam:
+    """The key seam: the scenario's ``keys`` in order, or real UUIDs when the scenario has none.
 
-    def next_key() -> str:
-        nonlocal index
-        if index >= len(values):
-            raise AssertionError("the SDK asked for more keys than the key seam holds")
-        value = values[index]
-        index += 1
-        return value
+    Asking for more keys than the list holds fails the run (CONTRACT.md, "Seams"). The seam hands
+    out a distinct stand-in key so the run continues to its own checks and reports the overuse.
+    """
 
-    return next_key
+    def __init__(self, values: list[str] | None) -> None:
+        self.values = values
+        self.asked = 0
+
+    def __call__(self) -> str:
+        self.asked += 1
+        if self.values is None:
+            return str(uuid.uuid4())
+        if self.asked > len(self.values):
+            return f"overflow-key-{self.asked:04d}"
+        return self.values[self.asked - 1]
+
+    def failures(self) -> list[str]:
+        """Return the failure for asking for more keys than the scenario lists."""
+        if self.values is not None and self.asked > len(self.values):
+            return [
+                f"the SDK asked for {self.asked} keys, but the scenario lists {len(self.values)}"
+            ]
+        return []
 
 
-def _keys_for(client_spec: dict[str, Any]) -> list[str]:
-    return list(client_spec.get("seams", {}).get("keys", []))
+def key_failures(client: Any) -> list[str]:
+    """Return the key seam's failures for a client built by ``_build_client``."""
+    seam = client._transport.key_factory
+    return seam.failures() if isinstance(seam, KeySeam) else []
 
 
 def _run_construct(
@@ -1144,6 +1147,7 @@ def run_scenario(
         steps.update(results)
     elapsed = clock.mono - started_at
     failures: list[str] = list(construct_failures)
+    failures.extend(key_failures(client))
     for step_id, outcome in expected.get("steps", {}).items():
         actual = steps.get(step_id)
         failures.extend(_check_outcome(step_id, actual, outcome, scenario))
@@ -1498,6 +1502,7 @@ def run_async_scenario(
                 steps[call["id"]] = await _invoke_async(call, client, steps)
         elapsed = clock.mono - started_at
         failures: list[str] = list(construct_failures)
+        failures.extend(key_failures(client))
         for step_id, outcome in expected.get("steps", {}).items():
             actual = steps.get(step_id)
             failures.extend(_check_outcome(step_id, actual, outcome, scenario))
