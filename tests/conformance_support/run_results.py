@@ -24,21 +24,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from conformance_support import runner  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from merge_results import merge  # noqa: E402
 
 
-def _contract_commit() -> str:
+def _git_in_contract(*args: str) -> str:
     return subprocess.check_output(
-        ["/usr/bin/git", "-C", str(ROOT / "conformance"), "rev-parse", "HEAD"], text=True
+        ["/usr/bin/git", "-C", str(ROOT / "conformance"), *args], text=True
     ).strip()
 
 
-def _is_deadline_only(entry: dict[str, Any], case: dict[str, Any] | None) -> bool:
-    if entry["id"].startswith(("lifecycle/deadline", "requests/deadline")):
-        return True
-    return case is not None and "deadline" in json.dumps(case)
+def _contract_commit() -> str:
+    return _git_in_contract("rev-parse", "HEAD")
 
 
-def _expected() -> list[tuple[str, dict[str, Any], dict[str, Any] | None, str]]:
+def _contract_tag() -> str:
+    return _git_in_contract("describe", "--tags", "--exact-match")
+
+
+def expected_results() -> list[tuple[str, dict[str, Any], dict[str, Any] | None, str]]:
     expected: list[tuple[str, dict[str, Any], dict[str, Any] | None, str]] = []
     for entry in runner.MANIFEST["scenarios"]:
         languages = entry.get("onlyFor", ["python"])
@@ -63,18 +67,15 @@ def run_pass(mode: str, client: str) -> dict[str, Any]:
     if server is not None:
         server.start()
     try:
-        for key, entry, case, scenario_id in _expected():
+        for key, entry, case, scenario_id in expected_results():
             tags = entry["tags"]
             if mode == "socket" and ("in-process" in tags or "local" in tags):
                 continue
             if mode == "in-process" and "wire-only" in tags:
                 continue
-            if client == "async" and _is_deadline_only(entry, case):
-                results[key] = {
-                    "status": "skipped",
-                    "reason": "async Python has no deadline option; native cancellation covers it",
-                    "pass": [],
-                }
+            if client == "async" and runner.is_deadline_scenario(
+                scenario_id, case["name"] if case else None
+            ):
                 continue
             requirement = case.get("requires") if case else None
             if requirement is not None and not runner._runtime_requirement(requirement):
@@ -105,33 +106,6 @@ def run_pass(mode: str, client: str) -> dict[str, Any]:
     return results
 
 
-def merge(into: dict[str, Any], new: dict[str, Any]) -> None:
-    """Merge one pass into a results document, combining pass names."""
-    target = into.setdefault("results", {})
-    for key, result in new.items():
-        existing = target.get(key)
-        if existing is None:
-            target[key] = result
-            continue
-        if existing["status"] != result["status"]:
-            statuses = {existing["status"], result["status"]}
-            if "skipped" in statuses:
-                skipped = existing if existing["status"] == "skipped" else result
-                other = result if skipped is existing else existing
-                reason = skipped.get("reason", "skipped in one pass")
-                if other["status"] == "passed":
-                    other["status"] = "skipped"
-                    other["reason"] = reason
-                skipped["status"] = "skipped"
-                skipped["reason"] = reason
-                existing = skipped if other["status"] == "skipped" else other
-            else:
-                previous = existing["status"]
-                existing["status"] = "failed"
-                existing["reason"] = f"{previous} in one pass, {result['status']} in another"
-        existing["pass"] = sorted(set(existing.get("pass", [])) | set(result.get("pass", [])))
-
-
 def main(argv: list[str] | None = None) -> int:
     """Run the requested passes and write the JSON document."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
@@ -145,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     document: dict[str, Any] = {
         "sdk": "python",
         "sdkVersion": args.sdk_version,
-        "contract": "contract-v1.0.1",
+        "contract": _contract_tag(),
         "contractCommit": _contract_commit(),
         "runtime": f"{platform.python_implementation()} {platform.python_version()}",
         "results": {},

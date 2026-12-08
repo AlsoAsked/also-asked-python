@@ -63,6 +63,23 @@ def load_scenario(scenario_id: str, case: str | None = None) -> dict[str, Any]:
     return scenario
 
 
+def has_deadline_argument(node: Any) -> bool:
+    """Whether any step passes a ``deadline`` argument."""
+    if isinstance(node, dict):
+        args = node.get("args")
+        if isinstance(args, dict) and "deadline" in args:
+            return True
+        return any(has_deadline_argument(value) for value in node.values())
+    if isinstance(node, list):
+        return any(has_deadline_argument(value) for value in node)
+    return False
+
+
+def is_deadline_scenario(scenario_id: str, case: str | None = None) -> bool:
+    """Whether the scenario takes a ``deadline`` step argument, which only the sync client has."""
+    return has_deadline_argument(load_scenario(scenario_id, case)["steps"])
+
+
 class VirtualClock:
     """A virtual wall clock, monotonic clock and sleep function for one scenario."""
 
@@ -1531,90 +1548,3 @@ def _runtime_requirement(requirement: str) -> bool:
             return False
         return True
     return True
-
-
-def main() -> int:
-    """Run the corpus and print a compact report.
-
-    With ``--socket`` run the socket pass against the mock server; otherwise run in process.
-    """
-    args = sys.argv[1:]
-    socket_pass = "--socket" in args
-    async_pass = "--async" in args
-    args = [arg for arg in args if arg not in {"--socket", "--async"}]
-    only = args[0] if args else None
-    server = MockServer() if socket_pass else None
-    if server is not None:
-        server.start()
-    results: dict[str, Any] = {}
-    for entry in MANIFEST["scenarios"]:
-        if only and not entry["id"].startswith(only):
-            continue
-        cases = [None] if not entry["cases"] else [case["name"] for case in entry["cases"]]
-        for case in cases:
-            if "onlyFor" in entry and "python" not in entry["onlyFor"]:
-                continue
-            key = entry["id"] + (f"#{case}" if case else "")
-            case_entry = next((item for item in entry["cases"] if item["name"] == case), None)
-            if case_entry and "onlyFor" in case_entry and "python" not in case_entry["onlyFor"]:
-                continue
-            try:
-                tags = entry["tags"]
-                if socket_pass and "wire-only" not in tags:
-                    continue
-                if not socket_pass and ("wire-only" in tags or "local" in tags):
-                    continue
-                if (
-                    async_pass
-                    and entry.get("onlyFor") == ["python"]
-                    and entry["id"] == "requests/python-set-terms"
-                ):
-                    pass
-                if (
-                    async_pass
-                    and "onlyFor" in entry
-                    and entry["onlyFor"] != ["python"]
-                    and "python" in entry["onlyFor"]
-                ):
-                    # Deadline scenarios are sync-only where the language has no deadline option.
-                    if entry["id"].startswith(("lifecycle/deadline", "requests/deadline")):
-                        continue
-                if async_pass and "deadline" in json.dumps(case_entry or {}):
-                    continue
-                requirement = case_entry.get("requires") if case_entry else None
-                if requirement is not None and not _runtime_requirement(requirement):
-                    results[key] = {
-                        "status": "not-applicable",
-                        "reason": f"{requirement} is not available on this runtime",
-                        "pass": ["socket" if socket_pass else "in-process"],
-                    }
-                    continue
-                results[key] = (
-                    run_async_scenario(entry["id"], case, socket_pass=socket_pass, server=server)
-                    if async_pass
-                    else run_scenario(entry["id"], case, socket_pass=socket_pass, server=server)
-                )
-            except Exception as exc:  # noqa: BLE001
-                results[key] = {
-                    "status": "failed",
-                    "reason": f"runner: {type(exc).__name__}: {exc}",
-                    "pass": ["socket" if socket_pass else "in-process"],
-                }
-    if server is not None:
-        server.stop()
-    expected_failures = {key for key in results if key.startswith("controls/")}
-    failed = {
-        key: value
-        for key, value in results.items()
-        if value["status"] == "failed" and key not in expected_failures
-    }
-    missing_controls = {key for key in expected_failures if results[key]["status"] != "failed"}
-    failed.update({key: results[key] for key in missing_controls})
-    print(f"{len(results)} run, {len(failed)} failed")
-    for key, value in list(failed.items())[:40]:
-        print(f"{key}: {value['reason']}")
-    return 1 if failed else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

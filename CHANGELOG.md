@@ -84,3 +84,7 @@ All notable changes to this project are documented in this file. The format is b
 - The API-break check compares a release tag with the previous tag instead of with itself, loads the
   built wheel and the baseline through griffe's Python API, and exits 0 before 1.0.0, including when
   no earlier tag exists.
+- The conformance results report the deadline scenarios from the sync client only, found by a
+  `deadline` step argument, so the skips file is empty and no lane's pass is hidden by a merge. The
+  merge is one function, a lane that disagrees with another is a failure, and the contract tag
+  comes from the submodule rather than from three typed copies.

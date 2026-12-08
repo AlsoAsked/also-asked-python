@@ -11,7 +11,11 @@ from typing import Any
 
 
 def merge(into: dict[str, Any], new: dict[str, Any]) -> None:
-    """Merge one pass into a results document."""
+    """Merge one pass or client lane into a results document.
+
+    The pass names combine. A scenario whose runs end differently is a failure: no lane's pass
+    is hidden behind another lane's skip, and no skip is hidden behind another lane's pass.
+    """
     target = into.setdefault("results", {})
     for key, result in new.items():
         existing = target.get(key)
@@ -19,21 +23,15 @@ def merge(into: dict[str, Any], new: dict[str, Any]) -> None:
             target[key] = result
             continue
         if existing["status"] != result["status"]:
-            statuses = {existing["status"], result["status"]}
-            if "skipped" in statuses:
-                skipped = existing if existing["status"] == "skipped" else result
-                other = result if skipped is existing else existing
-                reason = skipped.get("reason", "skipped in one pass")
-                if other["status"] == "passed":
-                    other["status"] = "skipped"
-                    other["reason"] = reason
-                skipped["status"] = "skipped"
-                skipped["reason"] = reason
-                existing = skipped if other["status"] == "skipped" else other
+            failing = next(
+                (item for item in (existing, result) if item["status"] == "failed"), None
+            )
+            if failing is not None:
+                reason = failing.get("reason", "failed in one run")
             else:
-                previous = existing["status"]
-                existing["status"] = "failed"
-                existing["reason"] = f"{previous} in one pass, {result['status']} in another"
+                reason = f"{existing['status']} in one run, {result['status']} in another"
+            existing["status"] = "failed"
+            existing["reason"] = reason
         existing["pass"] = sorted(set(existing.get("pass", [])) | set(result.get("pass", [])))
 
 

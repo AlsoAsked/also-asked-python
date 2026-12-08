@@ -61,14 +61,13 @@ def test_sync_scenario_in_process(scenario_id: str, case: str | None) -> None:
         and "local" not in entry["tags"]
         and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
-        if not case or "python" in case.get("onlyFor", ["python"])
+        if (not case or "python" in case.get("onlyFor", ["python"]))
+        and not runner.is_deadline_scenario(entry["id"], case["name"] if case else None)
     ],
     ids=lambda value: str(value),
 )
 def test_async_scenario_in_process(scenario_id: str, case: str | None) -> None:
     _require_conformance()
-    if _is_deadline_only(scenario_id, case):
-        pytest.skip("async Python has no deadline option; native cancellation covers it")
     result = runner.run_async_scenario(scenario_id, case)
     if "negative-control" in _tags(scenario_id):
         assert result["status"] == "failed", result
@@ -128,16 +127,6 @@ def test_async_wire_scenario(scenario_id: str, case: str | None) -> None:
 def _tags(scenario_id: str) -> list[str]:
     entry = next(item for item in runner.MANIFEST["scenarios"] if item["id"] == scenario_id)
     return list(entry["tags"])
-
-
-def _is_deadline_only(scenario_id: str, case: str | None) -> bool:
-    entry = next(item for item in runner.MANIFEST["scenarios"] if item["id"] == scenario_id)
-    if entry["id"].startswith(("lifecycle/deadline", "requests/deadline")):
-        return True
-    if case is None:
-        return False
-    case_entry = next(item for item in entry["cases"] if item["name"] == case)
-    return "deadline" in str(case_entry)
 
 
 def _runtime_requirement(case: str | None) -> bool | None:
