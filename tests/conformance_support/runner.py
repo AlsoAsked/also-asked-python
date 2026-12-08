@@ -1547,9 +1547,5 @@ def _runtime_requirement(requirement: str) -> bool:
             return False
         return True
     if "brotli" in requirement:
-        try:
-            import brotli  # type: ignore[import-not-found]  # noqa: F401
-        except ImportError:
-            return False
-        return True
+        return importlib.util.find_spec("brotli") is not None
     return True

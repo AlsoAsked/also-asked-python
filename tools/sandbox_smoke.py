@@ -38,30 +38,36 @@ TERMS = ["alsoasked sandbox smoke", "when to plant broad beans"]
 
 @dataclass(slots=True)
 class Counter:
-    """Counts requests through an httpx2 event hook.
+    """Counts requests through an httpx2 event hook and keeps each response's status.
 
     Attributes:
         count: The requests sent so far.
+        responses: The status and Retry-After of each response since the last reset.
         http: The client to inject.
     """
 
     count: int = 0
+    responses: list[tuple[int, str | None]] = field(default_factory=list)
     http: httpx2.Client = field(init=False)
 
     def __post_init__(self) -> None:
         """Build the injected HTTP client."""
         self.http = httpx2.Client(
             transport=httpx2.HTTPTransport(),
-            event_hooks={"request": [self._on_request]},
+            event_hooks={"request": [self._on_request], "response": [self._on_response]},
         )
 
     def _on_request(self, request: httpx2.Request) -> None:
         _ = request
         self.count += 1
 
+    def _on_response(self, response: httpx2.Response) -> None:
+        self.responses.append((response.status_code, response.headers.get("Retry-After")))
+
     def reset(self) -> None:
         """Zero the counter."""
         self.count = 0
+        self.responses.clear()
 
     def close(self) -> None:
         """Close the underlying HTTP client."""
@@ -137,7 +143,7 @@ def _check_error_terms(api_key: str, client: AlsoAskedClient, counter: Counter) 
         pass
     _expect(
         counter.count == EXPECTED_RETRIES,
-        f"[rate_limit] sent {counter.count} requests, expected 3",
+        f"[rate_limit] sent {counter.count} requests, expected 3; responses {counter.responses}",
     )
     for overrides in ({"max_retries": 0}, {"max_retry_wait": 0}):
         counter.reset()

@@ -15,16 +15,19 @@ exclude-newer-span = "P7D"
 name = "alsoasked"
 version = "1.0.0b1"
 source = { editable = "." }
+default-groups = ["brotli", "dev"]
 dependencies = [
     { name = "httpx2" },
     { name = "typing-extensions", marker = "python_full_version < '3.12'" },
 ]
 
 [package.dev-dependencies]
+brotli = [
+    { name = "brotli" },
+]
 dev = [
     { name = "anyio" },
     { name = "basedpyright" },
-    { name = "brotli" },
     { name = "coverage" },
     { name = "griffe" },
     { name = "mypy" },
@@ -45,10 +48,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+brotli = [{ name = "brotli", specifier = "==1.2.1" }]
 dev = [
     { name = "anyio", specifier = "==4.16.0" },
     { name = "basedpyright", specifier = "==1.40.2" },
-    { name = "brotli", specifier = "==1.2.1" },
     { name = "coverage", specifier = "==7.17.5" },
     { name = "griffe", specifier = "==2.4.1" },
     { name = "mypy", specifier = "==2.4.1" },

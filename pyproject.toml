@@ -37,7 +37,6 @@ Source = "https://github.com/AlsoAsked/also-asked-python"
 dev = [
   "anyio==4.16.0",
   "basedpyright==1.40.2",
-  "brotli==1.2.1",
   "coverage==7.17.5",
   "griffe==2.4.1",
   "mypy==2.4.1",
@@ -48,6 +47,9 @@ dev = [
   # Advisory only (plan section 3): the newest ty past the cooldown is 0.0.112; 1.0.0 is from 2026-12-01.
   "ty==0.0.112",
 ]
+# The br conformance case needs a brotli decoder. It is a default group, but the free-threaded CI
+# cells leave it out (UV_NO_GROUP): brotli has no free-threaded wheel and re-enables the GIL.
+brotli = ["brotli==1.2.1"]
 # The publish job's signing tool, exported by the build job with `uv export --only-group release`.
 release = ["pypi-attestations==0.0.32"]
 
@@ -143,6 +145,11 @@ reportArgumentType = "none"
 reportUnknownLambdaType = "none"
 reportUnusedImport = "none"
 reportUnusedParameter = "none"
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/test_error_messages.py"
+reportPrivateUsage = "none"
+reportUnusedCallResult = "none"
 
 [[tool.basedpyright.executionEnvironments]]
 root = "tests/test_release_signing.py"
@@ -318,6 +325,7 @@ exclude = ["tests/typing_checks.py"]
 # The 7-day cooldown (plan section 4.7). Exempt a package for a security fix with
 # exclude-newer-package = { <package> = false } and a comment.
 exclude-newer = "7 days"
+default-groups = ["dev", "brotli"]
 
 [tool.uv.build-backend]
 module-name = "alsoasked"
