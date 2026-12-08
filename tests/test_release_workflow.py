@@ -102,6 +102,14 @@ def test_nothing_but_the_distributions_is_written_into_dist() -> None:
     assert "-o dist/" not in WORKFLOW.replace("-o dist\n", "")
 
 
+def test_the_runtime_exports_leave_out_every_dependency_group() -> None:
+    exports = [line for line in WORKFLOW.splitlines() if "uv export" in line and "runtime-" in line]
+    assert len(exports) == 3
+    for line in exports:
+        assert "--no-default-groups" in line, line
+        assert "--no-dev" not in line, line
+
+
 def test_the_built_wheel_runs_the_smoke_suite_and_the_memory_budget() -> None:
     for name in ("verify", "rehearse-verify"):
         job = steps(jobs()[name])

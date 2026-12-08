@@ -91,7 +91,7 @@ jobs:
       - name: Check package contents
         env:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-        run: mise exec -- uv run --locked python tools/check_package.py dist
+        run: mise exec -- uv run --frozen python tools/check_package.py dist
       - name: Check the built version against the tag
         env:
           TAG: ${{ github.ref_name }}
@@ -215,7 +215,7 @@ jobs:
         env:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: |
-          mise exec -- uv export --frozen --no-dev --no-emit-project --format requirements.txt -o "$RUNNER_TEMP/runtime-requirements.txt"
+          mise exec -- uv export --frozen --no-default-groups --no-emit-project --format requirements.txt -o "$RUNNER_TEMP/runtime-requirements.txt"
           "$UV_PYTHON" -m venv "$RUNNER_TEMP/wheel-venv"
           "$RUNNER_TEMP/wheel-venv/bin/pip" install --no-index --no-deps dist/*.whl
           mise exec -- uv pip install --python "$RUNNER_TEMP/wheel-venv/bin/python" --require-hashes \
@@ -517,7 +517,8 @@ jobs:
           mise exec -- uv build --sdist --force-pep517 -o dist
           mise exec -- uv export --frozen --only-group release --format requirements-txt --no-emit-project --output-file release-requirements.txt
       - name: Check package contents
-        run: mise exec -- uv run --locked python tools/check_package.py dist
+        # --frozen: the build rewrote the version, so the lock's own version no longer matches.
+        run: mise exec -- uv run --frozen python tools/check_package.py dist
       - name: Check the built version against the rehearsal version
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -550,7 +551,7 @@ jobs:
         run: |
           mkdir release-meta
           cp release-requirements.txt release/sign_attestations.py release-meta/
-          mise exec -- uv export --frozen --no-dev --no-emit-project --format requirements.txt -o release-meta/runtime-requirements.txt
+          mise exec -- uv export --frozen --no-default-groups --no-emit-project --format requirements.txt -o release-meta/runtime-requirements.txt
           (cd release-meta && sha256sum -- *) > release-meta.sums
           cat release-meta.sums
           {
@@ -636,7 +637,7 @@ jobs:
         env:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: |
-          mise exec -- uv export --frozen --no-dev --no-emit-project --format requirements.txt -o "$RUNNER_TEMP/runtime-requirements.txt"
+          mise exec -- uv export --frozen --no-default-groups --no-emit-project --format requirements.txt -o "$RUNNER_TEMP/runtime-requirements.txt"
           "$UV_PYTHON" -m venv "$RUNNER_TEMP/wheel-venv"
           "$RUNNER_TEMP/wheel-venv/bin/pip" install --no-index --no-deps dist/*.whl
           mise exec -- uv pip install --python "$RUNNER_TEMP/wheel-venv/bin/python" --require-hashes \
