@@ -57,3 +57,5 @@ All notable changes to this project are documented in this file. The format is b
   reset: 409 attempts have their own budget and no longer spend `max_retries`.
 - Responses the HTTP stack decodes itself (`br`, `zstd`) are now read through that decoder instead of
   being handed to the JSON decoder as compressed bytes.
+- The sandbox smoke job now uses the Python the CI job installed, and `[rate_limit]` tolerates a
+  Retry-After already shortened by live sandbox rate limiting.
