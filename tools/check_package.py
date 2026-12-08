@@ -27,6 +27,8 @@ SDIST_ALLOWED = {
     "tests",
 }
 SDIST_ALLOWED_PREFIXES = ("src/alsoasked/", "tests/", "examples/")
+SDIST_SECRET_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx")
+SDIST_ALLOWED_HIDDEN = {".python-version"}
 FORBIDDEN_PARTS = {
     "conformance",
     "__pycache__",
@@ -73,6 +75,12 @@ def check_sdist(path: Path) -> list[str]:
             if relative in SDIST_ALLOWED:
                 continue
             if relative.startswith(SDIST_ALLOWED_PREFIXES):
+                hidden = any(
+                    part.startswith(".") and part not in SDIST_ALLOWED_HIDDEN
+                    for part in Path(relative).parts
+                )
+                if hidden or relative.endswith(SDIST_SECRET_SUFFIXES):
+                    problems.append(f"{path.name}: {relative} looks like a local or secret file")
                 continue
             if name.endswith("/") and relative.rstrip("/") in SDIST_ALLOWED:
                 continue
