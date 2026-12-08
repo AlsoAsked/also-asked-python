@@ -29,6 +29,8 @@ from alsoasked import (
 
 MIN_CREDITS = 40
 MIN_RATE_REMAINING = 40
+# Plan 4.6 budgets: 120 credits per SDK repo, 200 per 300 s per key. The account's live figures
+# govern the skip; these are only the local floor when headers are absent.
 MAX_PAGES = 2
 EXPECTED_RETRIES = 3
 TERMS = ["alsoasked sandbox smoke", "when to plant broad beans"]
