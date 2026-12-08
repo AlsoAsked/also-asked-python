@@ -10,7 +10,7 @@ All notable changes to this project are documented in this file. The format is b
 
 - The full v1 SDK against the frozen `contract-v1.0.0`: sync and asyncio clients, models, errors,
   generated language and region constants, webhook verification and the `alsoasked.testing` helpers.
-- Sync and async conformance runners, result merging and local edge tests. All 259 expected Python
+- Sync and async conformance runners, result merging and local edge tests. All 276 expected Python
   results pass through the frozen checker; the coverage floor is 90% overall and 100% on the
   webhook, retry and error files.
 - The memory-budget probe for the 1,000-term depth-3 body, the package allow-list check, lowest-direct
@@ -30,8 +30,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- The conformance submodule is pinned to the `contract-v1.0.1` tag (b21235d), which adds the
-  scenario proving 409 retries don't spend `max_retries`.
+- The conformance submodule is pinned to the `contract-v1.1.0` tag, which adds the trickled-headers
+  and short-compressed-stream wire scenarios, a real-time ceiling for wire-only scenarios, the
+  redirect-after-ambiguous-POST rule and the singular "1 attempt"; the 409 retry-budget scenario
+  came with `contract-v1.0.1`. The expected Python results are now 276.
 - The README, `llms.txt`, examples and agent notes now describe the implemented SDK, including the
   measured memory budget and release verification.
 
@@ -122,3 +124,6 @@ All notable changes to this project are documented in this file. The format is b
   read; the README says so. Real-socket tests check the elapsed time.
 - The README states the idempotency key's scope and its 24-hour window, and says that `wait_timeout`
   as well as `deadline` bounds a body read in total.
+- The conformance runner checks `expect.realTime.max` and runs a scenario that has one on the SDK's own
+  HTTP client. The memory budget on the 244 MB body that contract-v1.1.0 generates (it was 541 MB) is
+  293 MiB of decode-only growth, 792 MiB peak, 1.5 s on CPython 3.11.

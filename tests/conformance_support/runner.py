@@ -841,6 +841,7 @@ def _build_client(
     transport: httpx2.BaseTransport | None,
     *,
     async_client: bool = False,
+    own_http: bool = False,
 ) -> tuple[Any, InProcessTransport | None]:
     client_spec = scenario.get("client", {})
     key = _api_key(scenario)
@@ -886,6 +887,8 @@ def _build_client(
     else:
         http = httpx2.Client(transport=cast("httpx2.BaseTransport | None", transport))
     construct = client_spec.get("construct")
+    # A scenario with a real-time ceiling runs on the SDK's own HTTP client, which holds the total.
+    injected = None if own_http else cast("Any", http)
     if construct == "fromEnv":
         previous = {
             name: os.environ.get(name) for name in ("ALSOASKED_API_KEY", "ALSOASKED_BASE_URL")
@@ -902,7 +905,7 @@ def _build_client(
             env_kwargs = {k: v for k, v in kwargs.items() if k != "base_url"}
             if explicit_base:
                 env_kwargs["base_url"] = base_url
-            client = cls.from_env(http_client=cast("Any", http), **env_kwargs)
+            client = cls.from_env(http_client=injected, **env_kwargs)
         finally:
             for name, value in previous.items():
                 if value is None:
@@ -910,7 +913,7 @@ def _build_client(
                 else:
                     os.environ[name] = value
     else:
-        client = cls(key, http_client=cast("Any", http), **kwargs)
+        client = cls(key, http_client=injected, **kwargs)
     client._transport.clock = cast("Any", clock)
     client._transport.random = _sequence(scenario.get("random", [0]))
     if isinstance(transport, InProcessTransport):
@@ -982,6 +985,14 @@ class KeySeam:
                 f"the SDK asked for {self.asked} keys, but the scenario lists {len(self.values)}"
             ]
         return []
+
+
+def real_time_failures(expected: dict[str, Any], seconds: float) -> list[str]:
+    """Return the failure for a wire-only call that outlived ``expect.realTime.max``."""
+    ceiling = expected.get("realTime", {}).get("max")
+    if ceiling is not None and seconds > ceiling:
+        return [f"the call took {seconds:.2f} real seconds, over the {ceiling} s ceiling"]
+    return []
 
 
 def key_failures(client: Any) -> list[str]:
@@ -1097,18 +1108,22 @@ def run_scenario(
             return _result(construct_failures, pass_name)
     else:
         construct_failures = []
-    if socket_pass and http_client is not None:
+    own_http = socket_pass and "realTime" in expected
+    if socket_pass and http_client is not None and not own_http:
         client, inprocess = _build_client(scenario, clock, transport, async_client=False)
         client._http = http_client  # noqa: SLF001
         client._owns_http = False  # noqa: SLF001
     else:
-        client, inprocess = _build_client(scenario, clock, transport, async_client=False)
+        client, inprocess = _build_client(
+            scenario, clock, transport, async_client=False, own_http=own_http
+        )
     steps: dict[str, Any] = {}
     step_outcomes: dict[str, Any] = {}
     cancel_events = sorted(
         (step for step in scenario["steps"] if "cancel" in step), key=lambda item: item["at"]
     )
     started_at = clock.mono
+    real_started = time.monotonic()
     cancel_index = 0
     for step in scenario["steps"]:
         if "cancel" in step:
@@ -1148,6 +1163,7 @@ def run_scenario(
     elapsed = clock.mono - started_at
     failures: list[str] = list(construct_failures)
     failures.extend(key_failures(client))
+    failures.extend(real_time_failures(expected, time.monotonic() - real_started))
     for step_id, outcome in expected.get("steps", {}).items():
         actual = steps.get(step_id)
         failures.extend(_check_outcome(step_id, actual, outcome, scenario))
@@ -1480,6 +1496,7 @@ def run_async_scenario(
             client._owns_http = False  # noqa: SLF001
         steps: dict[str, Any] = {}
         started_at = clock.mono
+        real_started = time.monotonic()
         cancel_events = sorted(
             (step for step in scenario["steps"] if "cancel" in step),
             key=lambda item: item["at"],
@@ -1503,6 +1520,7 @@ def run_async_scenario(
         elapsed = clock.mono - started_at
         failures: list[str] = list(construct_failures)
         failures.extend(key_failures(client))
+        failures.extend(real_time_failures(expected, time.monotonic() - real_started))
         for step_id, outcome in expected.get("steps", {}).items():
             actual = steps.get(step_id)
             failures.extend(_check_outcome(step_id, actual, outcome, scenario))

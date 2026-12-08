@@ -3,7 +3,9 @@
 ## Version and prerequisites
 
 - Version constant: `src/alsoasked/_version.py`; `pyproject.toml` carries the same version.
-- Contract pin: `conformance` at `contract-v1.0.1` (the 409 retry-budget scenario; `contract-v1.0.0` was the freeze).
+- Contract pin: `conformance` at `contract-v1.1.0` (header trickle, short compressed streams, a 3xx after
+  an ambiguous POST and wording fixes; `contract-v1.0.1` added the 409 retry-budget scenario and
+  `contract-v1.0.0` was the freeze). `mise run release` needs the submodule on the latest tag.
 - Every registry action needs the owner's yes in the session first. TestPyPI's pending publisher
   names `AlsoAsked/also-asked-python`, workflow `release.yml`, environment `testpypi`; PyPI's names
   the same workflow and environment `pypi`.
@@ -69,11 +71,19 @@ Status: not run yet.
   All are fixed except the two contract items on the change list below. The report and the
   responses are in `~/Documents/sdk-v2-reviews/05/independent-review/`. The prompt-5 Claude Code
   quality review is separate and ran on 2026-12-07/08; its report is in `~/Documents/sdk-v2-reviews/05/`.
-- The mock-server key-regeneration gap is a contract-repo issue: the SDK's own key seam now fails on
-  over-use, but the socket mock must enforce the same rule for every SDK. It is on the contract
-  change list.
-- The conformance mock's generated depth-3 body is about 540 MB, not the plan's about 250 MB. The
-  memory budget imports the generator rather than copying it, so the figure is comparable with the
-  mock, and reports the decode-only RSS delta: on 2026-12-08 CPython 3.11 held 1,093.5 MiB after
-  generation, peaked at 1,709.3 MiB, and added 615.8 MiB for the decode (3.52 s). The size difference
-  is on the contract change list.
+- The "too many keys" rule belongs to the runner's key seam, not the mock (the mock only sees the keys
+  that are sent): the Python runner now reads each scenario's top-level `keys` and fails on any extra
+  key, with a self-test. The other five SDKs' runners need the same; it is not a contract change.
+- The conformance mock's generated depth-3 body was about 540 MB, not the plan's about 250 MB;
+  contract-v1.1.0 makes it 244,421,168 bytes. The memory budget imports the generator rather than
+  copying it, so the figure is comparable with the mock, and reports the decode-only RSS delta: on
+  2026-12-08 CPython 3.11 held 498.8 MiB after generation, peaked at 791.7 MiB, and added 292.9 MiB
+  for the decode (1.45 s).
+- The sandbox's `[rate_limit]` term gave two requests, not the plan's three, because `start_search`'s
+  15 s 409 budget cut the second 429 sleep; that was a Python bug, fixed on 2026-12-08, and the smoke
+  suite asserts three.
+- An injected sync `http_client` keeps httpx2's per-read `request_timeout`; only the sync client the SDK
+  creates and the async client hold it in total. The contract names this exception (contract-v1.1.0).
+- uv 0.13.10 uploads `.publish.attestation` files with `uv publish` (a dry run checks them), and the
+  PEP 740 signer runs on the runner's system `python3` in a venv; the first real run records
+  whether RunsOn accepts it.
