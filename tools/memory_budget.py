@@ -37,6 +37,7 @@ def generated_body(terms: int = 1000, depth: int = 3) -> bytes:
         msg = "cannot load the conformance mock"
         raise RuntimeError(msg)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     chunks = cast("list[bytes]", module.generated_search(terms, depth))
     return b"".join(chunks)
