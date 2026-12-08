@@ -111,3 +111,5 @@ All notable changes to this project are documented in this file. The format is b
 - A `start_search` 429 or backoff sleep is no longer cut at the 15 s 409 budget: only a 409's sleep
   answers to that budget. With the default retries the sandbox's `[rate_limit]` term now sends three
   requests, as the plan says; the second sleep was cut short and the call raised after two.
+- The examples project no longer exempts Django from the 7-day cooldown: its floor is `>=6.1` and
+  the lock holds Django 6.1.3 until 6.1.4 is past the cooldown on 2026-12-09.
