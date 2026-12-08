@@ -146,12 +146,18 @@ def main() -> int:
             env=env,
         )
         output = probe.stdout + probe.stderr
-        if probe.returncode == 0:
+        # uv reports the release as filtered; a network failure or any other error isn't proof.
+        if probe.returncode != 0 and "exclude-newer" not in output:
+            sys.stderr.write(
+                f"exclude-newer probe failed for another reason: {output.strip()[:500]}\n"
+            )
+            return 1
+        if probe.returncode == 0 and f"httpx2=={probe_version}" in output:
             sys.stderr.write(
                 f"exclude-newer failed: uv installed httpx2 {probe_version} inside the cooldown\n"
             )
             return 1
-        if "exclude-newer" not in output and "cooldown" not in output:
+        if probe.returncode == 0:
             sys.stderr.write(
                 f"exclude-newer probe failed for another reason: {output.strip()[:500]}\n"
             )

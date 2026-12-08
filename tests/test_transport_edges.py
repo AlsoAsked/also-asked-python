@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import platform
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 import pytest
@@ -17,6 +17,9 @@ from typing_extensions import override
 
 import alsoasked
 from alsoasked import AlsoAskedClient, AsyncAlsoAskedClient, Coordinates
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 from alsoasked._call import _Call, _Deadline, _SearchState
 from alsoasked._codec import DecodeError
 from alsoasked._enums import Environment
@@ -1444,3 +1447,36 @@ async def test_async_stack_decoded_encodings_are_read_decoded() -> None:
         request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
     )
     assert await Transport._read_body_bytes_async(raw) == payload
+
+
+def test_body_reads_are_bounded_by_deadline_and_wait_timeout() -> None:
+    body = b'{"id": "abc"}'
+
+    def slow_raw(deadline: _Deadline | None, wait_deadline: _Deadline | None) -> bytes:
+        class Slow(httpx2.SyncByteStream):
+            @override
+            def __iter__(self) -> Iterator[bytes]:
+                yield body[:4]
+                if deadline is not None:
+                    deadline.end = 0.0
+                if wait_deadline is not None:
+                    wait_deadline.end = 0.0
+                yield body[4:]
+
+        raw = httpx2.Response(
+            200,
+            headers={"Content-Type": "application/json"},
+            stream=Slow(),
+            request=httpx2.Request("GET", "https://example.invalid/v1.1/search/abc"),
+        )
+        return Transport._read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
+
+    def monotonic() -> float:
+        return 0.0
+
+    with pytest.raises(httpx2.ReadTimeout):
+        slow_raw(_Deadline(10, monotonic), None)
+    with pytest.raises(httpx2.ReadTimeout):
+        slow_raw(None, _Deadline(10, monotonic))
+    with pytest.raises(httpx2.ReadTimeout):
+        slow_raw(_Deadline(10, monotonic), _Deadline(10, monotonic))
