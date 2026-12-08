@@ -68,3 +68,5 @@ All notable changes to this project are documented in this file. The format is b
 - Fix-check follow-ups: gzip/br/zstd bodies decode through the HTTP stack, delete confirmation
   catches only SDK and decode errors, 409 conflicts stop selecting the conflict message unless
   the 409 budget ended the call, and the examples include `handle_errors`.
+- The retry policy has table-driven tests, the cooldown probe proves `exclude-newer` rather than
+  any failure, and the release workflow's verify jobs use the Python they install.
