@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from conformance_support import runner
+from conformance_support import scenarios
 from conformance_support.run_results import expected_results
 from merge_results import merge
 
@@ -48,11 +48,11 @@ def test_the_deadline_lane_is_found_by_a_step_argument() -> None:
     steps: list[object] = [
         {"id": "s1", "call": "op.getAccount", "args": {"deadline": {"seconds": 5}}}
     ]
-    assert runner.has_deadline_argument(steps)
-    assert runner.has_deadline_argument(
+    assert scenarios.has_deadline_argument(steps)
+    assert scenarios.has_deadline_argument(
         [{"parallel": [{"id": "s2", "args": {"terms": ["a"], "deadline": {"seconds": 1}}}]}]
     )
-    assert not runner.has_deadline_argument(
+    assert not scenarios.has_deadline_argument(
         [{"id": "s1", "call": "op.getAccount", "args": {}, "note": "deadline"}]
     )
 
@@ -61,7 +61,7 @@ def test_exactly_the_deadline_scenarios_skip_the_async_lane() -> None:
     flagged = {
         key
         for key, _entry, case, scenario_id in expected_results()
-        if runner.is_deadline_scenario(scenario_id, case["name"] if case else None)
+        if scenarios.is_deadline_scenario(scenario_id, case["name"] if case else None)
     }
     assert flagged == {
         "lifecycle/deadline-ends-429-sleep-after-ambiguous",

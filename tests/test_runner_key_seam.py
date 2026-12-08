@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from conformance_support import runner
+from conformance_support import checks, runner
 
 from alsoasked._transport import Transport
 
@@ -37,8 +37,8 @@ def test_a_key_that_changes_between_attempts_fails_the_in_process_pass(
 
 
 def test_a_message_that_says_a_sentence_twice_fails() -> None:
-    assert runner.repeated_sentences("Rate limited. Retry after 5 seconds. Retry after 5 seconds.")
-    assert not runner.repeated_sentences("Rate limited. Retry after 5 seconds. (req_1)")
+    assert checks.repeated_sentences("Rate limited. Retry after 5 seconds. Retry after 5 seconds.")
+    assert not checks.repeated_sentences("Rate limited. Retry after 5 seconds. (req_1)")
 
 
 def test_a_scenario_with_distinct_keys_fails_when_two_attempts_share_one() -> None:
@@ -49,8 +49,8 @@ def test_a_scenario_with_distinct_keys_fails_when_two_attempts_share_one() -> No
             ]
 
     scenario = {"expect": {"distinctIdempotencyKeys": ["x1", "x2"]}}
-    assert runner.distinct_key_failures(scenario, Fake(["a", "a"]))
-    assert not runner.distinct_key_failures(scenario, Fake(["a", "b"]))
+    assert checks.distinct_key_failures(scenario, Fake(["a", "a"]))
+    assert not checks.distinct_key_failures(scenario, Fake(["a", "b"]))
 
 
 def test_a_scenario_with_listed_keys_passes_when_the_sdk_asks_for_one() -> None:

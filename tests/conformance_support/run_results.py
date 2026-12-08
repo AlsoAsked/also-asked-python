@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from conformance_support import runner
+from conformance_support import mock_server, runner, scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -45,7 +45,7 @@ def _contract_tag() -> str:
 
 def expected_results() -> list[tuple[str, dict[str, Any], dict[str, Any] | None, str]]:
     expected: list[tuple[str, dict[str, Any], dict[str, Any] | None, str]] = []
-    for entry in runner.MANIFEST["scenarios"]:
+    for entry in scenarios.MANIFEST["scenarios"]:
         languages = entry.get("onlyFor", ["python"])
         if "python" not in languages:
             continue
@@ -64,7 +64,7 @@ def expected_results() -> list[tuple[str, dict[str, Any], dict[str, Any] | None,
 def run_pass(mode: str, client: str) -> dict[str, Any]:
     """Run every applicable scenario for one transport mode and client kind."""
     results: dict[str, Any] = {}
-    server = runner.MockServer() if mode == "socket" else None
+    server = mock_server.MockServer() if mode == "socket" else None
     if server is not None:
         server.start()
     try:
@@ -74,12 +74,12 @@ def run_pass(mode: str, client: str) -> dict[str, Any]:
                 continue
             if mode == "in-process" and "wire-only" in tags:
                 continue
-            if client == "async" and runner.is_deadline_scenario(
+            if client == "async" and scenarios.is_deadline_scenario(
                 scenario_id, case["name"] if case else None
             ):
                 continue
             requirement = case.get("requires") if case else None
-            if requirement is not None and not runner._runtime_requirement(requirement):
+            if requirement is not None and not scenarios.runtime_requirement(requirement):
                 results[key] = {
                     "status": "not-applicable",
                     "reason": f"{requirement} is not available on this runtime",

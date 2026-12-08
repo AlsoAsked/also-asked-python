@@ -20,29 +20,11 @@ extend = "../pyproject.toml"
 # InvalidArgumentError's first argument is the argument's name, not a message.
 "alsoasked/_config.py" = ["EM101"]
 "alsoasked/_codec.py" = ["FBT001", "FBT002", "FBT003"]
-"alsoasked/_errors.py" = ["PLR0913", "A002", "SLF001", "EM101", "EM102"]
+# The error classes mirror the contract's fields, among them `credits` and `type`.
+"alsoasked/_errors.py" = ["PLR0913", "A002"]
 "alsoasked/_bounded.py" = ["TID251", "PLR0913"]
+# InvalidArgumentError's first argument is the argument's name, not a message.
 "alsoasked/_flow.py" = ["EM101"]
-"alsoasked/_webhooks.py" = ["TRY003", "EM101", "EM102"]
-"alsoasked/_client.py" = [
-  "TID251",
-  "PLC0415",
-  "PLR0913",
-  "TRY003",
-  "EM101",
-  "EM102",
-  "ARG005",
-  "FURB162",
-  "PLW0108",
-]
-"alsoasked/_async_client.py" = [
-  "TID251",
-  "PLC0415",
-  "PLR0913",
-  "TRY003",
-  "EM101",
-  "EM102",
-  "ARG005",
-  "FURB162",
-  "PLW0108",
-]
+# The clients declare the http_client parameter, and a call takes many options.
+"alsoasked/_client.py" = ["TID251", "PLR0913"]
+"alsoasked/_async_client.py" = ["TID251", "PLR0913"]

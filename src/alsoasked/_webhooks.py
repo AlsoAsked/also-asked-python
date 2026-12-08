@@ -159,9 +159,8 @@ def verify_webhook(
     try:
         return decode_webhook(raw_body)
     except Exception as exc:
-        raise WebhookMalformedBodyError(
-            "The webhook body is authentic but empty, not a JSON object or can't be decoded."
-        ) from exc
+        msg = "The webhook body is authentic but empty, not a JSON object or can't be decoded."
+        raise WebhookMalformedBodyError(msg) from exc
 
 
 # Replaced through the webhook clock seam by conformance tests.
