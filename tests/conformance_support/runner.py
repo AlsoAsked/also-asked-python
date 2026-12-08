@@ -1451,8 +1451,9 @@ class MockServer:
         )
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            if self.port_file.exists():
-                self.port = int(self.port_file.read_text())
+            text = self.port_file.read_text().strip() if self.port_file.exists() else ""
+            if text:
+                self.port = int(text)
                 return
             time.sleep(0.01)
         msg = "mock server didn't start"
