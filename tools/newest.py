@@ -33,6 +33,8 @@ def main() -> int:
             "pytest==9.2.0",
             "anyio==4.16.0",
             "typing_extensions",
+            "griffe==2.4.1",
+            "brotli==1.2.1",
         ],
         cwd=ROOT,
         env=env,
