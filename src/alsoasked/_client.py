@@ -108,7 +108,8 @@ class AlsoAskedClient:
                 pool). The SDK sets the URL, headers, timeouts and ``follow_redirects=False`` on
                 every request, and never changes or closes it. Its ``request_timeout``, and the
                 ``deadline`` and ``wait_timeout`` of a call, limit each socket read, not the total
-                time to the headers; the client the SDK creates holds the total. Unit tests pass
+                time to the headers or to read a body; the client the SDK creates holds the total.
+                Unit tests pass
                 ``httpx2.Client(transport=httpx2.MockTransport(...))``.
             user_agent_suffix: Text appended to the User-Agent after a space.
 

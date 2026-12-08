@@ -8,8 +8,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A response with a `Content-Encoding` no decoder handles is an `UnexpectedResponseError` naming the encoding even
+  when its raw bytes happen to be JSON (it returned the model before).
+- A redirect without a `Location` header says so instead of "redirected to None".
+- Cleanups from the structural list: `Search.is_complete` uses `SearchStatus`, the body-JSON helper is one
+  function (`decode_response_json`), `_async_sleep` imports nothing locally, and about 70 docstring lines that
+  only repeated a parameter's name now say what it is.
 - The post-publish quickstart retries its install of the new release and prints pip's stderr when it
-  fails; it failed once on the 1.0.0b1 release run because the registry's edge was late.
+  fails; it failed once on the 1.0.0b1 release run, probably because the registry's edge was late.
 
 ## [1.0.0-beta.1] - 2026-12-08
 

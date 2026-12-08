@@ -85,7 +85,7 @@ class AlsoAskedError(Exception):
         """Create an error; ``cause`` is attached only as ``__cause__``.
 
         Args:
-            message: The message.
+            message: The message the error carries.
             retryable: Whether sending this exact call again is safe.
             request_id: The last ``X-Request-Id`` seen, or ``None``.
             ray_id: The last Cloudflare Ray ID seen, or ``None``.
@@ -134,7 +134,7 @@ class AlsoAskedError(Exception):
         """Restore state written by ``__getstate__``.
 
         Args:
-            state: The state.
+            state: The pickled state.
         """
         if state is None:
             return
@@ -211,7 +211,7 @@ class ConfigurationError(AlsoAskedError):
         """Create a configuration error.
 
         Args:
-            message: The message.
+            message: The message the error carries.
         """
         super().__init__(message, retryable=False)
 
@@ -227,8 +227,8 @@ class InvalidArgumentError(AlsoAskedError):
         """Create an argument error naming the Python parameter.
 
         Args:
-            argument: The argument.
-            message: The message.
+            argument: The name of the invalid argument.
+            message: The message the error carries.
         """
         text = message if message is not None else f"Invalid argument {argument}."
         super().__init__(text, retryable=False)
@@ -273,7 +273,7 @@ class APIError(AlsoAskedError):
         """Create an API error from the last response and the attempts before it.
 
         Args:
-            message: The message.
+            message: The message the error carries.
             status_code: The HTTP status code of the last response.
             type: The error type from the body's ``status`` field.
             request_ids: Every request ID seen, in order.
@@ -435,7 +435,7 @@ class RateLimitError(APIError):
         """Create a rate-limit error, optionally carrying the page to resume from.
 
         Args:
-            message: The message.
+            message: The message the error carries.
             page: The page to resume ``iterate_searches`` from.
             **kwargs: The API error fields.
         """
@@ -493,7 +493,7 @@ class UnexpectedResponseError(AlsoAskedError):
         """Create an unexpected-response error.
 
         Args:
-            message: The message.
+            message: The message the error carries.
             status_code: The HTTP status code of the last response.
             request_ids: Every request ID seen, in order.
             ray_ids: Every Ray ID seen, in order.
@@ -598,7 +598,7 @@ class APIConnectionError(AlsoAskedError):
         """Create a connection error.
 
         Args:
-            message: The message.
+            message: The message the error carries.
             request_ids: Every request ID seen, in order.
             ray_ids: Every Ray ID seen, in order.
             attempts: The number of attempts sent.
@@ -690,7 +690,7 @@ class SearchOutcomeUnknownError(AlsoAskedError):
         """Create the outcome-unknown error with its safe-resend data.
 
         Args:
-            message: The message.
+            message: The message the error carries.
             idempotency_key: The idempotency key to resend with.
             search_inputs: The terms and inputs as sent in the request body.
             first_sent_at: When the first attempt was sent.
@@ -788,7 +788,7 @@ class SearchWaitTimeoutError(AlsoAskedError):
         """Create a wait-timeout error.
 
         Args:
-            message: The message.
+            message: The message the error carries.
             search_id: The search ID being waited on.
             last_search: The last search seen while waiting.
             idempotency_key: The idempotency key the call sent.
@@ -850,7 +850,7 @@ class SearchDeletedError(AlsoAskedError):
         """Create a deleted-search error.
 
         Args:
-            message: The message.
+            message: The message the error carries.
             search_id: The deleted search ID.
             idempotency_key: The idempotency key the call sent.
             request_ids: Every request ID seen, in order.
@@ -891,8 +891,8 @@ class WebhookVerificationError(AlsoAskedError):
         """Create a verification error.
 
         Args:
-            reason: The reason.
-            message: The message.
+            reason: Why verification failed.
+            message: The message the error carries.
         """
         super().__init__(message, retryable=False)
         self._reason: str = reason
@@ -913,7 +913,7 @@ class WebhookMalformedBodyError(AlsoAskedError):
         """Create a malformed-body error.
 
         Args:
-            message: The message.
+            message: The message the error carries.
         """
         super().__init__(message, retryable=False)
 
@@ -925,7 +925,7 @@ class WebhookBodyTooLargeError(AlsoAskedError):
         """Create a body-cap error.
 
         Args:
-            max_body_bytes: The max body bytes.
+            max_body_bytes: The largest response body to accept, in bytes.
         """
         super().__init__(
             f"The webhook body is larger than the {max_body_bytes} byte limit.", retryable=False
@@ -943,7 +943,7 @@ def _rebuild_error(cls: type[AlsoAskedError], message: str) -> AlsoAskedError:
 
     Args:
         cls: The error class to create.
-        message: The message.
+        message: The message the error carries.
 
     Returns:
         The error instance, with ``__setstate__`` to follow.

@@ -32,7 +32,7 @@ from alsoasked._call import (
     _Deadline,  # pyright: ignore[reportPrivateUsage]
     _SearchState,  # pyright: ignore[reportPrivateUsage]
 )
-from alsoasked._codec import DecodeError, decode_field_errors, decode_json_body
+from alsoasked._codec import DecodeError, decode_field_errors, decode_response_json
 from alsoasked._decoding import BodyDecodeError, BodyDecoder, UnsupportedEncodingError
 from alsoasked._defaults import (
     BODY_INACTIVITY_LIMIT,
@@ -114,15 +114,15 @@ class ClientConfig:
     """Validated, immutable client configuration.
 
     Attributes:
-        api_key: The api key.
-        environment: The environment.
-        base_url: The base url.
-        request_timeout: The request timeout.
-        max_retries: The max retries.
-        max_retry_wait: The max retry wait.
-        user_agent_suffix: The user agent suffix.
-        user_agent: The user agent.
-        clock: The clock.
+        api_key: The AlsoAsked API key.
+        environment: The environment the API key and base URL belong to.
+        base_url: The base URL, including the API version.
+        request_timeout: The per-attempt time-to-headers limit in seconds.
+        max_retries: The retry budget for no-response, 5xx and 429 attempts.
+        max_retry_wait: The longest 429 Retry-After, in seconds, the client sleeps for.
+        user_agent_suffix: Text appended to the User-Agent after a space.
+        user_agent: The full User-Agent header value.
+        clock: The clock seam, real time unless a test replaces it.
     """
 
     api_key: str = field(repr=False)
@@ -141,13 +141,13 @@ class Response:
     """One HTTP response, already read, with the data the SDK needs.
 
     Attributes:
-        status: The status.
-        headers: The headers.
-        body: The body.
-        arrived_at: The arrived at.
-        request_ids: The request ids.
-        ray_ids: The ray ids.
-        attempts: The attempts.
+        status: The HTTP status code.
+        headers: The response headers.
+        body: The response body.
+        arrived_at: When the response arrived.
+        request_ids: The X-Request-Id values seen so far.
+        ray_ids: The CF-Ray values seen so far.
+        attempts: The number of attempts made so far.
         unsupported_encoding: The Content-Encoding no decoder handles, when the body is undecoded.
     """
 
@@ -164,7 +164,7 @@ class Response:
         """Return the first header value, case-insensitively.
 
         Args:
-            name: The name.
+            name: The header name.
 
         Returns:
             The result.
@@ -195,7 +195,7 @@ def validate_api_key(api_key: str) -> None:
     """Validate the key's local shape without ever including it in a message.
 
     Args:
-        api_key: The api key.
+        api_key: The AlsoAsked API key.
 
     Raises:
         ConfigurationError: When the operation raises ``ConfigurationError``.
@@ -212,7 +212,7 @@ def validate_base_url(base_url: str) -> str:
     """Validate and normalise an origin plus version path.
 
     Args:
-        base_url: The base url.
+        base_url: The base URL, including the API version.
 
     Returns:
         The result.
@@ -278,13 +278,13 @@ def make_config(
     """Validate constructor options and resolve the environment and base URL.
 
     Args:
-        api_key: The api key.
-        environment: The environment.
-        base_url: The base url.
-        request_timeout: The request timeout.
-        max_retries: The max retries.
-        max_retry_wait: The max retry wait.
-        user_agent_suffix: The user agent suffix.
+        api_key: The AlsoAsked API key.
+        environment: The environment the API key and base URL belong to.
+        base_url: The base URL, including the API version.
+        request_timeout: The per-attempt time-to-headers limit in seconds.
+        max_retries: The retry budget for no-response, 5xx and 429 attempts.
+        max_retry_wait: The longest 429 Retry-After, in seconds, the client sleeps for.
+        user_agent_suffix: Text appended to the User-Agent after a space.
 
     Returns:
         The result.
@@ -351,7 +351,7 @@ def validate_search_id(search_id: str) -> str:
     """Validate an ID before it reaches the URL path.
 
     Args:
-        search_id: The search id.
+        search_id: The ID of the search the call is about.
 
     Returns:
         The result.
@@ -369,7 +369,7 @@ def validate_idempotency_key(key: str) -> str:
     """Validate the server's idempotency-key format without trimming or rewriting it.
 
     Args:
-        key: The key.
+        key: The idempotency key.
 
     Returns:
         The result.
@@ -390,7 +390,7 @@ def validate_terms(terms: str | Sequence[str]) -> tuple[str, ...]:
     """Return terms as a tuple; reject sets and malformed values before sending.
 
     Args:
-        terms: The terms.
+        terms: The search terms, in order.
 
     Returns:
         The result.
@@ -416,7 +416,7 @@ def validate_coordinates(coordinates: Coordinates | None) -> Coordinates | None:
     """Reject NaN and infinity locally; the server checks ranges.
 
     Args:
-        coordinates: The coordinates.
+        coordinates: The point that localises the search, if any.
 
     Returns:
         The result.
@@ -449,8 +449,8 @@ def parse_retry_after(response: Response, *, now: float) -> float | None:
     """Parse Retry-After as seconds or an HTTP date relative to the response Date.
 
     Args:
-        response: The response.
-        now: The now.
+        response: The response the server sent.
+        now: The current wall-clock time.
 
     Returns:
         The result.
@@ -484,9 +484,9 @@ def response_meta(
     """Build ResponseMeta from headers, never zero-filling missing values.
 
     Args:
-        response: The response.
-        idempotency_key: The idempotency key.
-        replayed: The replayed.
+        response: The response the server sent.
+        idempotency_key: The key the call sends as Idempotency-Key, if any.
+        replayed: Whether the server replayed an earlier response for the key.
 
     Returns:
         The result.
@@ -543,12 +543,12 @@ class Transport:
         """Create a transport with internal seams used by conformance tests.
 
         Args:
-            config: The config.
-            clock: The clock.
-            randomness: The randomness.
-            key_factory: The key factory.
-            body_inactivity_limit: The body inactivity limit.
-            async_sleep: The async sleep.
+            config: The client's resolved configuration.
+            clock: The clock seam, real time unless a test replaces it.
+            randomness: The random source for retry jitter.
+            key_factory: The function that makes a new idempotency key.
+            body_inactivity_limit: The longest gap, in seconds, without body bytes.
+            async_sleep: The async sleep function, replaced in tests.
         """
         self.config: ClientConfig = config
         self.clock: _Clock = clock or config.clock
@@ -612,7 +612,7 @@ class Transport:
         )
 
     def _body_json(self, response: Response) -> object:
-        return decode_json_body(response.body)
+        return decode_response_json(response.body, response.unsupported_encoding)
 
     def _body_excerpt(self, body: bytes) -> str:
         return body_excerpt(body)
@@ -648,15 +648,15 @@ class Transport:
         """Classify a response and raise the contract's error, with the message suffix.
 
         Args:
-            response: The response.
-            method: The method.
-            path: The path.
-            attempts: The attempts.
-            request_ids: The request ids.
-            ray_ids: The ray ids.
-            idempotency_key: The idempotency key.
-            search_state: The search state.
-            search_id: The search id.
+            response: The response the server sent.
+            method: The HTTP method.
+            path: The request path.
+            attempts: The number of attempts made so far.
+            request_ids: The X-Request-Id values seen so far.
+            ray_ids: The CF-Ray values seen so far.
+            idempotency_key: The key the call sends as Idempotency-Key, if any.
+            search_state: The search call's state, if this is part of a search.
+            search_id: The ID of the search the call is about.
             identity: The request the error belongs to; built from the other arguments when
                 omitted.
 
@@ -794,7 +794,7 @@ class Transport:
         """Return whether Cloudflare's untyped 429 message already states the wait.
 
         Args:
-            response: The response.
+            response: The response the server sent.
             body: The decoded JSON body, if any.
             retry_after: The parsed ``Retry-After`` in seconds.
 
@@ -874,7 +874,11 @@ class Transport:
             identity = self._identity_for(response, method, path, request_ids, ray_ids)
         if 300 <= response.status < 400:
             location = response.header("Location")
-            message = f"The API redirected to {location}; redirects are never followed."
+            message = (
+                f"The API redirected to {location}; redirects are never followed."
+                if location is not None
+                else "The API redirected without a Location header; redirects are never followed."
+            )
             message += identity.suffix
         else:
             resend_key = (
@@ -989,7 +993,7 @@ class Transport:
         """Build an httpx2 timeout: the read limit applies through response headers.
 
         Args:
-            limit: The limit.
+            limit: The time-to-headers limit in seconds.
 
         Returns:
             The result.
@@ -1117,7 +1121,7 @@ class Transport:
             method: The HTTP method.
             path: The request path.
             body: The JSON body.
-            idempotency_key: The idempotency key.
+            idempotency_key: The key the call sends as Idempotency-Key, if any.
             request_timeout: The per-attempt bound to headers; ``None`` uses 30 s.
             deadline: The overall call bound.
             max_retries: Overrides the configured retry budget.
@@ -1253,7 +1257,7 @@ class Transport:
             method: The HTTP method.
             path: The request path.
             body: The JSON body.
-            idempotency_key: The idempotency key.
+            idempotency_key: The key the call sends as Idempotency-Key, if any.
             request_timeout: The per-attempt bound to headers; ``None`` uses 30 s.
             max_retries: Overrides the configured retry budget.
             search_state: The search call's state.
@@ -1370,8 +1374,6 @@ class Transport:
         if self._async_sleep_seam is not None:
             await self._async_sleep_seam(seconds)
             return
-        import asyncio
-
         if seconds > 0:
             await asyncio.sleep(seconds)
 
@@ -1426,7 +1428,7 @@ class Transport:
         """Read a response body raw and decode it, proving a compressed stream finished.
 
         Args:
-            raw: The raw.
+            raw: The raw response.
             deadline: The call's overall bound.
             wait_deadline: The wait-timeout bound.
 
@@ -1463,7 +1465,7 @@ class Transport:
         """Async form of ``_read_body_bytes``.
 
         Args:
-            raw: The raw.
+            raw: The raw response.
             wait_deadline: The wait-timeout bound.
 
         Returns:
@@ -1559,10 +1561,10 @@ class Transport:
         """After a retried DELETE's typed not_found, confirm deletion with one GET.
 
         Args:
-            client: The client.
-            search_id: The search id.
-            request_timeout: The request timeout.
-            deadline: The deadline.
+            client: The httpx2 client to send with.
+            search_id: The ID of the search the call is about.
+            request_timeout: The per-attempt time-to-headers limit in seconds.
+            deadline: The call's overall deadline, if any.
 
         Returns:
             The result.
@@ -1594,9 +1596,9 @@ class Transport:
         """Async form of ``_confirm_deleted_sync``.
 
         Args:
-            client: The client.
-            search_id: The search id.
-            request_timeout: The request timeout.
+            client: The httpx2 client to send with.
+            search_id: The ID of the search the call is about.
+            request_timeout: The per-attempt time-to-headers limit in seconds.
 
         Returns:
             The result.

@@ -207,6 +207,13 @@ async def test_the_async_client_names_an_unknown_encoding_too() -> None:
         assert "'compress'" in str(caught.value)
 
 
+def test_an_unknown_encoding_is_an_error_even_when_the_raw_bytes_are_json() -> None:
+    with serving(respond(PAYLOAD, encoding="snappy")) as server:
+        with pytest.raises(UnexpectedResponseError) as caught:
+            _ = sync_client(server.base_url).get_search("abc")
+        assert "'snappy'" in str(caught.value)
+
+
 def test_a_truncated_error_response_is_still_an_api_error() -> None:
     body = gzip.compress(b'{"status": "internal_server", "message": "down"}')[:-6]
     with serving(respond(body, encoding="gzip", status=503)) as server:

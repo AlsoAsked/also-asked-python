@@ -10,6 +10,8 @@ import datetime as dt
 from collections.abc import Iterator
 from typing import final
 
+from alsoasked._enums import SearchStatus
+
 __all__ = [
     "Account",
     "Coordinates",
@@ -24,6 +26,11 @@ __all__ = [
     "SearchSummary",
     "WebhookEvent",
 ]
+
+_COMPLETE_STATUSES = frozenset({SearchStatus.SUCCESS, SearchStatus.NO_RESULTS, SearchStatus.ERROR})
+_RUNNING_STATUSES = frozenset(
+    {SearchStatus.QUEUEING, SearchStatus.PENDING, SearchStatus.RUNNING, SearchStatus.FETCHING}
+)
 
 
 @final
@@ -158,7 +165,7 @@ class Result:
     """One question in a query's results tree.
 
     Attributes:
-        question: The question.
+        question: The question the result answers.
         position: The question's position in the tree, one index per level.
         answer_excerpt: The answer's excerpt, or ``None``.
         answer_href: The URL of the answer's page, or ``None``.
@@ -294,9 +301,9 @@ class Search:
             >>> search.is_complete
             True
         """
-        if self.status in {"success", "no_results", "error"}:
+        if self.status in _COMPLETE_STATUSES:
             return True
-        if self.status in {"queueing", "pending", "running", "fetching"}:
+        if self.status in _RUNNING_STATUSES:
             return False
         return self._queries_present
 
