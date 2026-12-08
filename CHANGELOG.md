@@ -113,3 +113,12 @@ All notable changes to this project are documented in this file. The format is b
   requests, as the plan says; the second sleep was cut short and the call raised after two.
 - The examples project no longer exempts Django from the 7-day cooldown: its floor is `>=6.1` and
   the lock holds Django 6.1.3 until 6.1.4 is past the cooldown on 2026-12-09.
+- `request_timeout`, `wait_timeout` and `deadline` now bound the total time to the response headers.
+  Before, a server that sent header bytes just inside the per-read limit kept a call alive for as
+  long as it liked: a header every 0.5 s for 6 s took 6 s against `request_timeout=1`. The async
+  client wraps each send in `asyncio.timeout`; the sync client the SDK creates caps every socket
+  operation at the time left in the attempt, through a wrapper on httpcore2's network backend. A
+  sync `http_client` you inject is never changed, so its `request_timeout` still limits each socket
+  read; the README says so. Real-socket tests check the elapsed time.
+- The README states the idempotency key's scope and its 24-hour window, and says that `wait_timeout`
+  as well as `deadline` bounds a body read in total.

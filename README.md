@@ -57,10 +57,10 @@ Durations are seconds, as `float`.
 |---|---|---|
 | `environment` | from the key's prefix | `Environment.LIVE` or `Environment.SANDBOX`, checked against the key. Pass `Environment.SANDBOX` in tests. |
 | `base_url` | from the key's prefix | The origin plus `/v1.1`. `https` only, except to a loopback host. |
-| `request_timeout` | 130 for a synchronous `perform_search`, 30 otherwise | Seconds per attempt, to the response headers. |
+| `request_timeout` | 130 for a synchronous `perform_search`, 30 otherwise | Seconds per attempt, in total, to the response headers. |
 | `max_retries` | 2 | Retries after no response, a 5xx or a 429. |
 | `max_retry_wait` | 60 | The longest 429 `Retry-After` the client sleeps for. |
-| `http_client` | none | An `httpx2.Client` (`httpx2.AsyncClient` for the async client) for the transport. |
+| `http_client` | none | An `httpx2.Client` (`httpx2.AsyncClient` for the async client) for the transport. An injected sync client limits each socket read, not the total time; see "Blocking times". |
 | `user_agent_suffix` | none | Text added to the User-Agent. |
 
 `from_env()` reads `ALSOASKED_API_KEY` and, if set, `ALSOASKED_BASE_URL`; a `base_url` you pass wins. The key is
@@ -169,7 +169,9 @@ with AlsoAskedClient.from_env(max_retries=0) as client:
 
 For your own retry loop, create the key once, outside the loop, with `client.new_idempotency_key()`, and pass
 `idempotency_key=` on every attempt with the same terms in the same order. A search exists under its key for
-24 hours. The `retry_loop` and `queue_job` examples show the shape:
+24 hours, counted from the first request; the 24 hours restart when a request takes over a claim that was
+abandoned. Keys are per team member and per API (live or sandbox), and are shared across that member's API keys.
+The `retry_loop` and `queue_job` examples show the shape:
 
 <!-- snippet: retry_loop -->
 ```python
@@ -374,9 +376,15 @@ The worst-case time to the last response headers under the defaults:
 | `start_search` | about 2.5 minutes, plus 15 seconds of 409 retries |
 | `perform_search`, `wait_for_search` | 20 minutes (`wait_timeout`) |
 
-Reading a large body adds time that only `deadline` (or an asyncio timeout) bounds in total. Pass `deadline=` in
-seconds on the sync client, or wrap an async call in `asyncio.timeout()`. Cancelling neither stops nor refunds a
-search.
+Reading a large body adds time that `deadline` (sync) or `wait_timeout` (while waiting) bounds in total; an asyncio
+timeout does the same for the async client. Pass `deadline=` in seconds on the sync client, or wrap an async call in
+`asyncio.timeout()`. Cancelling neither stops nor refunds a search.
+
+The sync client the SDK creates holds `request_timeout`, `wait_timeout` and `deadline` in total, even against a
+server that sends response headers a few bytes at a time. A sync client you inject as `http_client` is never
+changed, so its `request_timeout` limits each socket read: headers that trickle in can take longer, and the SDK
+raises the timeout once they arrive. Use the client the SDK creates, or the async client, when you need the
+total bound.
 
 <!-- snippet: timeouts_and_cancellation -->
 ```python

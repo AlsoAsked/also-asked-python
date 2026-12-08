@@ -6,9 +6,11 @@ branches that the frozen scenario corpus does not reach (plan section 4.1).
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import platform
+import time
 import zlib
 from typing import TYPE_CHECKING, Any, cast
 
@@ -1334,17 +1336,18 @@ def test_sync_header_timeout_closes_the_response() -> None:
 
 
 @pytest.mark.anyio
-async def test_async_header_timeout_closes_the_response() -> None:
+async def test_async_header_timeout_cuts_a_slow_response_short() -> None:
     client = transport(max_retries=0)
-    ticks = iter([0.0, 100.0])
-    client.clock.monotonic = lambda: next(ticks, 100.0)
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
+        await asyncio.sleep(30)
         return httpx2.Response(200, json={})
 
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    started = time.monotonic()
     with pytest.raises(APITimeoutError):
-        await client.request_async(http, "GET", "/account", request_timeout=0.01)
+        await client.request_async(http, "GET", "/account", request_timeout=0.05)
+    assert time.monotonic() - started < 5
     await http.aclose()
 
 

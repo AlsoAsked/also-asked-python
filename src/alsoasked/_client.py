@@ -8,6 +8,7 @@ from typing import Self, final
 
 import httpx2
 
+from alsoasked._bounded import make_bounded_client
 from alsoasked._call import _Deadline, _SearchState  # pyright: ignore[reportPrivateUsage]
 from alsoasked._defaults import (
     MAX_RETRIES,
@@ -105,7 +106,9 @@ class AlsoAskedClient:
                 valid. Serverless handlers set 0.
             http_client: An httpx2 client that supplies the transport (TLS, proxy, connection
                 pool). The SDK sets the URL, headers, timeouts and ``follow_redirects=False`` on
-                every request. Unit tests pass
+                every request, and never changes or closes it. Its ``request_timeout`` limits
+                each socket read, not the total time to the headers; the client the SDK creates
+                holds the total. Unit tests pass
                 ``httpx2.Client(transport=httpx2.MockTransport(...))``.
             user_agent_suffix: Text appended to the User-Agent after a space.
 
@@ -125,7 +128,7 @@ class AlsoAskedClient:
             user_agent_suffix=user_agent_suffix,
         )
         self._transport = Transport(self._config)
-        self._http = http_client if http_client is not None else httpx2.Client()
+        self._http = http_client if http_client is not None else make_bounded_client()
         self._owns_http = http_client is None
         self._closed = False
 

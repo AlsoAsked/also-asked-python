@@ -5,6 +5,7 @@ This is the only module, apart from the clients that declare ``http_client``, al
 no httpx2 exception escapes the public API (plan sections 2.2, 2.3 and 3).
 """
 
+import asyncio
 import dataclasses
 import datetime as dt
 import email.utils
@@ -25,6 +26,7 @@ from typing import Final, NoReturn, cast, final
 
 import httpx2
 
+from alsoasked._bounded import attempt_window, is_bounded
 from alsoasked._call import (
     _Call,  # pyright: ignore[reportPrivateUsage]
     _Deadline,  # pyright: ignore[reportPrivateUsage]
@@ -1139,8 +1141,12 @@ class Transport:
                 headers=self._headers(post=call.is_post, idempotency_key=call.idempotency_key),
                 timeout=self._attempt_headers(effect.timeout),
             )
-            raw = client.send(http_request, stream=True, follow_redirects=False)
-            if self.clock.monotonic() - started > effect.timeout + LOCAL_OVERHEAD_GRACE:
+            with attempt_window(effect.timeout):
+                raw = client.send(http_request, stream=True, follow_redirects=False)
+            # A client the caller injected only limits each socket read, so headers that trickle
+            # in can arrive late; the client the SDK created is bounded in total.
+            late = self.clock.monotonic() - started > effect.timeout + LOCAL_OVERHEAD_GRACE
+            if late and not is_bounded(client):
                 raw.close()
                 raise httpx2.ReadTimeout(  # noqa: TRY003, TRY301 - the boundary is here
                     "response headers arrived after the request timeout"
@@ -1256,12 +1262,8 @@ class Transport:
 
         Returns:
             The attempt's result.
-
-        Raises:
-            httpx2.ReadTimeout: If the response headers arrive after the request timeout.
-        """  # noqa: DOC503 - re-raised into the transport error boundary
+        """
         sent_at = self.clock.now()
-        started = self.clock.monotonic()
         try:
             http_request = client.build_request(
                 call.method,
@@ -1270,12 +1272,16 @@ class Transport:
                 headers=self._headers(post=call.is_post, idempotency_key=call.idempotency_key),
                 timeout=self._attempt_headers(effect.timeout),
             )
-            raw = await client.send(http_request, stream=True, follow_redirects=False)
-            if self.clock.monotonic() - started > effect.timeout + LOCAL_OVERHEAD_GRACE:
-                await raw.aclose()
-                raise httpx2.ReadTimeout(  # noqa: TRY003, TRY301 - the boundary is here
-                    "response headers arrived after the request timeout"
-                )
+            async with asyncio.timeout(effect.timeout):
+                raw = await client.send(http_request, stream=True, follow_redirects=False)
+        except TimeoutError as exc:
+            # The attempt's total time to the response headers passed; a per-read timeout inside
+            # httpx2 never fires while bytes keep arriving.
+            timeout = httpx2.ReadTimeout(
+                "the response headers took longer than the request timeout"
+            )
+            timeout.__cause__ = exc
+            return Sent(None, timed_out=True, error=timeout, sent_at=sent_at)
         except httpx2.TimeoutException as exc:
             return Sent(None, timed_out=True, error=exc, sent_at=sent_at)
         except httpx2.HTTPError as exc:

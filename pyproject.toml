@@ -147,6 +147,10 @@ reportUnusedImport = "none"
 reportUnusedParameter = "none"
 
 [[tool.basedpyright.executionEnvironments]]
+root = "tests/test_time_to_headers.py"
+reportPrivateUsage = "none"
+
+[[tool.basedpyright.executionEnvironments]]
 root = "tests/test_error_messages.py"
 reportPrivateUsage = "none"
 reportUnusedCallResult = "none"
