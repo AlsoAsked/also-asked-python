@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- The conformance submodule is pinned to `contract-v1.1.2`: wording for an injected sync client's body reads and
+  a cut-off redirect, the mock's port-file fix, and the contract's own version label. The expected results stay
+  277.
+
 ### Fixed
 
 - A response with a `Content-Encoding` no decoder handles is an `UnexpectedResponseError` naming the encoding even
