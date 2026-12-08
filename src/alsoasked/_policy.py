@@ -5,7 +5,7 @@ sleep at the earliest active deadline. The engine calls these; the HTTP drivers 
 """
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Protocol
@@ -157,7 +157,7 @@ def _rate_limit_retry(
     return Retry(delay, rate_limited=True)
 
 
-def bounded_delay(delay: float, bounds: list[_Bound | None]) -> tuple[float, bool]:
+def bounded_delay(delay: float, bounds: Sequence[_Bound | None]) -> tuple[float, bool]:
     """Cut ``delay`` at the earliest active bound.
 
     Args:

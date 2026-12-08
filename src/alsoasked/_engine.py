@@ -14,6 +14,7 @@ from typing import Final, Literal, NoReturn, final
 from alsoasked._call import (
     ResponseLike,
     _Call,  # pyright: ignore[reportPrivateUsage]
+    _Deadline,  # pyright: ignore[reportPrivateUsage]
 )
 from alsoasked._defaults import REQUEST_TIMEOUT_OTHER
 from alsoasked._errors import APIConnectionError, APITimeoutError
@@ -200,7 +201,7 @@ class Engine:
         call.retry_number += 1
         sleep, cut = bounded_delay(
             backoff(call.retry_number, self.draw()),
-            [call.deadline, call.conflict_deadline, call.wait_deadline],
+            [call.deadline, call.wait_deadline],
         )
         yield Sleep(sleep)
         if cut:
@@ -266,10 +267,12 @@ class Engine:
             call.retry_number += 1
             if call.retry_number > call.max_retries:
                 self._raise_response_error(response)
-        sleep, cut = bounded_delay(
-            action.delay,
-            [call.deadline, call.conflict_deadline, call.wait_deadline],
-        )
+        # Only a 409's sleep is cut at the conflict budget; 429 and backoff sleeps answer to
+        # the wait timeout and the deadline alone (CONTRACT.md, "Retries, timeouts and deadlines").
+        bounds: list[_Deadline | None] = [call.deadline, call.wait_deadline]
+        if action.conflict:
+            bounds.append(call.conflict_deadline)
+        sleep, cut = bounded_delay(action.delay, bounds)
         yield Sleep(sleep)
         if cut:
             if action.conflict and call.search_state is not None:
