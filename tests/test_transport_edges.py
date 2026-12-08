@@ -1389,3 +1389,45 @@ def test_response_from_raw_without_a_request() -> None:
 def test_runtime_user_agent_names_the_interpreter() -> None:
     assert _runtime_user_agent().startswith("also-asked-python/")
     assert platform.python_version() in _runtime_user_agent()
+
+
+def _runtime_has(module: str) -> bool:
+    try:
+        __import__(module)
+    except ImportError:
+        return False
+    return True
+
+
+def test_stack_decoded_encodings_are_read_decoded() -> None:
+    payload = b'{"id": "search"}'
+    for encoding in ("br", "zstd"):
+        raw = httpx2.Response(
+            200,
+            headers={"Content-Encoding": encoding},
+            stream=httpx2.ByteStream(payload),
+            request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
+        )
+        assert Transport._read_body_bytes(raw) == payload
+    if _runtime_has("compression.zstd"):
+        zstd = __import__("compression.zstd", fromlist=["compress"])
+        compressed = zstd.compress(payload)
+        raw = httpx2.Response(
+            200,
+            headers={"Content-Encoding": "zstd"},
+            stream=httpx2.ByteStream(compressed),
+            request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
+        )
+        assert Transport._read_body_bytes(raw) == payload
+
+
+@pytest.mark.anyio
+async def test_async_stack_decoded_encodings_are_read_decoded() -> None:
+    payload = b'{"id": "search"}'
+    raw = httpx2.Response(
+        200,
+        headers={"Content-Encoding": "br"},
+        stream=httpx2.ByteStream(payload),
+        request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
+    )
+    assert await Transport._read_body_bytes_async(raw) == payload

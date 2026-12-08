@@ -55,3 +55,5 @@ All notable changes to this project are documented in this file. The format is b
   cannot drift between sync and async.
 - A call that sees two 409 idempotency conflicts and then a connection reset now still retries the
   reset: 409 attempts have their own budget and no longer spend `max_retries`.
+- Responses the HTTP stack decodes itself (`br`, `zstd`) are now read through that decoder instead of
+  being handed to the JSON decoder as compressed bytes.

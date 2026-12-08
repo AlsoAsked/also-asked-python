@@ -1399,11 +1399,19 @@ class Transport:
             # Mock and in-memory transports hand back an already-decoded response.
             return raw.read()
         encoding = raw.headers.get("Content-Encoding", "").lower()
-        chunks: list[bytes] = []
+        if encoding not in {"", "identity", "gzip", "x-gzip"}:
+            # The HTTP stack decodes br, zstd and combined encodings; reading raw would hand
+            # compressed bytes to the JSON decoder.
+            chunks: list[bytes] = []
+            for chunk in raw.iter_bytes():
+                Transport._check_body_bounds(deadline, wait_deadline)
+                chunks.append(chunk)
+            return b"".join(chunks)
+        chunks = []
         for chunk in raw.iter_raw():
             Transport._check_body_bounds(deadline, wait_deadline)
             chunks.append(chunk)
-        if encoding not in {"gzip", "x-gzip"}:
+        if encoding in {"", "identity"}:
             return b"".join(chunks)
         compressed = b"".join(chunks)
         decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
@@ -1436,11 +1444,17 @@ class Transport:
         if raw.is_stream_consumed:
             return await raw.aread()
         encoding = raw.headers.get("Content-Encoding", "").lower()
-        chunks: list[bytes] = []
+        if encoding not in {"", "identity", "gzip", "x-gzip"}:
+            chunks: list[bytes] = []
+            async for chunk in raw.aiter_bytes():
+                Transport._check_body_bounds(None, wait_deadline)
+                chunks.append(chunk)
+            return b"".join(chunks)
+        chunks = []
         async for chunk in raw.aiter_raw():
             Transport._check_body_bounds(None, wait_deadline)
             chunks.append(chunk)
-        if encoding not in {"gzip", "x-gzip"}:
+        if encoding in {"", "identity"}:
             return b"".join(chunks)
         compressed = b"".join(chunks)
         decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
