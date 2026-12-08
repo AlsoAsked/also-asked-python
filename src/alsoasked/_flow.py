@@ -12,8 +12,8 @@ from alsoasked._call import _Deadline, _SearchState  # pyright: ignore[reportPri
 from alsoasked._codec import (
     DecodeError,
     decode_account,
-    decode_json_body,
     decode_page,
+    decode_response_json,
     decode_search,
 )
 from alsoasked._defaults import ASYNC_FIRST_MARGIN, SERVER_SYNCHRONOUS_WAIT
@@ -38,12 +38,12 @@ def response_json(response: Response) -> object:
     """Decode a response body as JSON.
 
     Args:
-        response: The response.
+        response: The response the server sent.
 
     Returns:
         The decoded value.
     """
-    return decode_json_body(response.body)
+    return decode_response_json(response.body, response.unsupported_encoding)
 
 
 def response_identity(response: Response, method: str, path: str) -> RequestIdentity:
@@ -79,7 +79,7 @@ def unexpected_decode(
     """Build the error for a 2xx body that doesn't decode.
 
     Args:
-        response: The response.
+        response: The response the server sent.
         meta: The response's metadata.
         method: The HTTP method.
         path: The request path without its query.
@@ -127,7 +127,7 @@ def decode_or_unexpected(
     """Decode a successful body, turning any malformed 2xx into ``UnexpectedResponseError``.
 
     Args:
-        response: The response.
+        response: The response the server sent.
         meta: The response's metadata.
         kind: ``account``, ``page`` or ``search``.
         method: The HTTP method.
@@ -156,7 +156,7 @@ def search_meta(meta: ResponseMeta, key: str, response: Response) -> ResponseMet
     Args:
         meta: The response's metadata.
         key: The idempotency key.
-        response: The response.
+        response: The response the server sent.
 
     Returns:
         The metadata.
@@ -182,7 +182,7 @@ def started_search(
     """Read the response of ``POST /search`` and update the search state.
 
     Args:
-        response: The response.
+        response: The response the server sent.
         meta: The response's metadata.
         state: The search state.
         key: The idempotency key the POST sent.

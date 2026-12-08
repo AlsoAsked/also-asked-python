@@ -151,7 +151,7 @@ class Engine:
 
         Args:
             sent: The attempt result.
-            response: The response.
+            response: The response the server sent.
 
         Yields:
             Effect: A ``Sleep`` effect before the next attempt.

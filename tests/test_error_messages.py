@@ -276,6 +276,16 @@ def test_an_untyped_429_whose_own_message_mentions_retrying_still_gets_the_wait_
     assert " Retry after 120 seconds." in str(caught.value)
 
 
+def test_a_redirect_without_a_location_says_so() -> None:
+    def moved(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(302)
+
+    with pytest.raises(UnexpectedResponseError) as caught:
+        sync_client(moved, Clock(), max_retries=0).get_account()
+    assert "None" not in str(caught.value)
+    assert "without a Location header" in str(caught.value)
+
+
 def test_the_cause_of_an_outcome_unknown_error_ends_with_the_request_id_sentence() -> None:
     def reset(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ReadError("reset", request=request)

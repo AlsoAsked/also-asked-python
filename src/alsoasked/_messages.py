@@ -11,7 +11,7 @@ def rfc3339(moment: dt.datetime) -> str:
     """Format a UTC timestamp as RFC 3339.
 
     Args:
-        moment: The moment.
+        moment: The time to format.
 
     Returns:
         The ``YYYY-MM-DDTHH:MM:SSZ`` text.

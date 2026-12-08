@@ -35,8 +35,8 @@ def parse_datetime(value: object, *, default: dt.datetime | None = None) -> dt.d
     """Parse an RFC 3339 timestamp, returning ``default`` for a missing or unusable value.
 
     Args:
-        value: The value.
-        default: The default.
+        value: The wire value to parse.
+        default: What to return for a missing or unusable value.
 
     Returns:
         The result.
@@ -90,7 +90,7 @@ def decode_result(wire: object) -> Result:
     """Decode one result, ignoring unknown fields at every level.
 
     Args:
-        wire: The wire.
+        wire: The decoded JSON object, as the API sent it.
 
     Returns:
         The result.
@@ -115,7 +115,7 @@ def decode_query(wire: object) -> Query:
     """Decode one query; status and results are independent.
 
     Args:
-        wire: The wire.
+        wire: The decoded JSON object, as the API sent it.
 
     Returns:
         The result.
@@ -137,7 +137,7 @@ def decode_coordinates(wire: object) -> Coordinates | None:
     """Decode coordinates only when both wire values are non-null numbers.
 
     Args:
-        wire: The wire.
+        wire: The decoded JSON object, as the API sent it.
 
     Returns:
         The result.
@@ -154,8 +154,8 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
     """Decode a Search, retaining whether ``queries`` arrived null for ``is_complete``.
 
     Args:
-        wire: The wire.
-        meta: The meta.
+        wire: The decoded JSON object, as the API sent it.
+        meta: The response metadata to attach to the model.
 
     Returns:
         The result.
@@ -196,7 +196,7 @@ def decode_search_summary(wire: object) -> SearchSummary:
     """Decode one history item.
 
     Args:
-        wire: The wire.
+        wire: The decoded JSON object, as the API sent it.
 
     Returns:
         The result.
@@ -231,8 +231,8 @@ def decode_account(wire: object, *, meta: ResponseMeta) -> Account:
     """Decode the account and keep PII out of its repr through the model's field metadata.
 
     Args:
-        wire: The wire.
-        meta: The meta.
+        wire: The decoded JSON object, as the API sent it.
+        meta: The response metadata to attach to the model.
 
     Returns:
         The result.
@@ -266,8 +266,8 @@ def decode_page(wire: object, *, meta: ResponseMeta) -> SearchPage:
     """Decode one page of search history.
 
     Args:
-        wire: The wire.
-        meta: The meta.
+        wire: The decoded JSON object, as the API sent it.
+        meta: The response metadata to attach to the model.
 
     Returns:
         The result.
@@ -291,7 +291,7 @@ def decode_field_errors(wire: object) -> tuple[FieldError, ...]:
     """Decode the server's validation ``errors`` array.
 
     Args:
-        wire: The wire.
+        wire: The decoded JSON object, as the API sent it.
 
     Returns:
         The result.
@@ -363,7 +363,7 @@ def normalise_v1(body: JsonObject) -> JsonObject:
     """Normalise an API v1 body to the v1.1 shape before decoding (plan section 2.11).
 
     Args:
-        body: The body.
+        body: The response body.
 
     Returns:
         The result.
@@ -406,7 +406,7 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
             normalised.
 
     Args:
-        raw: The raw.
+        raw: The raw response.
 
     Returns:
         The result.
@@ -437,18 +437,23 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
     )
 
 
-def decode_json_body(body: bytes) -> object:
+def decode_response_json(body: bytes, unsupported_encoding: str | None = None) -> object:
     """Decode one response body's JSON, or raise ``DecodeError``.
 
     Args:
         body: The raw body.
+        unsupported_encoding: The Content-Encoding no decoder handled, when the body is undecoded.
 
     Returns:
         The decoded JSON value.
 
     Raises:
-        DecodeError: If the body is empty or is not valid JSON.
+        DecodeError: If no decoder handled the body's encoding (even when the raw bytes happen to
+            be JSON), or the body is empty or is not valid JSON.
     """
+    if unsupported_encoding is not None:
+        msg = f"no decoder handles Content-Encoding {unsupported_encoding!r}"
+        raise DecodeError(msg)
     if not body:
         msg = "empty body"
         raise DecodeError(msg)
