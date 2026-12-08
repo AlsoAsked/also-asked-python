@@ -57,10 +57,12 @@ rerun.
   jobs after a partial publish: they reuse the build's files. After a whole-run rerun, or any change of the
   build, cut a new version. The owner decided on 2026-12-08 to pin `uv_build` to the exact version, a departure
   from plan section 3's range (plan amended); a local build of the released commit reproduces the PyPI hashes.
-- Not yet shown: a rerun of only the publish job over the same artefacts (the "same checksum, skip and
-  continue" branch of plan section 4.4). Neither rehearsal exercised it: the whole-run rerun failed closed, and the
-  release's rerun was `post-publish` only. With `uv_build` pinned, a new rehearsal followed by a rerun of
-  `rehearse-publish` alone would show it.
+- Rerun of the publish job alone, shown on 2026-12-08 with the owner's yes: run 48157648297 (`1.0.0.dev3`, on
+  `b1e83a2`, `uv_build` pinned) published once; rerunning only `rehearse-publish` over the same artefacts printed
+  "already exists, skipping" for the wheel and the sdist, the job succeeded and the install check followed. So both
+  halves of "a re-run of the release is harmless" are shown: the publish-only rerun skips and continues, and a
+  whole-run rerun that changes the bytes fails closed. (A whole-run rerun with the pinned backend wasn't run
+  again; a local rebuild of the released commit reproduces the PyPI hashes.)
 
 ## PyPI 1.0.0b1
 
