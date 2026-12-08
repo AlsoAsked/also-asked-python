@@ -62,9 +62,11 @@ Status: not run yet.
   section instead, and `tests/test_docstrings.py` reads those sections. This is a plan correction:
   the docstring gate validates the `Attributes:` text, not a separate griffe view. The owner
   accepted this on 2026-12-08.
-- The independent review (plan section 6 step 5.2) has not run yet. It runs before go-public, and
-  the owner triages its findings. The prompt-5 Claude Code quality review is separate and ran on
-  2026-12-07/08; its report is in `~/Documents/sdk-v2-reviews/05/`.
+- The independent review (plan section 6 step 5.2) ran on 2026-12-08 inside the prompt-5 Claude
+  Code quality review, at the owner's direction: 2 blocking, 13 should-fix and 6 minor findings.
+  All are fixed except the two contract items on the change list below. The report and the
+  responses are in `~/Documents/sdk-v2-reviews/05/independent-review/`. The prompt-5 Claude Code
+  quality review is separate and ran on 2026-12-07/08; its report is in `~/Documents/sdk-v2-reviews/05/`.
 - The mock-server key-regeneration gap is a contract-repo issue: the SDK's own key seam now fails on
   over-use, but the socket mock must enforce the same rule for every SDK. It is on the contract
   change list.
