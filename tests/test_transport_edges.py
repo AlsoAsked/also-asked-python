@@ -1253,13 +1253,13 @@ def test_sync_retry_state_is_per_call() -> None:
     def delete() -> None:
         try:
             client.delete_search("abc123")
-        except BaseException as error:  # noqa: BLE001 - thread outcome
+        except BaseException as error:
             outcome.append(error)
 
     def account() -> None:
         try:
             client.get_account()
-        except BaseException:  # noqa: BLE001 - the concurrent 503 is expected
+        except BaseException:
             pass
         finally:
             gate.set()

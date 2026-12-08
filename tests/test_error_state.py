@@ -24,19 +24,19 @@ _NOW = dt.datetime(2026, 12, 7, tzinfo=dt.UTC)
 
 def _method_error() -> alsoasked.MethodNotAllowedError:
     error = alsoasked.MethodNotAllowedError("m", status_code=405)
-    error._allow = "POST"  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+    error._allow = "POST"  # pyright: ignore[reportPrivateUsage]
     return error
 
 
 def _validation_error() -> alsoasked.ValidationError:
     error = alsoasked.ValidationError("m", status_code=422)
-    error._field_errors = (FieldError(field="terms", message="bad"),)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+    error._field_errors = (FieldError(field="terms", message="bad"),)  # pyright: ignore[reportPrivateUsage]
     return error
 
 
 def _rate_limit_error() -> alsoasked.RateLimitError:
     error = alsoasked.RateLimitError("m", status_code=429)
-    error._set_resume_page(3)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+    error._set_resume_page(3)  # pyright: ignore[reportPrivateUsage]
     return error
 
 

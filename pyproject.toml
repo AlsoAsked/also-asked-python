@@ -147,6 +147,10 @@ reportUnusedImport = "none"
 reportUnusedParameter = "none"
 
 [[tool.basedpyright.executionEnvironments]]
+root = "tests/test_runner_key_seam.py"
+reportPrivateUsage = "none"
+
+[[tool.basedpyright.executionEnvironments]]
 root = "tests/test_time_to_headers.py"
 reportPrivateUsage = "none"
 
@@ -307,8 +311,6 @@ max-args = 12
   "PLR1714",
   "SIM102",
   "C416",
-  "RUF100",
-  "B023",
   "SIM105",
   "S110",
   "FURB162",

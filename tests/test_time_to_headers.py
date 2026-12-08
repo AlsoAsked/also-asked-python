@@ -136,10 +136,10 @@ def test_the_bound_is_installed_on_every_pool_the_client_has(
 ) -> None:
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
     owned = make_bounded_client()
-    pools = _bounded._pools(owned)  # noqa: SLF001
+    pools = _bounded._pools(owned)
     assert len(pools) == 2
     for pool in pools:
-        assert isinstance(getattr(pool, "_network_backend"), _bounded._BoundedBackend)  # noqa: B009, SLF001
+        assert isinstance(getattr(pool, "_network_backend"), _bounded._BoundedBackend)  # noqa: B009
     assert _bounded.is_bounded(owned)
     owned.close()
 
@@ -159,10 +159,10 @@ def test_a_client_without_a_swappable_backend_warns_and_is_not_bounded(
 
 def test_the_window_caps_and_ends_socket_timeouts() -> None:
     read_timeout = httpcore2.ReadTimeout
-    assert _bounded._cap(5.0, read_timeout) == 5.0  # noqa: SLF001
+    assert _bounded._cap(5.0, read_timeout) == 5.0
     with _bounded.attempt_window(0.5):
-        assert 0 < (_bounded._cap(None, read_timeout) or 0) <= 0.5  # noqa: SLF001
-        assert (_bounded._cap(0.1, read_timeout) or 0) <= 0.1  # noqa: SLF001
+        assert 0 < (_bounded._cap(None, read_timeout) or 0) <= 0.5
+        assert (_bounded._cap(0.1, read_timeout) or 0) <= 0.1
     with _bounded.attempt_window(-1), pytest.raises(read_timeout):
-        _ = _bounded._cap(5.0, read_timeout)  # noqa: SLF001
-    assert _bounded._cap(None, read_timeout) is None  # noqa: SLF001
+        _ = _bounded._cap(5.0, read_timeout)
+    assert _bounded._cap(None, read_timeout) is None

@@ -127,3 +127,25 @@ All notable changes to this project are documented in this file. The format is b
 - The conformance runner checks `expect.realTime.max` and runs a scenario that has one on the SDK's own
   HTTP client. The memory budget on the 244 MB body that contract-v1.1.0 generates (it was 541 MB) is
   293 MiB of decode-only growth, 792 MiB peak, 1.5 s on CPython 3.11.
+- The independent review's fixes. A response body that stalls is now bound by `deadline` and
+  `wait_timeout` on both clients, so a sync call can't hang on a slow body. A 3xx whose body is cut
+  off is an `UnexpectedResponseError` that is not retried, and `SearchOutcomeUnknownError` after an
+  ambiguous POST. The package check runs with `--frozen` in the rehearsal, whose version rewrite broke
+  `--locked`, and the runtime requirements exclude `brotli`. A Cloudflare 1015 message has one
+  "Retry after" sentence, the cause of `SearchOutcomeUnknownError` ends with the request-ID sentence,
+  the message leads with "To get it without paying twice" for a non-409 and "To get the search"
+  for a 409, and the webhook `TypeError` names Django, Flask and Starlette. The error kept on
+  `__cause__` no longer carries the request, so `X-Api-Key` can't be printed from it.
+- The conformance runner checks the `Idempotency-Key` value of each exchange: equal to the scenario's
+  key where one is listed, the same across a replay (`sameIdempotencyKeyAs`), different where
+  `distinctIdempotencyKeys` says so, and sent once (`exactlyOnce`). Self-tests change the key on the
+  second attempt and expect a failure.
+- `SAMPLE_WEBHOOK_BODY` is a recorded v1.1 body with positions from 1. `alsoasked.testing` no longer
+  exposes `hashlib`, `hmac` or `Final`.
+- Doc fixes: `iterate_searches` doesn't pace itself (the example sleeps for `retry_after`),
+  `start_search` carries the "may have been created and charged" sentence, an injected sync client's
+  exception names `deadline` and `wait_timeout`, `timeouts_and_cancellation` now times out and
+  resends with its key, `verify_webhook` is a handler that rejects, ignores another environment and
+  accepts, and the examples no longer claim to pace or retry.
+- Ruff's `RUF100` and `B023` apply to the tests, the API-break step gates CI, and the sdist check
+  rejects hidden files and key files under `tests/` and `examples/`.
