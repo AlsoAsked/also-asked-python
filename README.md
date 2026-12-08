@@ -360,9 +360,9 @@ The `iterate_searches` helper paces a long walk with `meta.rate_limit`; see
 ## Large bodies
 
 A 1,000-term search is about 67 MB at depth 2 and about 250 MB at depth 3. API responses have no body cap. This
-SDK's measured budget on CPython 3.11 is **616 MiB of decode-only peak-RSS growth** (1,709 MiB peak in a
-process that already holds the 541 MB body) to decode the generated 1,000-term depth-3 body (541 MB of JSON)
-into the model tree, taking about **3 to 5 seconds** (`mise run health:memory`). The Python process needs
+SDK's measured budget on CPython 3.11 is **293 MiB of decode-only peak-RSS growth** (792 MiB peak in a
+process that already holds the 244 MB body) to decode the generated 1,000-term depth-3 body (244,421,168 bytes
+of JSON) into the model tree, taking about **1.5 to 2 seconds** (`mise run health:memory`). The Python process needs
 no special setting beyond enough memory; the figure is the baseline the other SDKs compare with. For bodies that
 large, pass `notify_webhooks=False` and poll, because a webhook handler must answer within 30 seconds.
 
