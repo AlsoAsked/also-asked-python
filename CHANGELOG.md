@@ -91,3 +91,5 @@ All notable changes to this project are documented in this file. The format is b
 - The conformance runner reads each scenario's top-level `keys` (it read a field no scenario uses),
   falls back to real UUIDs when a scenario lists none, and fails a run whose SDK asks for more keys
   than the scenario lists; a self-test with an SDK that generates a key per attempt covers it.
+- `brotli` is a locked dev dependency, so the `br` conformance case runs instead of being reported
+  not applicable.
