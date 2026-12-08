@@ -64,8 +64,6 @@ def response(
         status=status,
         headers=list((headers or {}).items()),
         body=body,
-        request_method=method,
-        request_path=path,
         arrived_at=1_796_000_000.0,
     )
 

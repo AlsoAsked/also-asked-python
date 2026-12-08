@@ -63,6 +63,8 @@ jobs:
       # END template: install-tools
       - name: Lint
         run: mise run lint
+      - name: PEP 740 signing tests with the release dependencies
+        run: mise exec -- uv run --locked --group release pytest -q tests/test_release_signing.py
       - name: ty (advisory)
         continue-on-error: true
         run: mise run ty
@@ -123,6 +125,9 @@ jobs:
         env:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: mise run test
+      - name: Socket conformance pass on the newest runtime
+        if: ${{ matrix.python == '3.15.2' }}
+        run: mise run results:socket
 
   coverage:
     name: coverage and conformance results
@@ -323,6 +328,53 @@ jobs:
         run: mise run examples:test
       - name: Snippet check
         run: mise run snippets
+
+  smoke:
+    name: sandbox smoke
+    if: ${{ github.event_name == 'push' }}
+    environment: sandbox
+    # BEGIN template: runner
+    runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
+    timeout-minutes: 15
+    # END template: runner
+    steps:
+      # BEGIN template: checkout
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      # END template: checkout
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.15.2
+      # BEGIN template: install-mise
+      - name: Install mise
+        env:
+          MISE_VERSION: v2026.11.14
+          MISE_SHA256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
+        run: |
+          bin="$RUNNER_TEMP/mise-bin"
+          mkdir -p "$bin"
+          curl -fsSL --proto '=https' -m 120 -o "$bin/mise" \
+            "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
+          echo "${MISE_SHA256}  $bin/mise" | sha256sum -c -
+          chmod 0755 "$bin/mise"
+          echo "$bin" >> "$GITHUB_PATH"
+      # END template: install-mise
+      # BEGIN template: install-tools
+      - name: Install tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MISE_LOCKED_VERIFY_PROVENANCE: "true"
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        run: mise install --locked
+      # END template: install-tools
+      - name: Sandbox smoke
+        env:
+          ALSOASKED_API_KEY: ${{ secrets.ALSOASKED_API_KEY }}
+        run: mise run health:smoke
 
   api-break:
     name: api-break (report only)

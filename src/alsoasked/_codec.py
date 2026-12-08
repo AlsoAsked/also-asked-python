@@ -5,9 +5,10 @@ Unknown fields are ignored. A missing or null non-nullable field takes the manif
 """
 
 import copy
+import dataclasses
 import datetime as dt
 import json
-from typing import NoReturn, cast
+from typing import cast
 
 from alsoasked._enums import WebhookFormat
 from alsoasked._models import (
@@ -24,9 +25,6 @@ from alsoasked._models import (
 )
 
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
-TERMINAL_STATUSES = frozenset({"success", "no_results", "error"})
-KNOWN_STATUSES = TERMINAL_STATUSES | {"queueing", "pending", "running", "fetching"}
-ENVELOPE_FIELDS = ("event_id", "event_type", "environment")
 
 
 class DecodeError(Exception):
@@ -181,7 +179,9 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         coordinates=decode_coordinates(data),
         status=_optional_text(data.get("status")),
         deleted=bool(_boolean(data.get("deleted"), False)),
-        depth=_integer(data.get("depth")) if isinstance(data.get("depth"), int) else None,
+        depth=_integer(data.get("depth"))
+        if _integer(data.get("depth")) or data.get("depth") == 0
+        else None,
         cached=_boolean(data.get("cached"), None),
         created_at=parse_datetime(data.get("created_at"), default=EPOCH) or EPOCH,
         updated_at=parse_datetime(data.get("updated_at"), default=EPOCH) or EPOCH,
@@ -189,8 +189,7 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         queries=tuple(decode_query(item) for item in _list(data.get("queries"))),
         meta=meta,
     )
-    # The dataclass is frozen; the marker is private runtime state read by is_complete.
-    object.__setattr__(search, "_queries_present", queries_present)
+    search = dataclasses.replace(search, _queries_present=queries_present)
     return search
 
 
@@ -218,7 +217,9 @@ def decode_search_summary(wire: object) -> SearchSummary:
         coordinates=decode_coordinates(data),
         status=_optional_text(data.get("status")),
         deleted=bool(_boolean(data.get("deleted"), False)),
-        depth=_integer(data.get("depth")) if isinstance(data.get("depth"), int) else None,
+        depth=_integer(data.get("depth"))
+        if _integer(data.get("depth")) or data.get("depth") == 0
+        else None,
         cached=_boolean(data.get("cached"), None),
         created_at=parse_datetime(data.get("created_at"), default=EPOCH) or EPOCH,
         updated_at=parse_datetime(data.get("updated_at"), default=EPOCH) or EPOCH,
@@ -435,15 +436,3 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
         environment=None if is_v1 else _optional_text(body_object.get("environment")),
         search=search,
     )
-
-
-def raise_decode(error: Exception) -> NoReturn:
-    """Raise a decode failure, keeping the original parse error as its cause.
-
-    Args:
-        error: The error.
-
-    Raises:
-        DecodeError: When the operation raises ``DecodeError``.
-    """
-    raise DecodeError(str(error)) from error

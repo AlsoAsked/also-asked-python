@@ -103,7 +103,7 @@ def test_sign_writes_attestation_for_each_dist(
     wheel.write_bytes(b"wheel")
     sdist.write_bytes(b"sdist")
     script = fake_signing["script"]
-    count = script.sign(tmp_path, repository="AlsoAsked/also-asked-python", environment="testpypi")
+    count = script.sign(tmp_path)
     assert count == 2
     assert (tmp_path / f"{wheel.name}.publish.attestation").read_text() == '{"signed": true}'
     assert (tmp_path / f"{sdist.name}.publish.attestation").read_text() == '{"signed": true}'
@@ -114,4 +114,4 @@ def test_sign_writes_attestation_for_each_dist(
 def test_sign_refuses_empty_dist(tmp_path: Path, fake_signing: dict[str, Any]) -> None:
     script = fake_signing["script"]
     with pytest.raises(RuntimeError, match="holds no distributions"):
-        script.sign(tmp_path, repository="AlsoAsked/also-asked-python", environment=None)
+        script.sign(tmp_path)

@@ -21,15 +21,18 @@ def merge(into: dict[str, Any], new: dict[str, Any]) -> None:
         if existing["status"] != result["status"]:
             statuses = {existing["status"], result["status"]}
             if "skipped" in statuses:
+                # A skip in one pass never hides a pass in the other: a skipped lane records its
+                # reason, but the result stays passed when the other lane passed.
                 skipped = existing if existing["status"] == "skipped" else result
                 other = result if skipped is existing else existing
                 reason = skipped.get("reason", "skipped in one pass")
                 if other["status"] == "passed":
-                    other["status"] = "skipped"
-                    other["reason"] = reason
-                skipped["status"] = "skipped"
-                skipped["reason"] = reason
-                existing = skipped if other["status"] == "skipped" else other
+                    existing = other
+                    existing["reason"] = reason
+                else:
+                    skipped["status"] = "skipped"
+                    skipped["reason"] = reason
+                    existing = skipped if other["status"] == "skipped" else other
             else:
                 previous = existing["status"]
                 existing["status"] = "failed"

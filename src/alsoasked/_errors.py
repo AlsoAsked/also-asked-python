@@ -6,10 +6,9 @@ only ``__cause__`` (plan section 2.2), never an attribute.
 """
 
 import datetime as dt
-import json
 import sys
 from dataclasses import dataclass
-from typing import TypedDict, cast
+from typing import cast
 
 if sys.version_info >= (3, 12):
     from typing import override  # pyright: ignore[reportUnreachable]  # pragma: no cover - 3.11 floor
@@ -17,31 +16,6 @@ else:
     from typing_extensions import override
 
 from alsoasked._models import FieldError, RateLimit, Search, SearchInputs
-
-
-class _ErrorState(TypedDict, total=False):
-    """The secret-free pickling state.
-
-    Attributes:
-        message: The message.
-        retryable: The retryable.
-        request_id: The request id.
-        ray_id: The ray id.
-        credits: The credits.
-        rate_limit: The rate limit.
-        retry_after: The retry after.
-        search_id: The search id.
-    """
-
-    message: str
-    retryable: bool
-    request_id: str | None
-    ray_id: str | None
-    credits: int | None
-    rate_limit: RateLimit | None
-    retry_after: float | None
-    search_id: str | None
-
 
 __all__ = [
     "APIConnectionError",
@@ -149,9 +123,7 @@ class AlsoAskedError(Exception):
         Returns:
             Every attribute except the transport cause.
         """
-        return {
-            name: value for name, value in self.__dict__.items() if name != "_transport_cause"
-        }
+        return {name: value for name, value in self.__dict__.items() if name != "_transport_cause"}
 
     @override
     def __setstate__(self, state: dict[str, object] | None) -> None:
@@ -222,6 +194,7 @@ class AlsoAskedError(Exception):
     def search_id(self) -> str | None:
         """The search ID when the call was waiting on a known search, or ``None``."""
         return self._search_id
+
 
 class ConfigurationError(AlsoAskedError):
     """The configuration is invalid, so nothing was sent.

@@ -1,7 +1,9 @@
 """The asyncio client (plan sections 2.1 to 2.10). asyncio only in v1; trio isn't supported."""
 
+import dataclasses
 import datetime as dt
 import json
+import os
 import types
 from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Self, cast, final
@@ -10,14 +12,14 @@ import httpx2
 
 from alsoasked._client import (
     _async_decider,  # pyright: ignore[reportPrivateUsage]
-    _check_depth,  # pyright: ignore[reportPrivateUsage]
     _bounded_sleep,  # pyright: ignore[reportPrivateUsage]
+    _check_depth,  # pyright: ignore[reportPrivateUsage]
     _check_page_count,  # pyright: ignore[reportPrivateUsage]
     _decode_or_unexpected,  # pyright: ignore[reportPrivateUsage]
     _json,  # pyright: ignore[reportPrivateUsage]
+    _request_suffix_for,  # pyright: ignore[reportPrivateUsage]
     _search_body,  # pyright: ignore[reportPrivateUsage]
     _search_meta,  # pyright: ignore[reportPrivateUsage]
-    _request_suffix_for,  # pyright: ignore[reportPrivateUsage]
     _unexpected_decode,  # pyright: ignore[reportPrivateUsage]
     _wait_timeout,  # pyright: ignore[reportPrivateUsage]
     _with_search_meta,  # pyright: ignore[reportPrivateUsage]
@@ -176,8 +178,6 @@ class AsyncAlsoAskedClient:
             >>> client.environment
             <Environment.SANDBOX: 'sandbox'>
         """
-        import os
-
         from alsoasked._errors import ConfigurationError
 
         api_key = os.environ.get("ALSOASKED_API_KEY", "")
@@ -518,8 +518,7 @@ class AsyncAlsoAskedClient:
                 return search
             raise SearchDeletedError(
                 f"Search {search.id} was deleted. Perform a new search with a new "  # pyright: ignore[reportImplicitStringConcatenation]
-                "idempotency_key."
-                + _request_suffix_for(response, "POST /search"),
+                "idempotency_key." + _request_suffix_for(response, "POST /search"),
                 search_id=search.id,
                 idempotency_key=key,
                 request_ids=response.request_ids,
@@ -787,8 +786,6 @@ class AsyncAlsoAskedClient:
             if search.is_complete:
                 completed = _with_search_meta(search, meta, state.idempotency_key or None, response)
                 if state.replayed and completed.meta is not None:
-                    import dataclasses
-
                     completed = dataclasses.replace(
                         completed,
                         meta=dataclasses.replace(completed.meta, replayed=True),

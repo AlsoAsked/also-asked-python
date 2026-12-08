@@ -11,6 +11,7 @@ import pickle
 from typing import Any, cast
 
 import pytest
+from error_helpers import error_json
 
 import alsoasked
 import alsoasked._webhooks as webhooks
@@ -26,7 +27,6 @@ from alsoasked._codec import (
     decode_webhook,
     normalise_v1,
     parse_datetime,
-    raise_decode,
 )
 from alsoasked._errors import (
     APIError,
@@ -36,7 +36,6 @@ from alsoasked._errors import (
     WebhookVerificationError,
 )
 from alsoasked.testing import SAMPLE_WEBHOOK_BODY, sign_webhook_for_testing
-from error_helpers import error_json
 
 KEY = "0" * 96
 NOW = 1796126400
@@ -105,8 +104,6 @@ def test_decode_webhook_rejects_bad_bodies() -> None:
     for raw in (b"", b"not json", b"[]", b'{"event_id":"e"}'):
         with pytest.raises(DecodeError):
             decode_webhook(raw)
-    with pytest.raises(DecodeError):
-        raise_decode(ValueError("boom"))
 
 
 def _signed(body: bytes, timestamp: int, key: str = KEY) -> dict[str, str]:

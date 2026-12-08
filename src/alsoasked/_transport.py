@@ -7,11 +7,13 @@ no httpx2 exception escapes the public API (plan sections 2.2, 2.3 and 3).
 
 import datetime as dt
 import email.utils
+import ipaddress
 import json
 import math
+import platform
 import random
 import re
-import threading
+import sys
 import time
 import unicodedata
 import urllib.parse
@@ -32,10 +34,6 @@ from alsoasked._defaults import (
     CONFLICT_INTERVAL_CAP,
     CONFLICT_MINIMUM_WAIT,
     IDEMPOTENCY_KEY_RETENTION,
-    POLL_GAPS,
-    POLL_INTERVAL,
-    SERVER_SYNCHRONOUS_WAIT,
-    START_SEARCH_CONFLICT_BUDGET,
     defaults_dump,
 )
 from alsoasked._enums import Environment
@@ -60,7 +58,7 @@ from alsoasked._errors import (
     UnknownEndpointError,
     ValidationError,
 )
-from alsoasked._messages import body_excerpt, call_perform_with_key, request_suffix, rfc3339
+from alsoasked._messages import body_excerpt, request_suffix, rfc3339
 from alsoasked._models import Coordinates, RateLimit, ResponseMeta, Search, SearchInputs
 from alsoasked._version import __version__
 
@@ -136,9 +134,9 @@ class Response:
     status: int
     headers: list[tuple[str, str]]
     body: bytes
-    request_method: str
-    request_path: str
-    arrived_at: float
+    request_method: str = ""
+    request_path: str = ""
+    arrived_at: float = 0.0
     request_ids: tuple[str, ...] = ()
     ray_ids: tuple[str, ...] = ()
     attempts: int = 0
@@ -264,9 +262,6 @@ class _SearchState:
 
 
 def _runtime_user_agent() -> str:
-    import platform
-    import sys
-
     runtime = "CPython" if sys.implementation.name == "cpython" else sys.implementation.name
     return f"{USER_AGENT_PRODUCT}/{__version__} ({runtime}/{platform.python_version()})"
 
@@ -336,8 +331,6 @@ def validate_base_url(base_url: str) -> str:
 
 
 def _is_loopback(host: str) -> bool:
-    import ipaddress
-
     if host == "localhost":
         return True
     try:
@@ -628,7 +621,6 @@ class Transport:
         randomness: Callable[[], float] | None = None,
         key_factory: Callable[[], str] | None = None,
         body_inactivity_limit: float = BODY_INACTIVITY_LIMIT,
-        webhook_now: Callable[[], float] | None = None,
         async_sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         """Create a transport with internal seams used by conformance tests.
@@ -639,7 +631,6 @@ class Transport:
             randomness: The randomness.
             key_factory: The key factory.
             body_inactivity_limit: The body inactivity limit.
-            webhook_now: The webhook now.
             async_sleep: The async sleep.
         """
         self.config: ClientConfig = config
@@ -647,7 +638,6 @@ class Transport:
         self.random: Callable[[], float] = randomness or random.random
         self.key_factory: Callable[[], str] = key_factory or (lambda: str(uuid.uuid4()))
         self.body_inactivity_limit: float = body_inactivity_limit
-        self.webhook_now: Callable[[], float] = webhook_now or self.clock.now
         self._async_sleep_seam: Callable[[float], Awaitable[None]] | None = async_sleep
 
     # -- construction helpers -------------------------------------------------
@@ -698,12 +688,30 @@ class Transport:
             self.clock.sleep(seconds)
 
     def _draw(self) -> float:
+        """Return one draw from the injected randomness.
+
+        Returns:
+            The draw.
+        """
         return self.random()
 
     def _jitter(self) -> float:
+        """Return one jitter draw.
+
+        Returns:
+            The draw.
+        """
         return self._draw()
 
     def _backoff(self, retry_number: int) -> float:
+        """Return the jittered backoff for a retry.
+
+        Args:
+            retry_number: The 1-based retry number.
+
+        Returns:
+            The delay in seconds.
+        """
         raw = BACKOFF_BASE * math.pow(2.0, retry_number - 1)
         cap = min(BACKOFF_CAP, raw)
         return cap * (0.5 + 0.5 * self._draw())
@@ -1693,6 +1701,19 @@ class Transport:
         last_failure_retryable = False
         ambiguous = False
         while True:
+            if wait_deadline is not None and wait_deadline.expired():
+                self._deadline_expired(
+                    search_state=search_state,
+                    search_id=search_id,
+                    idempotency_key=idempotency_key,
+                    request_ids=request_ids,
+                    ray_ids=ray_ids,
+                    method=method,
+                    path=path,
+                    attempts=attempt_number,
+                    last_response=None,
+                    ambiguous=ambiguous,
+                )
             attempt_number += 1
             remaining = wait_deadline.remaining() if wait_deadline is not None else None
             effective_timeout = timeout if remaining is None else min(timeout, remaining)
@@ -2059,9 +2080,7 @@ class Transport:
         return body
 
     @staticmethod
-    def _check_body_bounds(
-        deadline: _Deadline | None, wait_deadline: _Deadline | None
-    ) -> None:
+    def _check_body_bounds(deadline: _Deadline | None, wait_deadline: _Deadline | None) -> None:
         """Raise a timeout when an overall bound passes during a body read.
 
         Args:
@@ -2104,7 +2123,9 @@ class Transport:
                         limits.append(remaining)
             timeouts["read"] = max(0.001, min(limits))
 
-    def _response_from_raw(self, raw: httpx2.Response, body: bytes, method: str, path: str) -> Response:
+    def _response_from_raw(
+        self, raw: httpx2.Response, body: bytes, method: str, path: str
+    ) -> Response:
         return Response(
             status=raw.status_code,
             headers=[

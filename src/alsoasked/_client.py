@@ -1,7 +1,9 @@
 """The synchronous client (plan sections 2.1 to 2.10)."""
 
+import dataclasses
 import datetime as dt
 import json
+import os
 import types
 from collections.abc import Callable, Iterator, Sequence
 from typing import Self, cast, final
@@ -17,6 +19,7 @@ from alsoasked._errors import (
     SearchWaitTimeoutError,
 )
 from alsoasked._locales import Language, Region
+from alsoasked._messages import request_suffix
 from alsoasked._models import (
     Account,
     Coordinates,
@@ -26,7 +29,6 @@ from alsoasked._models import (
     SearchPage,
     SearchSummary,
 )
-from alsoasked._messages import request_suffix
 from alsoasked._transport import (
     ASYNC_FIRST_MARGIN,
     POLL_GAPS,
@@ -168,8 +170,6 @@ class AlsoAskedClient:
             >>> client.environment
             <Environment.SANDBOX: 'sandbox'>
         """
-        import os
-
         from alsoasked._errors import ConfigurationError
 
         api_key = os.environ.get("ALSOASKED_API_KEY", "")
@@ -528,8 +528,7 @@ class AlsoAskedClient:
                 return search
             raise SearchDeletedError(
                 f"Search {search.id} was deleted. Perform a new search with a new "  # pyright: ignore[reportImplicitStringConcatenation]
-                "idempotency_key."
-                + _request_suffix_for(response, "POST /search"),
+                "idempotency_key." + _request_suffix_for(response, "POST /search"),
                 search_id=search.id,
                 idempotency_key=key,
                 request_ids=response.request_ids,
@@ -809,8 +808,6 @@ class AlsoAskedClient:
             if search.is_complete:
                 completed = _with_search_meta(search, meta, state.idempotency_key or None, response)
                 if state.replayed and completed.meta is not None:
-                    import dataclasses
-
                     completed = dataclasses.replace(
                         completed,
                         meta=dataclasses.replace(completed.meta, replayed=True),
@@ -952,8 +949,6 @@ def _search_meta(meta: ResponseMeta, key: str, response: Response) -> ResponseMe
 def _with_search_meta(
     search: Search, meta: ResponseMeta, key: str | None, response: Response
 ) -> Search:
-    import dataclasses
-
     return dataclasses.replace(
         search, meta=_search_meta(meta, key, response) if key is not None else meta
     )
@@ -999,7 +994,7 @@ def _request_suffix_for(response: Response, operation: str) -> str:
     return request_suffix(
         response.request_ids,
         response.ray_ids,
-        method=operation.split(" ")[0],
+        method=operation.split(" ", maxsplit=1)[0],
         path=operation.split(" ")[1],
         last_response_at=response.arrived_at,
         last_attempt_at=None,
@@ -1027,8 +1022,20 @@ def _wait_timeout(
         f'Search {search_id} is still running. Call wait_for_search("{search_id}") to keep '
         "waiting; don't perform it again."
     )
+    suffix = (
+        request_suffix(
+            request_ids,
+            ray_ids,
+            method="GET",
+            path=f"/search/{search_id}",
+            last_response_at=None,
+            last_attempt_at=None,
+        )
+        if request_ids or ray_ids
+        else ""
+    )
     return SearchWaitTimeoutError(
-        message + (request_suffix(request_ids, ray_ids, method="GET", path=f"/search/{search_id}", last_response_at=None, last_attempt_at=None) if request_ids or ray_ids else ""),
+        message + suffix,
         search_id=search_id,
         last_search=state.last_search,
         idempotency_key=state.idempotency_key or None,

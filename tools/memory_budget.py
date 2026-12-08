@@ -8,71 +8,48 @@ Usage:
     uv run --locked python tools/memory_budget.py
 """
 
+import importlib.util
 import json
 import resource
 import sys
 import time
-from typing import Any
+from pathlib import Path
+from typing import cast
 
 from alsoasked._codec import decode_search
 
 
 def generated_body(terms: int = 1000, depth: int = 3) -> bytes:
-    """Return the conformance mock's generated search body, built in memory."""
-    filler = "Synthetic answer excerpt text that pads each result to a realistic size. " * 22
+    """Return the conformance mock's generated search body, built in memory.
 
-    def result(position: list[int], level: int) -> dict[str, Any]:
-        children = [result([*position, i], level + 1) for i in range(1, 9)] if level < depth else []
-        return {
-            "question": "Question " + ".".join(map(str, position)) + "?",
-            "position": position,
-            "answer_excerpt": filler,
-            "answer_href": "https://example.com/answers/" + "-".join(map(str, position)),
-            "answer_page_title": "Example answers",
-            "ai_overview": False,
-            "ai_overview_hrefs": None,
-            "ai_overview_page_titles": None,
-            "results": children,
-        }
+    Args:
+        terms: The number of search terms.
+        depth: The result-tree depth.
 
-    head = {
-        "id": "9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba",
-        "language": "en",
-        "region": "us",
-        "latitude": None,
-        "longitude": None,
-        "status": "success",
-        "deleted": False,
-        "depth": depth,
-        "cached": False,
-        "created_at": "2026-12-01T12:00:00+00:00",
-        "updated_at": "2026-12-01T12:00:09+00:00",
-        "cached_at": None,
-    }
-    template = {
-        "term": "",
-        "status": "success",
-        "language_fallback": False,
-        "region_fallback": False,
-        "results": [result([i], 1) for i in range(1, 5)],
-    }
-    chunks = [(json.dumps(head, separators=(",", ":"))[:-1] + ',"queries":[').encode()]
-    for number in range(terms):
-        template["term"] = f"term {number + 1}"
-        chunks.append(
-            ("," if number else "").encode() + json.dumps(template, separators=(",", ":")).encode()
-        )
-    chunks.append(b"]}")
+    Returns:
+        The generated JSON body.
+    """
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location(
+        "alsoasked_conformance_mock", root / "conformance/mock/server.py"
+    )
+    if spec is None or spec.loader is None:  # pragma: no cover
+        msg = "cannot load the conformance mock"
+        raise RuntimeError(msg)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    chunks = cast("list[bytes]", module.generated_search(terms, depth))
     return b"".join(chunks)
 
 
 def main() -> int:
     """Decode once and print the JSON figure the README and release runbook record."""
     body = generated_body()
+    baseline_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     start = time.perf_counter()
     search = decode_search(json.loads(body))
     elapsed = time.perf_counter() - start
-    peak_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - baseline_kib
     result = {
         "language": "python",
         "terms": 1000,
