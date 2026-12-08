@@ -145,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     document: dict[str, Any] = {
         "sdk": "python",
         "sdkVersion": args.sdk_version,
-        "contract": "contract-v1.0.0",
+        "contract": "contract-v1.0.1",
         "contractCommit": _contract_commit(),
         "runtime": f"{platform.python_implementation()} {platform.python_version()}",
         "results": {},

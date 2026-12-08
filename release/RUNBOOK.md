@@ -3,7 +3,7 @@
 ## Version and prerequisites
 
 - Version constant: `src/alsoasked/_version.py`; `pyproject.toml` carries the same version.
-- Contract pin: `conformance` at `contract-v1.0.0` (234d219 at the pilot).
+- Contract pin: `conformance` at `contract-v1.0.1` (the 409 retry-budget scenario; `contract-v1.0.0` was the freeze).
 - Every registry action needs the owner's yes in the session first. TestPyPI's pending publisher
   names `AlsoAsked/also-asked-python`, workflow `release.yml`, environment `testpypi`; PyPI's names
   the same workflow and environment `pypi`.
