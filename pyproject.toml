@@ -59,7 +59,7 @@ build-backend = "uv_build"
 pythonVersion = "3.11"
 typeCheckingMode = "all"
 include = ["src", "tests", "tools"]
-extraPaths = ["tests"]
+extraPaths = ["tests", "tools"]
 
 # The conformance harness handles untyped JSON and drives private seams by design. Its checks are
 # the manifest validator and the scenarios themselves; the public surface stays fully checked.
@@ -207,7 +207,7 @@ enable_error_code = [
   "exhaustive-match",
 ]
 files = ["src", "tests", "tools"]
-mypy_path = ["src", "tests"]
+mypy_path = ["src", "tests", "tools"]
 explicit_package_bases = true
 
 [tool.pydoclint]
