@@ -20,6 +20,32 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DIST = ROOT / ".cache" / "dist"
 
 
+def install_requirement(python: Path, requirement: str) -> bool:
+    """Install a registry requirement, retrying while the registry's edges catch up.
+
+    Args:
+        python: The venv's interpreter.
+        requirement: The pip requirement, for example ``alsoasked==1.0.0b1``.
+
+    Returns:
+        True once pip succeeds; pip's stderr is printed for each failed attempt.
+    """
+    for attempt in range(1, 6):
+        installed = subprocess.run(
+            [str(python), "-m", "pip", "install", requirement],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if installed.returncode == 0:
+            return True
+        sys.stderr.write(
+            f"pip install {requirement} failed (attempt {attempt}):\n{installed.stderr}"
+        )
+        time.sleep(10)
+    return False
+
+
 def main() -> int:
     """Start the mock, create a session and run examples/core/quickstart.py.
 
@@ -43,12 +69,8 @@ def main() -> int:
                 check=True,
                 capture_output=True,
             )
-        if requirement is not None:
-            subprocess.run(
-                [str(python), "-m", "pip", "install", requirement],
-                check=True,
-                capture_output=True,
-            )
+        if requirement is not None and not install_requirement(python, requirement):
+            return 1
         requirements = dist / "runtime-requirements.txt"
         if wheel is not None and requirements.is_file():
             uv = shutil.which("uv") or "uv"

@@ -66,7 +66,22 @@ rerun.
    the release's same-bytes job. Check that `pip install alsoasked==1.0.0b1` works in a clean venv.
 4. Add the second owner on PyPI (a `duties.yaml` duty).
 
-Status: not run yet.
+Status: published on 2026-12-08, tag `v1.0.0-beta.1` at `5a1a2bc`, run 48143990589, with the owner's yes for
+the eval waiver, `mise run release`, and the `pypi` approval. The reduced eval did not run: the harness
+(prompt 12 part A) doesn't exist, and the owner waived it for the beta.
+
+- PyPI has `alsoasked` 1.0.0b1 (wheel `9ca78db5…`, sdist `f3f8c63d…`). The wheel is byte-identical to a local
+  build, since `uv_build` is now pinned exactly.
+- `gh attestation verify` passes on both files with `--source-ref refs/tags/v1.0.0-beta.1`, and
+  `pypi-attestations verify pypi --repository https://github.com/AlsoAsked/also-asked-python` says OK for both.
+- The `finish` job's same-bytes check passed; the GitHub release is a pre-release, immutable, with the two
+  files and `SHA256SUMS`.
+- A clean venv installs it with `pip install alsoasked` (no pin, no `--pre`) and with `alsoasked==1.0.0b1`.
+- `post-publish` failed once: the quickstart tool's own `pip install` of the new release failed right after
+  upload (the first install in the step had worked, so a CDN edge was late) and hid pip's stderr. Re-running
+  only the failed job passed, and publish was not re-run. The tool now retries five times and prints pip's
+  stderr.
+- Still for the owner: add the second PyPI owner (a `duties.yaml` duty).
 
 ## Notes
 

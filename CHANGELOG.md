@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- The post-publish quickstart retries its install of the new release and prints pip's stderr when it
+  fails; it failed once on the 1.0.0b1 release run because the registry's edge was late.
+
 ## [1.0.0-beta.1] - 2026-12-08
 
 The first beta of the Python SDK, built against the AlsoAsked API v1.1 and `contract-v1.1.1`. It claims the
