@@ -30,7 +30,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- The conformance submodule is pinned to 234d219, the commit the `contract-v1.0.0` tag names.
+- The conformance submodule is pinned to 3d30712, which adds the scenario proving 409 retries don't spend
+  `max_retries` (the frozen `contract-v1.0.0` tag is 234d219).
 - The README, `llms.txt`, examples and agent notes now describe the implemented SDK, including the
   measured memory budget and release verification.
 
@@ -52,3 +53,5 @@ All notable changes to this project are documented in this file. The format is b
 - The retry loop is now one shared engine instead of two hand-maintained copies: response-class
   classification, 429 budgeting, poll behaviour, jitter draw order and idempotency-conflict handling
   cannot drift between sync and async.
+- A call that sees two 409 idempotency conflicts and then a connection reset now still retries the
+  reset: 409 attempts have their own budget and no longer spend `max_retries`.
