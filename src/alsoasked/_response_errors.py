@@ -1,0 +1,523 @@
+"""Turn a received response into the contract's error."""
+
+import dataclasses
+import json
+import math
+from collections.abc import Sequence
+from http import HTTPStatus
+from typing import NoReturn, cast, final
+
+from alsoasked._call import (
+    _SearchState,  # pyright: ignore[reportPrivateUsage]
+)
+from alsoasked._codec import DecodeError, decode_field_errors, decode_response_json
+from alsoasked._config import Clock
+from alsoasked._errors import (
+    APIError,
+    AuthenticationError,
+    BadRequestError,
+    IdempotencyKeyMismatchError,
+    InsufficientCreditsError,
+    InsufficientPlanError,
+    MethodNotAllowedError,
+    NotFoundError,
+    RateLimitError,
+    ServerError,
+    UnexpectedResponseError,
+    UnknownEndpointError,
+    ValidationError,
+)
+from alsoasked._failures import outcome_unknown_error, unexpected_response_error
+from alsoasked._messages import RequestIdentity, body_excerpt, decode_failure_message
+from alsoasked._models import FieldError, ResponseMeta
+from alsoasked._response import Response, parse_retry_after, response_meta
+
+_TYPED_ERRORS: dict[str, type[APIError]] = {
+    "missing_api_key": AuthenticationError,
+    "api_access_disabled": AuthenticationError,
+    "invalid_api_key": AuthenticationError,
+    "insufficient_plan": InsufficientPlanError,
+    "insufficient_credits": InsufficientCreditsError,
+    "invalid_body": BadRequestError,
+    "not_found": NotFoundError,
+    "unknown_endpoint": UnknownEndpointError,
+    "method_not_allowed": MethodNotAllowedError,
+    "validation": ValidationError,
+    "idempotency_key_mismatch": IdempotencyKeyMismatchError,
+    "rate_limit_exceeded": RateLimitError,
+    "internal_server": ServerError,
+}
+# Cloudflare's 525 and 526 are origin TLS failures: a retry can't help.
+_CLOUDFLARE_TLS = frozenset({525, 526})
+_PROVES_NO_SEARCH = frozenset(
+    {"invalid_body", "insufficient_credits", "validation", "idempotency_key_mismatch"}
+)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Classified:
+    """What a response's type and status say about its error.
+
+    Attributes:
+        cls: The error class to raise.
+        retryable: Whether sending the call again is safe and may help.
+        allow: The ``Allow`` header of a ``method_not_allowed`` response.
+        field_errors: The per-field errors of a ``validation`` response.
+        typed_message: The message of the typed body, if it has one.
+    """
+
+    cls: type[APIError]
+    retryable: bool
+    allow: str | None
+    field_errors: tuple[FieldError, ...]
+    typed_message: str | None
+
+
+def classify_response(
+    response: Response, body_type: str | None, body: dict[str, object] | None
+) -> _Classified:
+    """Pick the error class and its flags from a response's type and status.
+
+    Args:
+        response: The response the server sent.
+        body_type: The ``status`` of its typed JSON body, if it has one.
+        body: Its decoded JSON object, if any.
+
+    Returns:
+        The error class, whether the call may be retried, the ``Allow`` header, the field
+        errors and the typed message.
+    """
+    retryable = (
+        response.status >= HTTPStatus.INTERNAL_SERVER_ERROR
+        and response.status not in _CLOUDFLARE_TLS
+    )
+    if body_type is None:
+        if response.status == HTTPStatus.TOO_MANY_REQUESTS:
+            return _Classified(
+                cls=RateLimitError,
+                retryable=True,
+                allow=None,
+                field_errors=(),
+                typed_message=None,
+            )
+        return _Classified(
+            cls=APIError,
+            retryable=retryable,
+            allow=None,
+            field_errors=(),
+            typed_message=None,
+        )
+    raw_message = body.get("message") if body is not None else None
+    cls = _TYPED_ERRORS.get(body_type, APIError)
+    if body_type in {"rate_limit_exceeded", "internal_server"}:
+        retryable = True
+    elif cls is not APIError:
+        retryable = False
+    return _Classified(
+        cls=cls,
+        retryable=retryable,
+        allow=response.header("Allow") if body_type == "method_not_allowed" else None,
+        field_errors=decode_field_errors(body.get("errors") if body else None)
+        if body_type in {"validation", "idempotency_key_mismatch"}
+        else (),
+        typed_message=raw_message if isinstance(raw_message, str) else None,
+    )
+
+
+@final
+class ResponseErrors:
+    """Classify responses and build their errors."""
+
+    def __init__(self, clock: Clock) -> None:
+        """Create the collaborator.
+
+        Args:
+            clock: The clock seam, real time unless a test replaces it.
+        """
+        self.clock: Clock = clock
+
+    def typed_body(self, response: Response) -> tuple[str | None, dict[str, object] | None]:
+        try:
+            body = self.body_json(response)
+        except (DecodeError, UnicodeDecodeError, json.JSONDecodeError):
+            return None, None
+        if not isinstance(body, dict):
+            return None, None
+        typed = cast("dict[str, object]", body)
+        status = typed.get("status")
+        return (status if isinstance(status, str) else None), typed
+
+    def raise_response_error(
+        self,
+        response: Response,
+        *,
+        method: str,
+        path: str,
+        attempts: int,
+        request_ids: Sequence[str],
+        ray_ids: Sequence[str],
+        idempotency_key: str | None,
+        search_state: _SearchState | None = None,
+        search_id: str | None = None,
+        identity: RequestIdentity | None = None,
+    ) -> NoReturn:
+        """Classify a response and raise the contract's error, with the message suffix.
+
+        Args:
+            response: The response the server sent.
+            method: The HTTP method.
+            path: The request path.
+            attempts: The number of attempts made so far.
+            request_ids: The X-Request-Id values seen so far.
+            ray_ids: The CF-Ray values seen so far.
+            idempotency_key: The key the call sends as Idempotency-Key, if any.
+            search_state: The search call's state, if this is part of a search.
+            search_id: The ID of the search the call is about.
+            identity: The request the error belongs to; built from the other arguments when
+                omitted.
+
+        Raises:
+            error: When the operation raises ``error``.
+        """
+        if identity is None:
+            identity = self.identity_for(response, method, path, request_ids, ray_ids)
+        body_type, body = self.typed_body(response)
+        status = response.status
+        if HTTPStatus.MULTIPLE_CHOICES <= status < HTTPStatus.BAD_REQUEST:
+            self.raise_unexpected(
+                response,
+                method=method,
+                path=path,
+                attempts=attempts,
+                request_ids=identity.request_ids,
+                ray_ids=identity.ray_ids,
+                idempotency_key=idempotency_key,
+                search_state=search_state,
+                identity=identity,
+            )
+        retry_after = parse_retry_after(response, now=self.clock.now())
+        meta = self.decode_response(response, idempotency_key=idempotency_key)
+        meta, identity = self._with_body_ray_id(meta, identity, body)
+        classified = classify_response(response, body_type, body)
+        cls = classified.cls
+        message = classified.typed_message or self.untyped_message(response, body, retry_after)
+        message += self._wait_sentence(cls, classified.typed_message, response, body, retry_after)
+        message += identity.suffix
+        if search_state is not None:
+            search_state.last_meta = meta
+            search_state.last_identity = identity
+        error = cls(
+            message,
+            status_code=status,
+            type=body_type,
+            request_ids=identity.request_ids,
+            ray_ids=identity.ray_ids,
+            attempts=attempts,
+            idempotency_key=idempotency_key,
+            content_type=None if body_type is not None else self.content_type(response),
+            body_excerpt=None if body_type is not None else self.body_excerpt(response.body),
+            retryable=classified.retryable,
+            retry_after=retry_after,
+            request_id=meta.request_id,
+            ray_id=meta.ray_id,
+            credits=meta.credits,
+            rate_limit=meta.rate_limit,
+            search_id=search_id or (search_state.search_id if search_state else None),
+            cause=None,
+            allow=classified.allow,
+            field_errors=classified.field_errors,
+        )
+        # Only typed invalid_body / insufficient_credits / validation prove no search exists.
+        if (
+            search_state is not None
+            and search_state.ambiguous
+            and idempotency_key is not None
+            and body_type not in _PROVES_NO_SEARCH
+        ):
+            self.raise_outcome_unknown(
+                search_state,
+                error,
+                method=method,
+                path=path,
+                request_ids=identity.request_ids,
+                ray_ids=identity.ray_ids,
+                response=response,
+                attempts=attempts,
+                identity=identity,
+            )
+        raise error
+
+    @staticmethod
+    def _with_body_ray_id(
+        meta: ResponseMeta, identity: RequestIdentity, body: dict[str, object] | None
+    ) -> tuple[ResponseMeta, RequestIdentity]:
+        """Take the Ray ID from a JSON body when no header gave one.
+
+        Args:
+            meta: The response's metadata.
+            identity: The request the error belongs to.
+            body: The decoded JSON object, if any.
+
+        Returns:
+            The metadata and the identity, with the body's Ray ID when the headers had none.
+        """
+        if meta.ray_id is not None or body is None or not isinstance(body.get("ray_id"), str):
+            return meta, identity
+        ray_id = cast("str", body["ray_id"])
+        meta = ResponseMeta(
+            request_id=meta.request_id,
+            ray_id=ray_id,
+            credits=meta.credits,
+            rate_limit=meta.rate_limit,
+            idempotency_key=meta.idempotency_key,
+            replayed=meta.replayed,
+        )
+        if not identity.ray_ids:
+            identity = dataclasses.replace(identity, ray_ids=(ray_id,))
+        return meta, identity
+
+    def _wait_sentence(
+        self,
+        cls: type[APIError],
+        typed_message: str | None,
+        response: Response,
+        body: dict[str, object] | None,
+        retry_after: float | None,
+    ) -> str:
+        """Return what follows a message: the base-URL hint or the wait the client advises.
+
+        Args:
+            cls: The error class chosen for the response.
+            typed_message: The message of a typed body, if it has one.
+            response: The response the server sent.
+            body: The decoded JSON object, if any.
+            retry_after: The parsed ``Retry-After`` in seconds.
+
+        Returns:
+            The sentence to append, with its leading space, or an empty string.
+        """
+        if cls is UnknownEndpointError:
+            return " Check that the base URL includes the API version, for example https://alsoaskedapi.com/v1.1."
+        if cls is not RateLimitError or (
+            typed_message is None and self.states_wait(response, body, retry_after)
+        ):
+            return ""
+        if retry_after is None:
+            return " The response had no Retry-After; wait before retrying."
+        return f" Retry after {math.ceil(retry_after)} seconds."
+
+    @staticmethod
+    def states_wait(
+        response: Response, body: dict[str, object] | None, retry_after: float | None
+    ) -> bool:
+        """Return whether Cloudflare's untyped 429 message already states the wait.
+
+        Args:
+            response: The response the server sent.
+            body: The decoded JSON body, if any.
+            retry_after: The parsed ``Retry-After`` in seconds.
+
+        Returns:
+            True when the message carries its own "Retry after" sentence.
+        """
+        return (
+            response.status == HTTPStatus.TOO_MANY_REQUESTS
+            and retry_after is not None
+            and body is not None
+            and isinstance(body.get("status"), int)
+        )
+
+    def untyped_message(  # noqa: PLR0911 - one return per message shape
+        self, response: Response, body: dict[str, object] | None, retry_after: float | None
+    ) -> str:
+        status = response.status
+        content_type = self.content_type(response)
+        if body is not None:
+            if isinstance(body.get("status"), int):
+                code = body.get("error_code", "unknown")
+                ray = response.header("CF-Ray") or body.get("ray_id") or "unknown"
+                if status == HTTPStatus.TOO_MANY_REQUESTS and retry_after is not None:
+                    return (
+                        f"Cloudflare returned error {code} ({status}). Ray ID {ray}. "
+                        f"Retry after {math.ceil(retry_after)} seconds."
+                    )
+                return f"Cloudflare returned error {code} ({status}). Ray ID {ray}."
+            message = body.get("message")
+            if isinstance(message, str):
+                return message
+        if status in {404, 405}:
+            return (
+                f"The AlsoAsked API didn't send this {status} response. "
+                "Check the base URL and the HTTP method."
+            )
+        if status == HTTPStatus.FORBIDDEN:
+            return (
+                "The request was blocked before it reached the AlsoAsked API "
+                f"({status}, {content_type})."
+            )
+        if content_type is None:
+            return f"The AlsoAsked API returned {status} with an empty body."
+        return f"The AlsoAsked API returned {status} with a {content_type} body."
+
+    @staticmethod
+    def identity_for(
+        response: Response,
+        method: str,
+        path: str,
+        request_ids: Sequence[str],
+        ray_ids: Sequence[str],
+    ) -> RequestIdentity:
+        return RequestIdentity(
+            tuple(request_ids),
+            tuple(ray_ids),
+            method,
+            path,
+            last_response_at=response.arrived_at,
+        )
+
+    def unexpected_error(
+        self,
+        response: Response,
+        *,
+        method: str,
+        path: str,
+        attempts: int,
+        request_ids: Sequence[str],
+        ray_ids: Sequence[str],
+        idempotency_key: str | None,
+        search_state: _SearchState | None = None,
+        cause: BaseException | None = None,
+        identity: RequestIdentity | None = None,
+    ) -> UnexpectedResponseError:
+        if identity is None:
+            identity = self.identity_for(response, method, path, request_ids, ray_ids)
+        if HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST:
+            location = response.header("Location")
+            message = (
+                f"The API redirected to {location}; redirects are never followed."
+                if location is not None
+                else "The API redirected without a Location header; redirects are never followed."
+            )
+            message += identity.suffix
+        else:
+            resend_key = (
+                (search_state.idempotency_key or "")
+                if search_state is not None and search_state.ambiguous
+                else None
+            )
+            message = decode_failure_message(
+                response.status,
+                identity,
+                resend_key=resend_key,
+                encoding=response.unsupported_encoding,
+            )
+        return unexpected_response_error(
+            message,
+            status=response.status,
+            identity=identity,
+            meta=self.decode_response(response, idempotency_key=idempotency_key),
+            attempts=attempts,
+            key=idempotency_key,
+            content_type=self.content_type(response),
+            excerpt=self.body_excerpt(response.body),
+            location=response.header("Location"),
+            retry_after=parse_retry_after(response, now=self.clock.now()),
+            search_id=search_state.search_id if search_state else None,
+            cause=cause,
+        )
+
+    def raise_unexpected(
+        self,
+        response: Response,
+        *,
+        method: str,
+        path: str,
+        attempts: int,
+        request_ids: Sequence[str],
+        ray_ids: Sequence[str],
+        idempotency_key: str | None,
+        search_state: _SearchState | None = None,
+        cause: BaseException | None = None,
+        identity: RequestIdentity | None = None,
+    ) -> NoReturn:
+        error = self.unexpected_error(
+            response,
+            method=method,
+            path=path,
+            attempts=attempts,
+            request_ids=request_ids,
+            ray_ids=ray_ids,
+            idempotency_key=idempotency_key,
+            search_state=search_state,
+            cause=cause,
+            identity=identity,
+        )
+        if (
+            HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST
+            and search_state is not None
+            and search_state.ambiguous
+            and idempotency_key is not None
+        ):
+            self.raise_outcome_unknown(
+                search_state,
+                error,
+                method=method,
+                path=path,
+                request_ids=request_ids,
+                ray_ids=ray_ids,
+                response=response,
+                attempts=attempts,
+                identity=identity,
+            )
+        raise error
+
+    def raise_outcome_unknown(
+        self,
+        state: _SearchState,
+        last_error: BaseException,
+        *,
+        method: str,
+        path: str,
+        request_ids: Sequence[str],
+        ray_ids: Sequence[str],
+        response: Response | None,
+        attempts: int | None = None,
+        identity: RequestIdentity | None = None,
+    ) -> NoReturn:
+        if identity is None:
+            identity = RequestIdentity(
+                tuple(request_ids),
+                tuple(ray_ids),
+                method,
+                path,
+                last_response_at=response.arrived_at if response is not None else None,
+                last_attempt_at=state.first_sent_at.timestamp() if response is None else None,
+            )
+        raise outcome_unknown_error(
+            state,
+            attempts=attempts if attempts is not None else max(1, len(request_ids)),
+            identity=identity,
+            meta=(
+                self.decode_response(response, idempotency_key=state.idempotency_key)
+                if response is not None
+                else None
+            ),
+            retry_after=parse_retry_after(response, now=self.clock.now()) if response else None,
+            cause=last_error,
+        )
+
+    def decode_response(self, response: Response, *, idempotency_key: str | None) -> ResponseMeta:
+        return response_meta(
+            response,
+            idempotency_key=idempotency_key,
+            replayed=response.header("Idempotent-Replayed") == "true",
+        )
+
+    def body_json(self, response: Response) -> object:
+        return decode_response_json(response.body, response.unsupported_encoding)
+
+    def body_excerpt(self, body: bytes) -> str:
+        return body_excerpt(body)
+
+    def content_type(self, response: Response) -> str | None:
+        return response.header("Content-Type")

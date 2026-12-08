@@ -8,6 +8,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- `_transport.py` (1,665 lines) is five modules: `_config.py` (the client's configuration and argument
+  validation), `_response.py` (a received response and its header parsing), `_response_errors.py` (turning a
+  response into the contract's error), `_body.py` (body reads inside the call's time bounds) and a 630-line
+  `_transport.py` with the request and retry drivers. The files that hold the request, body and error code
+  each keep the 100% coverage floor, and the transport's long ruff ignore list is down to the three codes the
+  request methods need.
 - The conformance submodule is pinned to `contract-v1.1.2`: wording for an injected sync client's body reads and
   a cut-off redirect, the mock's port-file fix, and the contract's own version label. The expected results stay
   277.

@@ -23,8 +23,19 @@ from alsoasked import AlsoAskedClient, AsyncAlsoAskedClient, Coordinates
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+from alsoasked._body import BodyFailureError, BodyReader, BodyTimeoutError
 from alsoasked._call import _Call, _Deadline, _SearchState
 from alsoasked._codec import DecodeError
+from alsoasked._config import (
+    ClientConfig,
+    _runtime_user_agent,
+    make_config,
+    validate_base_url,
+    validate_coordinates,
+    validate_idempotency_key,
+    validate_search_id,
+    validate_terms,
+)
 from alsoasked._decoding import BodyDecodeError
 from alsoasked._enums import Environment
 from alsoasked._errors import (
@@ -39,22 +50,8 @@ from alsoasked._errors import (
     UnexpectedResponseError,
 )
 from alsoasked._models import SearchInputs
-from alsoasked._transport import (
-    ClientConfig,
-    Response,
-    Transport,
-    _BodyFailure,
-    _BodyTimeout,
-    _header_datetime,
-    _runtime_user_agent,
-    make_config,
-    parse_retry_after,
-    validate_base_url,
-    validate_coordinates,
-    validate_idempotency_key,
-    validate_search_id,
-    validate_terms,
-)
+from alsoasked._response import Response, _header_datetime, parse_retry_after
+from alsoasked._transport import Transport
 
 KEY = "aa-sandbox-0000000000000000"
 
@@ -235,7 +232,7 @@ def test_response_error_edge_classification() -> None:
     client = transport()
     ray_body = json.dumps({"status": "internal_server", "ray_id": "ray-body"}).encode()
     with pytest.raises(ServerError) as caught:
-        client._raise_response_error(
+        client.errors.raise_response_error(
             response(500, body=ray_body),
             method="GET",
             path="/account",
@@ -247,7 +244,7 @@ def test_response_error_edge_classification() -> None:
     assert caught.value.ray_id == "ray-body"
     assert caught.value.ray_ids == ("ray-body",)
     with pytest.raises(APIError) as caught_plain:
-        client._raise_response_error(
+        client.errors.raise_response_error(
             response(418, headers={"Content-Type": "text/plain"}, body=b"teapot"),
             method="GET",
             path="/account",
@@ -258,7 +255,7 @@ def test_response_error_edge_classification() -> None:
         )
     assert caught_plain.value.content_type == "text/plain"
     with pytest.raises(APIError) as caught_retry:
-        client._raise_response_error(
+        client.errors.raise_response_error(
             response(
                 429,
                 headers={"Retry-After": "4"},
@@ -273,11 +270,11 @@ def test_response_error_edge_classification() -> None:
         )
     assert caught_retry.value.retry_after == 4
     assert "Retry after 4 seconds" in str(caught_retry.value)
-    assert client._typed_body(response(body=b"[]")) == (None, None)
-    assert client._typed_body(response(body=b"")) == (None, None)
+    assert client.errors.typed_body(response(body=b"[]")) == (None, None)
+    assert client.errors.typed_body(response(body=b"")) == (None, None)
     with pytest.raises(DecodeError):
-        client._body_json(response(body=b""))
-    assert client._body_excerpt(b"\xff") == "\ufffd"
+        client.errors.body_json(response(body=b""))
+    assert client.errors.body_excerpt(b"\xff") == "\ufffd"
 
 
 def test_unexpected_response_and_outcome_messages() -> None:
@@ -297,7 +294,7 @@ def test_unexpected_response_and_outcome_messages() -> None:
     )
     state.ambiguous = True
     with pytest.raises(UnexpectedResponseError) as caught_unexpected:
-        client._raise_unexpected(
+        client.errors.raise_unexpected(
             response(200, body=b"not json", method="POST", path="/search"),
             method="POST",
             path="/search",
@@ -309,7 +306,7 @@ def test_unexpected_response_and_outcome_messages() -> None:
         )
     assert "may have been created" in str(caught_unexpected.value)
     with pytest.raises(UnexpectedResponseError) as caught_redirect:
-        client._raise_unexpected(
+        client.errors.raise_unexpected(
             response(302, headers={"Location": "https://example.invalid"}, body=b""),
             method="GET",
             path="/search",
@@ -320,7 +317,7 @@ def test_unexpected_response_and_outcome_messages() -> None:
         )
     assert "redirected" in str(caught_redirect.value)
     with pytest.raises(SearchOutcomeUnknownError) as caught_unknown:
-        client._raise_outcome_unknown(
+        client.errors.raise_outcome_unknown(
             state,
             APIConnectionError("lost"),
             method="POST",
@@ -331,7 +328,7 @@ def test_unexpected_response_and_outcome_messages() -> None:
         )
     assert "No usable response" in str(caught_unknown.value)
     with pytest.raises(SearchOutcomeUnknownError) as caught_unknown_attempt:
-        client._raise_outcome_unknown(
+        client.errors.raise_outcome_unknown(
             state,
             APIConnectionError("lost"),
             method="POST",
@@ -369,17 +366,17 @@ def test_body_read_failures_and_timeout_marker() -> None:
         request=httpx2.Request("GET", "https://example.invalid/v1.1/account"),
     )
     marker_response = response()
-    timeout_marker = _BodyTimeout(marker_response, httpx2.ReadTimeout("slow"))
-    failure_marker = _BodyFailure(marker_response, ValueError("broken"))
+    timeout_marker = BodyTimeoutError(marker_response, httpx2.ReadTimeout("slow"))
+    failure_marker = BodyFailureError(marker_response, ValueError("broken"))
     assert timeout_marker.response is marker_response
     assert isinstance(timeout_marker.cause, httpx2.ReadTimeout)
     assert failure_marker.response is marker_response
     assert isinstance(failure_marker.cause, ValueError)
     with pytest.raises(BodyDecodeError):
-        client._read_body_bytes(raw)
-    assert client._body_json(response(body=b'{"ok": true}')) == {"ok": True}
+        client.body.read_body_bytes(raw)
+    assert client.errors.body_json(response(body=b'{"ok": true}')) == {"ok": True}
     with pytest.raises(UnicodeDecodeError):
-        client._body_json(response(body=b"\xff"))
+        client.errors.body_json(response(body=b"\xff"))
 
 
 @pytest.mark.anyio
@@ -392,7 +389,7 @@ async def test_async_body_read_and_sleep(monkeypatch: pytest.MonkeyPatch) -> Non
         request=httpx2.Request("GET", "https://example.invalid/v1.1/account"),
     )
     with pytest.raises(BodyDecodeError):
-        await client._read_body_bytes_async(raw)
+        await client.body.read_body_bytes_async(raw)
     slept: list[float] = []
     client._async_sleep_seam = lambda seconds: _record_sleep(slept, seconds)
     await client._async_sleep(1.5)
@@ -643,7 +640,7 @@ def test_apply_body_timeout_and_confirm_deleted_non_dict() -> None:
         request=httpx2.Request("GET", "https://example.invalid/v1.1/account"),
     )
     raw.request.extensions["timeout"] = {"read": 10}
-    client._apply_body_timeout(raw, deadline=None, wait_deadline=None)
+    client.body.apply_body_timeout(raw, deadline=None, wait_deadline=None)
     assert raw.request.extensions["timeout"]["read"] == 30
 
     http = httpx2.Client(
@@ -802,7 +799,7 @@ def test_header_and_outcome_branch_variants() -> None:
     assert client._headers(post=True)["Content-Type"] == "application/json"
     ray_body = json.dumps({"status": "internal_server", "ray_id": "ray-body"}).encode()
     with pytest.raises(ServerError) as caught:
-        client._raise_response_error(
+        client.errors.raise_response_error(
             response(500, body=ray_body),
             method="GET",
             path="/account",
@@ -826,7 +823,7 @@ def test_header_and_outcome_branch_variants() -> None:
         first_sent_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
     )
     with pytest.raises(UnexpectedResponseError):
-        client._raise_unexpected(
+        client.errors.raise_unexpected(
             response(200, body=b"not json"),
             method="POST",
             path="/search",
@@ -837,7 +834,7 @@ def test_header_and_outcome_branch_variants() -> None:
             search_state=state,
         )
     with pytest.raises(UnexpectedResponseError):
-        client._raise_unexpected(
+        client.errors.raise_unexpected(
             response(200, body=b"not json"),
             method="POST",
             path="/search",
@@ -968,11 +965,11 @@ def test_conflict_without_search_state_and_connection_wait_cut() -> None:
 def test_apply_body_timeout_without_request() -> None:
     client = transport()
     raw = cast("httpx2.Response", cast("object", type("Raw", (), {"request": None})()))
-    client._apply_body_timeout(raw, deadline=None, wait_deadline=None)
+    client.body.apply_body_timeout(raw, deadline=None, wait_deadline=None)
     real = httpx2.Response(200, content=b"x")
     real.request = httpx2.Request("GET", "https://example.invalid")
     real.request.extensions["timeout"] = "not a dict"
-    client._apply_body_timeout(real, deadline=None, wait_deadline=None)
+    client.body.apply_body_timeout(real, deadline=None, wait_deadline=None)
 
 
 @pytest.mark.anyio
@@ -1033,9 +1030,16 @@ async def test_async_confirm_deleted_non_dict(monkeypatch: pytest.MonkeyPatch) -
             lambda _request: httpx2.Response(200, json={"deleted": False})
         )
     )
-    monkeypatch.setattr(client, "_body_json", lambda _response: [])
+    monkeypatch.setattr(client.errors, "body_json", lambda _response: [])
     assert await client._confirm_deleted_async(http, "abc", request_timeout=1) is False
     await http.aclose()
+
+
+def test_the_body_inactivity_limit_is_the_body_reader_s() -> None:
+    client = transport()
+    client.body_inactivity_limit = 3.5
+    assert client.body_inactivity_limit == 3.5
+    assert client.body.inactivity_limit == 3.5
 
 
 def test_sync_retry_response_without_cf_ray() -> None:
@@ -1396,15 +1400,15 @@ async def test_async_response_retry_sleeps_cut_at_the_wait_bound() -> None:
 
 def test_body_read_bounds_raise_on_expired_deadline() -> None:
     with pytest.raises(httpx2.ReadTimeout):
-        Transport._check_body_bounds(_Deadline(0, lambda: 0), None)
+        BodyReader.check_body_bounds(_Deadline(0, lambda: 0), None)
     with pytest.raises(httpx2.ReadTimeout):
-        Transport._check_body_bounds(None, _Deadline(0, lambda: 0))
+        BodyReader.check_body_bounds(None, _Deadline(0, lambda: 0))
 
 
 def test_response_from_raw_without_a_request() -> None:
     client = transport()
     raw = httpx2.Response(200, content=b"x")
-    response = client._response_from_raw(raw, b"x")
+    response = client.body.response_from_raw(raw, b"x")
     assert response.status == 200
 
 
@@ -1433,7 +1437,7 @@ def test_stack_decoded_encodings_are_read_decoded() -> None:
         stream=httpx2.ByteStream(_deflate_body(payload)),
         request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
     )
-    assert Transport._read_body_bytes(raw) == payload
+    assert BodyReader.read_body_bytes(raw) == payload
     if _runtime_has("compression.zstd"):
         zstd = __import__("compression.zstd", fromlist=["compress"])
         compressed = zstd.compress(payload)
@@ -1443,7 +1447,7 @@ def test_stack_decoded_encodings_are_read_decoded() -> None:
             stream=httpx2.ByteStream(compressed),
             request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
         )
-        assert Transport._read_body_bytes(raw) == payload
+        assert BodyReader.read_body_bytes(raw) == payload
 
 
 @pytest.mark.anyio
@@ -1455,7 +1459,7 @@ async def test_async_stack_decoded_encodings_are_read_decoded() -> None:
         stream=httpx2.ByteStream(_deflate_body(payload)),
         request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
     )
-    assert await Transport._read_body_bytes_async(raw) == payload
+    assert await BodyReader.read_body_bytes_async(raw) == payload
 
 
 def test_body_reads_are_bounded_by_deadline_and_wait_timeout() -> None:
@@ -1478,7 +1482,7 @@ def test_body_reads_are_bounded_by_deadline_and_wait_timeout() -> None:
             stream=Slow(),
             request=httpx2.Request("GET", "https://example.invalid/v1.1/search/abc"),
         )
-        return Transport._read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
+        return BodyReader.read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
 
     def monotonic() -> float:
         return 0.0

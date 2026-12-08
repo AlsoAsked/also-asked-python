@@ -4,8 +4,9 @@ Usage:
     uv run --locked python tools/check_coverage.py
 
 Reads ``.coverage`` from the test run. The overall floor is 90% of statements, and the webhook,
-retry and error files need 100%: ``_webhooks.py``, ``_errors.py`` and the request/retry portion of
-``_transport.py``. Generated locale constants are the only exclusion (plan section 4.1).
+retry and error files need 100%: ``_webhooks.py``, ``_errors.py`` and the request, body and
+response-classification files ``_transport.py``, ``_body.py`` and ``_response_errors.py``.
+Generated locale constants are the only exclusion (plan section 4.1).
 """
 
 import json
@@ -20,9 +21,14 @@ CRITICAL = {
     "src/alsoasked/_webhooks.py": CRITICAL_FLOOR,
     "src/alsoasked/_errors.py": CRITICAL_FLOOR,
 }
-# Retry behaviour lives in _transport.py. The floor applies to the whole file because the request
-# and retry loops are the risk; any defensive line excluded there carries its reason in-line.
-RETRY_FILE = "src/alsoasked/_transport.py"
+# Request and retry behaviour lives in _transport.py, the body reads in _body.py and the response
+# classification in _response_errors.py. The floor applies to each whole file because those paths
+# are the risk; any defensive line excluded there carries its reason in-line.
+RETRY_FILES = (
+    "src/alsoasked/_transport.py",
+    "src/alsoasked/_body.py",
+    "src/alsoasked/_response_errors.py",
+)
 
 
 def report() -> dict[str, object]:
@@ -45,7 +51,7 @@ def main() -> int:
     if total < OVERALL_FLOOR:
         problems.append(f"total coverage {total:.1f}% < {OVERALL_FLOOR}%")
     files = cast("dict[str, dict[str, object]]", data["files"])
-    for name, floor in {**CRITICAL, RETRY_FILE: CRITICAL_FLOOR}.items():
+    for name, floor in {**CRITICAL, **dict.fromkeys(RETRY_FILES, CRITICAL_FLOOR)}.items():
         entry = files.get(name)
         if entry is None:
             problems.append(f"{name} is missing from the coverage report")
