@@ -28,6 +28,10 @@ All notable changes to this project are documented in this file. The format is b
 - A response with a `Content-Encoding` no decoder handles is an `UnexpectedResponseError` naming the encoding even
   when its raw bytes happen to be JSON (it returned the model before).
 - A redirect without a `Location` header says so instead of "redirected to None".
+- An error status with an unknown `Content-Encoding` is an `APIError` that names the encoding (it told you to check
+  the base URL); replacing the transport's clock reaches its error and body helpers again; the 100% coverage floor
+  covers `_config.py` and `_response.py` too; and the module, ruff and docstring text the splits left behind is
+  corrected, including 31 placeholder `Returns:` lines.
 - Cleanups from the structural list: `Search.is_complete` uses `SearchStatus`, the body-JSON helper is one
   function (`decode_response_json`), `_async_sleep` imports nothing locally, and about 70 docstring lines that
   only repeated a parameter's name now say what it is.

@@ -39,7 +39,7 @@ class Response:
             name: The header name.
 
         Returns:
-            The result.
+            The header's value, or ``None`` when it is absent.
         """
         lower = name.lower()
         for key, value in self.headers:
@@ -69,7 +69,7 @@ def parse_retry_after(response: Response, *, now: float) -> float | None:
         now: The current wall-clock time.
 
     Returns:
-        The result.
+        The wait in seconds, or ``None`` when the header is missing or unusable.
     """
     value = response.header("Retry-After")
     if value is None:
@@ -105,7 +105,7 @@ def response_meta(
         replayed: Whether the server replayed an earlier response for the key.
 
     Returns:
-        The result.
+        The response's metadata.
     """
     request_id = response.header("X-Request-Id")
     ray_id = response.header("CF-Ray")

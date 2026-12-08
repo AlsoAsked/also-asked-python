@@ -204,7 +204,7 @@ class AlsoAskedClient:
         """Return the defaults dump for the conformance construction check.
 
         Returns:
-            The result.
+            The defaults keyed by their contract names.
         """
         return self._transport.defaults_dump()
 
@@ -219,7 +219,7 @@ class AlsoAskedClient:
         """Return the client, so ``with`` closes it at the end.
 
         Returns:
-            The result.
+            The client.
 
         Examples:
             >>> with AlsoAskedClient("aa-sandbox-" + "0" * 32) as client:

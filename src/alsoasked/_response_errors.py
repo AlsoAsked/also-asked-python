@@ -331,6 +331,11 @@ class ResponseErrors:
         self, response: Response, body: dict[str, object] | None, retry_after: float | None
     ) -> str:
         status = response.status
+        if response.unsupported_encoding is not None:
+            return (
+                f"The response used the Content-Encoding {response.unsupported_encoding!r}, "
+                "which this SDK can't decode."
+            )
         content_type = self.content_type(response)
         if body is not None:
             if isinstance(body.get("status"), int):
