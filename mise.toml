@@ -13,7 +13,7 @@ zizmor = "1.33.1"
 # END shared
 biome = "2.6.9"
 tombi = "1.11.3"
-# The uv_build range in pyproject.toml covers this uv's minor; bump the two together.
+# The uv_build pin in pyproject.toml is exactly this uv's version; bump the two together.
 uv = "0.13.10"
 
 [env]
