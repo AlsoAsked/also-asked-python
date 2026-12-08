@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.0.0b1] - 2026-12-08
+
+The first beta of the Python SDK, built against the AlsoAsked API v1.1 and `contract-v1.1.1`. It claims the
+`alsoasked` name on PyPI; until 1.0.0 it is the default install.
+
 ### Added
 
 - The full v1 SDK against the frozen `contract-v1.0.0`: sync and asyncio clients, models, errors,
@@ -30,6 +35,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The `uv_build` backend is pinned to the exact version of the pinned uv (0.13.10), so rebuilding the
+  same commit gives the same wheel; a TestPyPI rerun had picked up 0.13.11 and `uv publish` refused the
+  changed file.
 - The conformance submodule is pinned to the `contract-v1.1.1` tag, which adds the trickled-headers
   and short-compressed-stream wire scenarios, a real-time ceiling for wire-only scenarios, the
   redirect-after-ambiguous-POST rule, the singular "1 attempt" and a cut-off-redirect scenario; the
