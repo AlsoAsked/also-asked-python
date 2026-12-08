@@ -47,15 +47,20 @@ rerun.
   and the certificate shows `refs/heads/main`, commit `d995fc6` and a self-hosted runner. No job moved to
   a GitHub-hosted runner. TestPyPI's `/integrity/.../provenance` returns a PEP 740 publish attestation for
   the wheel from environment `testpypi` of `release.yml`.
-- The `sandbox` environment has no reviewer (plan section 4.1), so the verify job started at once; only
+- The sandbox environment has no reviewer (plan sections 4.6 and 5), so the verify job started at once; only
   `testpypi` paused.
-- Rerun: `gh run rerun` of the whole run rebuilt dev1 with the build backend's newest release inside the
-  range (`uv_build` 0.13.11 against 0.13.10 the first time: only `WHEEL` and `RECORD` differ), and
+- Rerun: `gh run rerun` of the whole run rebuilt dev1 with a newer `uv_build` (0.13.11 against 0.13.10 the
+  first time: only `WHEEL` and `RECORD` differ). The range's rolling 7-day `exclude-newer` window had passed
+  0.13.11's upload time (2026-12-01 18:42Z) between the two builds, though 0.13.13 was the newest in range.
   `uv publish --check-url` refused with "Local file and index file do not match". Nothing was
   overwritten and nothing new uploaded, so a rerun is harmless but it fails closed. Re-run only the failed
   jobs after a partial publish: they reuse the build's files. After a whole-run rerun, or any change of the
-  build, cut a new version. For a byte-identical rebuild pin `uv_build` to the exact version (plan section 3
-  says a range; the owner's call).
+  build, cut a new version. The owner decided on 2026-12-08 to pin `uv_build` to the exact version, a departure
+  from plan section 3's range (plan amended); a local build of the released commit reproduces the PyPI hashes.
+- Not yet shown: a rerun of only the publish job over the same artefacts (the "same checksum, skip and
+  continue" branch of plan section 4.4). Neither rehearsal exercised it: the whole-run rerun failed closed, and the
+  release's rerun was `post-publish` only. With `uv_build` pinned, a new rehearsal followed by a rerun of
+  `rehearse-publish` alone would show it.
 
 ## PyPI 1.0.0b1
 
@@ -78,7 +83,8 @@ the eval waiver, `mise run release`, and the `pypi` approval. The reduced eval d
   files and `SHA256SUMS`.
 - A clean venv installs it with `pip install alsoasked` (no pin, no `--pre`) and with `alsoasked==1.0.0b1`.
 - `post-publish` failed once: the quickstart tool's own `pip install` of the new release failed right after
-  upload (the first install in the step had worked, so a CDN edge was late) and hid pip's stderr. Re-running
+  upload and hid pip's stderr, so the cause isn't confirmed (the first install in the step had worked, which
+  points to a registry edge that was late). Re-running
   only the failed job passed, and publish was not re-run. The tool now retries five times and prints pip's
   stderr.
 - Still for the owner: add the second PyPI owner (a `duties.yaml` duty).
@@ -87,11 +93,15 @@ the eval waiver, `mise run release`, and the `pypi` approval. The reduced eval d
 
 Run on 2026-12-08, with the owner's yes for the admin batch, the temporary rule, the dispatch and the approval.
 
-- `also-asked-dotnet` was made public after a full-history scan (30 commits, no keys; the committed
-  `AlsoAsked.snk` is the planned strong-name key pair). `nuget` got the owner as required reviewer with no
+- `also-asked-dotnet` was made public after a full-history scan (the scan covered every ref, including local
+  checkpoint refs, so the count of 30 includes commits that aren't on `main`; `main` had 14 commits at the flip;
+  no keys; the committed `AlsoAsked.snk` is the planned strong-name key pair). Its log is
+  `~/Documents/sdk-v2-backups/13/secret-scan-dotnet-final.log`, and the Python repo's re-scan after the flip is
+  `~/Documents/sdk-v2-backups/5/secret-scan-rescan-final.log` (only synthetic fixture keys). `nuget` got the owner as required reviewer with no
   admin bypass; `sandbox` lost its admin bypass. Private vulnerability reporting and immutable releases
   are on, and a CodeQL workflow (`actions`, `csharp`, no build) ran green. Before and after JSON is in
-  `~/Documents/sdk-v2-backups/13/`.
+  `~/Documents/sdk-v2-backups/13/`. The plan's checklist puts the CodeQL commit before vulnerability reporting
+  and immutable releases; both repos did those two first, which had no security effect.
 - The owner created the nuget.org policy (repository `AlsoAsked/also-asked-dotnet`, workflow `release.yml`,
   environment `nuget`, package pattern `AlsoAsked`, scope "push new packages and package versions"). The
   repo variable `NUGET_USER` is `AlsoAsked`.
@@ -125,11 +135,13 @@ Run on 2026-12-08, with the owner's yes for the admin batch, the temporary rule,
   section instead, and `tests/test_docstrings.py` reads those sections. This is a plan correction:
   the docstring gate validates the `Attributes:` text, not a separate griffe view. The owner
   accepted this on 2026-12-08.
-- The independent review (plan section 6 step 5.2) ran on 2026-12-08 inside the prompt-5 Claude
-  Code quality review, at the owner's direction: 2 blocking, 13 should-fix and 6 minor findings.
-  All are fixed except the two contract items on the change list below. The report and the
-  responses are in `~/Documents/sdk-v2-reviews/05/independent-review/`. The prompt-5 Claude Code
-  quality review is separate and ran on 2026-12-07/08; its report is in `~/Documents/sdk-v2-reviews/05/`.
+- The independent reviews. The first (plan section 6 step 5.2) ran on 2026-12-08 inside the prompt-5 Claude
+  Code quality review, at the owner's direction: 2 blocking, 13 should-fix and 6 minor findings, all fixed
+  except two contract items that shipped later in `contract-v1.1.0`. Its report and responses are in
+  `~/Documents/sdk-v2-reviews/05/independent-review/`. The second (prompt 11's helper, on `63bf3a6`) found 19
+  findings, F1 to F19; its report, the owner's triage, the responses and a fix check are in
+  `~/Documents/sdk-v2-reviews/05-continuation/`. Both are separate from the prompt-5 Claude Code quality
+  review of 2026-12-07/08 (`~/Documents/sdk-v2-reviews/05/`).
 - The "too many keys" rule belongs to the runner's key seam, not the mock (the mock only sees the keys
   that are sent): the Python runner now reads each scenario's top-level `keys` and fails on any extra
   key, with a self-test. The other five SDKs' runners need the same; it is not a contract change.
@@ -142,7 +154,15 @@ Run on 2026-12-08, with the owner's yes for the admin batch, the temporary rule,
   15 s 409 budget cut the second 429 sleep; that was a Python bug, fixed on 2026-12-08, and the smoke
   suite asserts three.
 - An injected sync `http_client` keeps httpx2's per-read `request_timeout`; only the sync client the SDK
-  creates and the async client hold it in total. The contract names this exception (contract-v1.1.0).
+  creates and the async client hold it, `wait_timeout` and `deadline` in total. For an injected sync client
+  `deadline` and `wait_timeout` also act only between reads, in the headers and in a body read; the contract
+  names this exception (`contract-v1.1.2`).
 - uv 0.13.10 uploads `.publish.attestation` files with `uv publish` (a dry run checks them), and the
-  PEP 740 signer runs on the runner's system `python3` in a venv; the first real run records
-  whether RunsOn accepts it.
+  PEP 740 signer runs on the runner's system `python3` in a venv. RunsOn accepted the attestations on
+  2026-12-08 (see the rehearsal above). Plan section 4.3's open `--source-digest` question wasn't decided: the
+  verification commands here use `--source-ref` only.
+- Contract history: `contract-v1.0.1` was re-created on the rewritten commit `b21235d` on 2026-12-08, after the
+  owner asked for the `Co-authored-by: Copilot` trailers to be removed from every commit. The old commits
+  (Python `323830b`, conformance `fc40290`) still resolve by SHA on GitHub and carry the trailer, but no branch or
+  tag reaches them. This was the one move of a published contract tag; plan section 4.4's rule that a tag is never
+  moved is meant for releases and was broken here on the owner's instruction, before any other SDK pinned it.
