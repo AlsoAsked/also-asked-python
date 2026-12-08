@@ -26,7 +26,8 @@ SIGNATURE_PATTERN: Final = re.compile(r"^[0-9a-fA-F]{96}$")
 def _header(headers: Mapping[str, str | Sequence[str]], name: str) -> str | None:
     lower = name.lower()
     for key, value in headers.items():
-        if key.lower() != lower:
+        name = key.decode("latin-1") if isinstance(key, bytes) else key
+        if name.lower() != lower:
             continue
         raw = cast("object", value)
         if isinstance(raw, bytes):

@@ -345,3 +345,21 @@ async def test_async_client_validation() -> None:
     assert client.environment is Environment.SANDBOX
     await client.close()
     await client.close()
+
+
+def test_webhook_bytes_and_sequence_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(webhooks, "_now", lambda: float(NOW))
+    body = SAMPLE_WEBHOOK_BODY
+    signed = _signed(body, NOW)
+    assert isinstance(
+        webhooks.verify_webhook(body, {k.encode(): v.encode() for k, v in signed.items()}, KEY),
+        alsoasked.WebhookEvent,
+    )
+    assert isinstance(
+        webhooks.verify_webhook(body, {k: [v] for k, v in signed.items()}, KEY),
+        alsoasked.WebhookEvent,
+    )
+    with pytest.raises(alsoasked.WebhookVerificationError):
+        webhooks.verify_webhook(body, {"X-AlsoAsked-Timestamp": [b"1"]}, KEY)
+    with pytest.raises(alsoasked.WebhookVerificationError):
+        webhooks.verify_webhook(body, {"X-AlsoAsked-Timestamp": [1]}, KEY)  # type: ignore[list-item]

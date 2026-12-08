@@ -1316,3 +1316,93 @@ def test_explicit_zero_request_timeout_is_not_the_default() -> None:
     assert observed(None) == 30.0
     assert observed(45.0) == 45.0
     assert observed(0.0) == pytest.approx(0.001)
+
+
+def test_sync_header_timeout_closes_the_response() -> None:
+    client = transport(max_retries=0)
+    ticks = iter([0.0, 100.0])
+    client.clock.monotonic = lambda: next(ticks, 100.0)
+
+    class SlowTransport(httpx2.BaseTransport):
+        @override
+        def handle_request(self, request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, json={})
+
+    http = httpx2.Client(transport=SlowTransport())
+    with pytest.raises(APITimeoutError):
+        client.request_sync(http, "GET", "/account", request_timeout=0.01, deadline=None)
+    http.close()
+
+
+@pytest.mark.anyio
+async def test_async_header_timeout_closes_the_response() -> None:
+    client = transport(max_retries=0)
+    ticks = iter([0.0, 100.0])
+    client.clock.monotonic = lambda: next(ticks, 100.0)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={})
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    with pytest.raises(APITimeoutError):
+        await client.request_async(http, "GET", "/account", request_timeout=0.01)
+    await http.aclose()
+
+
+@pytest.mark.anyio
+async def test_async_retry_sleeps_cut_at_the_wait_bound() -> None:
+    client = transport(max_retries=1)
+    client._async_sleep_seam = lambda _seconds: _record_sleep([], 0)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(500, content=b"x")
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    with pytest.raises(APITimeoutError):
+        await client.request_async(
+            http,
+            "POST",
+            "/search",
+            body={"terms": ["x"]},
+            idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
+            request_timeout=1,
+            is_post=True,
+            async_state={"async": False},
+            wait_deadline=_Deadline(0, client.clock.monotonic),
+        )
+    await http.aclose()
+
+
+@pytest.mark.anyio
+async def test_async_response_retry_sleeps_cut_at_the_wait_bound() -> None:
+    client = transport(max_retries=1)
+    client._async_sleep_seam = lambda _seconds: _record_sleep([], 0)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(503, headers={"Retry-After": "10"}, content=b"x")
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    with pytest.raises(APITimeoutError):
+        await client.request_async(
+            http,
+            "GET",
+            "/account",
+            request_timeout=1,
+            wait_deadline=_Deadline(0, client.clock.monotonic),
+        )
+    await http.aclose()
+
+
+def test_body_read_bounds_raise_on_expired_deadline() -> None:
+    with pytest.raises(httpx2.ReadTimeout):
+        Transport._check_body_bounds(_Deadline(0, lambda: 0), None)
+    with pytest.raises(httpx2.ReadTimeout):
+        Transport._check_body_bounds(None, _Deadline(0, lambda: 0))
+
+
+def test_response_from_raw_without_a_request() -> None:
+    client = transport()
+    raw = httpx2.Response(200, content=b"x")
+    response = client._response_from_raw(raw, b"x", "GET", "/account")
+    assert response.request_method == "GET"
+    assert response.request_path == "/account"
