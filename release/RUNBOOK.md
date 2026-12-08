@@ -3,9 +3,11 @@
 ## Version and prerequisites
 
 - Version constant: `src/alsoasked/_version.py`; `pyproject.toml` carries the same version.
-- Contract pin: `conformance` at `contract-v1.1.0` (header trickle, short compressed streams, a 3xx after
-  an ambiguous POST and wording fixes; `contract-v1.0.1` added the 409 retry-budget scenario and
-  `contract-v1.0.0` was the freeze). `mise run release` needs the submodule on the latest tag.
+- Contract pin: `conformance` at `contract-v1.1.1` (a cut-off redirect scenario, the keyword-argument
+  names check and runner rules on top of v1.1.0's header trickle and short compressed streams;
+  `contract-v1.0.1` added the 409 retry-budget scenario and `contract-v1.0.0` was the freeze).
+  `mise run release` needs the submodule on the latest tag. Conformance `main` is ahead with wording
+  fixes and a port-file fix, to ship in a later patch.
 - Every registry action needs the owner's yes in the session first. TestPyPI's pending publisher
   names `AlsoAsked/also-asked-python`, workflow `release.yml`, environment `testpypi`; PyPI's names
   the same workflow and environment `pypi`.
@@ -26,17 +28,34 @@ runtime resolution and whether `uv pip install` honours `exclude-newer`.
    publisher exists.
 2. Dispatch `.github/workflows/release.yml` from `main` with `rehearsal=true`.
 3. The rehearsal builds `1.0.0.devN` (N is the run number), creates no tag and no GitHub release,
-   runs the same verify steps as a release (the `sandbox` environment's reviewer approves that
-   job), signs the distributions, and uploads only to TestPyPI. A last job without `id-token`
+   runs the same verify steps as a release, signs the distributions, and uploads only to TestPyPI.
+   A last job without `id-token`
    installs the rehearsal wheel from TestPyPI by hash, with its dependencies from PyPI by hash.
 4. Show the owner the rehearsal verify results; with their yes, approve the `testpypi` environment.
 5. Check the run's attestation verification against `refs/heads/main`, the TestPyPI files, and
    the install check. Re-run the same dispatch once and confirm it is harmless.
 
-Status: not run yet. In particular, the first `actions/attest` run on RunsOn is still outstanding.
-Record its result here. If RunsOn refuses `actions/attest`, move only the attest job (artifact only,
-no checkout) to a GitHub-hosted runner; if PyPI rejects attestations from RunsOn, move only
-sign-and-publish to a GitHub-hosted job. Every release keeps attestations.
+Status: run on 2026-12-08, run 48124850549 on `d995fc6`, owner's yes for the dispatch, the approval and the
+rerun.
+
+- Build, verify (packaging test, audit, sandbox smoke and memory budget from the installed wheel),
+  attest, publish and the install check all passed. `alsoasked` 1.0.0.dev1 is on TestPyPI (wheel and
+  sdist).
+- `actions/attest` works on RunsOn: `gh attestation verify alsoasked-1.0.0.dev1-py3-none-any.whl
+  --repo AlsoAsked/also-asked-python --signer-workflow
+  AlsoAsked/also-asked-python/.github/workflows/release.yml --source-ref refs/heads/main` exits 0,
+  and the certificate shows `refs/heads/main`, commit `d995fc6` and a self-hosted runner. No job moved to
+  a GitHub-hosted runner. TestPyPI's `/integrity/.../provenance` returns a PEP 740 publish attestation for
+  the wheel from environment `testpypi` of `release.yml`.
+- The `sandbox` environment has no reviewer (plan section 4.1), so the verify job started at once; only
+  `testpypi` paused.
+- Rerun: `gh run rerun` of the whole run rebuilt dev1 with the build backend's newest release inside the
+  range (`uv_build` 0.13.11 against 0.13.10 the first time: only `WHEEL` and `RECORD` differ), and
+  `uv publish --check-url` refused with "Local file and index file do not match". Nothing was
+  overwritten and nothing new uploaded, so a rerun is harmless but it fails closed. Re-run only the failed
+  jobs after a partial publish: they reuse the build's files. After a whole-run rerun, or any change of the
+  build, cut a new version. For a byte-identical rebuild pin `uv_build` to the exact version (plan section 3
+  says a range; the owner's call).
 
 ## PyPI 1.0.0b1
 
