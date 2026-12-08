@@ -115,21 +115,22 @@ run = "$PY tools/check_coverage.py"
 [tasks."results:in-process"]
 description = "Run the in-process conformance pass"
 run = [
-  "PYTHONPATH=tests $PY tests/conformance_support/run_results.py --mode in-process --client both --sdk-version 1.0.0b1 --output .cache/results-in-process.json",
+  "PYTHONPATH=tests $PY tests/conformance_support/run_results.py --mode in-process --client both --sdk-version $(uv version --short) --output .cache/results-in-process.json",
 ]
 
 [tasks."results:socket"]
 description = "Run the socket conformance pass"
 run = [
-  "PYTHONPATH=tests $PY tests/conformance_support/run_results.py --mode socket --client both --sdk-version 1.0.0b1 --output .cache/results-socket.json",
+  "PYTHONPATH=tests $PY tests/conformance_support/run_results.py --mode socket --client both --sdk-version $(uv version --short) --output .cache/results-socket.json",
 ]
 
 [tasks.results]
 description = "Run both conformance passes, merge, and validate every expected result"
-depends = ["results:in-process", "results:socket"]
 run = [
+  "mise run results:in-process",
+  "mise run results:socket",
   "$PY tools/merge_results.py .cache/results-in-process.json .cache/results-socket.json .cache/results.json",
-  "$PY conformance/tools/check_results.py .cache/results.json --language python --skips conformance-skips.json --sdk-version 1.0.0b1 --contract contract-v1.0.0 --socket-pass",
+  "$PY conformance/tools/check_results.py .cache/results.json --language python --skips conformance-skips.json --sdk-version $(uv version --short) --contract contract-v1.0.0 --socket-pass",
 ]
 
 [tasks.package]
@@ -165,6 +166,7 @@ run = "uv run --locked pip-audit --strict --disable-pip --path .cache/lowest-dir
 
 [tasks.snippets]
 description = "Check that README and llms.txt snippets match their example regions"
+depends = ["examples:sync"]
 run = "$PY conformance/tools/snippets.py check --language python"
 
 [tasks."lowest-direct"]
@@ -199,7 +201,7 @@ run = "$PY tools/sandbox_smoke.py"
 
 [tasks."health:examples"]
 description = "Advisory: run all examples with their lockfiles upgraded"
-run = '''tmp=$(mktemp -d) && cp -R examples/. "$tmp" && cd "$tmp" && uv lock --upgrade && uv run --locked pytest -q; status=$?; rm -rf "$tmp"; exit $status'''
+run = '''tmp=$(mktemp -d) && cp -R . "$tmp/repo" && cd "$tmp/repo/examples" && uv lock --upgrade && uv run --locked pytest -q; status=$?; rm -rf "$tmp"; exit $status'''
 
 [tasks.release]
 description = "Check the release preconditions and push the annotated tag"

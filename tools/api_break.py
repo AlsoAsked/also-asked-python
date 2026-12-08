@@ -7,6 +7,7 @@ Usage:
     uv run --locked python tools/api_break.py
 """
 
+import argparse
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def main() -> int:
     """Run griffe check against the previous tag, or report that there is no baseline."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    _ = parser.add_argument(
+        "--wheel", type=Path, default=None, help="the built wheel to check, not the source tree"
+    )
+    args = parser.parse_args()
     tag = subprocess.run(
         ["git", "describe", "--tags", "--abbrev=0", "--match", "v*"],
         cwd=ROOT,
@@ -28,21 +34,21 @@ def main() -> int:
         return 0
     baseline = tag.stdout.strip()
     sys.stdout.write(f"baseline {baseline}\n")
-    return subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "griffe",
-            "check",
-            "alsoasked",
-            "--search",
-            "src",
-            "--against",
-            baseline,
-        ],
-        cwd=ROOT,
-        check=False,
-    ).returncode
+    if args.wheel is not None:
+        import tempfile  # noqa: PLC0415
+        import zipfile  # noqa: PLC0415
+
+        unpack = tempfile.TemporaryDirectory(prefix="api-break-")
+        with zipfile.ZipFile(args.wheel) as archive:
+            archive.extractall(unpack.name)
+        package = str(Path(unpack.name) / "alsoasked")
+    else:
+        unpack = None
+        package = "alsoasked"
+    command = [sys.executable, "-m", "griffe", "check", package, "--against", baseline]
+    if args.wheel is None:
+        command.extend(["--search", "src"])
+    return subprocess.run(command, cwd=ROOT, check=False).returncode
 
 
 if __name__ == "__main__":

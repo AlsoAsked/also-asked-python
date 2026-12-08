@@ -26,12 +26,23 @@ from alsoasked._client import (
     _with_search_meta,  # pyright: ignore[reportPrivateUsage]
 )
 from alsoasked._codec import DecodeError, decode_search
+from alsoasked._defaults import (
+    MAX_RETRIES,
+    MAX_RETRY_WAIT,
+    REQUEST_TIMEOUT_OTHER,
+    REQUEST_TIMEOUT_SYNC_POST,
+    START_SEARCH_CONFLICT_BUDGET,
+    WAIT_TIMEOUT,
+)
 from alsoasked._enums import Environment
 from alsoasked._errors import (
+    ConfigurationError,
     RateLimitError,
     SearchDeletedError,
+    UnexpectedResponseError,
 )
 from alsoasked._locales import Language, Region
+from alsoasked._messages import body_excerpt, call_perform_with_key
 from alsoasked._models import (
     Account,
     Coordinates,
@@ -77,8 +88,8 @@ class AsyncAlsoAskedClient:
         environment: Environment | str | None = None,
         base_url: str | None = None,
         request_timeout: float | None = None,
-        max_retries: int = 2,
-        max_retry_wait: float = 60.0,
+        max_retries: int = MAX_RETRIES,
+        max_retry_wait: float = MAX_RETRY_WAIT,
         http_client: httpx2.AsyncClient | None = None,
         user_agent_suffix: str | None = None,
     ) -> None:
@@ -136,8 +147,8 @@ class AsyncAlsoAskedClient:
         environment: Environment | str | None = None,
         base_url: str | None = None,
         request_timeout: float | None = None,
-        max_retries: int = 2,
-        max_retry_wait: float = 60.0,
+        max_retries: int = MAX_RETRIES,
+        max_retry_wait: float = MAX_RETRY_WAIT,
         http_client: httpx2.AsyncClient | None = None,
         user_agent_suffix: str | None = None,
     ) -> Self:
@@ -158,17 +169,9 @@ class AsyncAlsoAskedClient:
         Returns:
             The client.
 
-        Args:
-            environment: The environment.
-            base_url: The base url.
-            request_timeout: The request timeout.
-            max_retries: The max retries.
-            max_retry_wait: The max retry wait.
-            http_client: The http client.
-            user_agent_suffix: The user agent suffix.
-
         Raises:
-            ConfigurationError: When the operation raises ``ConfigurationError``.
+            ConfigurationError: If ``ALSOASKED_API_KEY`` is empty or the resolved configuration
+                is invalid.
 
         Examples:
             >>> import os
@@ -177,8 +180,6 @@ class AsyncAlsoAskedClient:
             >>> client.environment
             <Environment.SANDBOX: 'sandbox'>
         """
-        from alsoasked._errors import ConfigurationError
-
         api_key = os.environ.get("ALSOASKED_API_KEY", "")
         if not api_key:
             msg = "ALSOASKED_API_KEY isn't set or is empty."
@@ -262,7 +263,6 @@ class AsyncAlsoAskedClient:
         search_state: _SearchState | None = None,
         search_id: str | None = None,
         is_post: bool = False,
-        async_state: dict[str, bool] | None = None,
         async_decider: Callable[[float], bool] | None = None,
         poll: bool = False,
         conflict_deadline: _Deadline | None = None,
@@ -271,7 +271,7 @@ class AsyncAlsoAskedClient:
     ) -> tuple[Response, ResponseMeta]:
         timeout = self._config.request_timeout if request_timeout is None else request_timeout
         if timeout is None:
-            timeout = 30.0
+            timeout = REQUEST_TIMEOUT_OTHER
         return await self._transport.request_async(
             self._http,
             method,
@@ -282,7 +282,6 @@ class AsyncAlsoAskedClient:
             search_state=search_state,
             search_id=search_id,
             is_post=is_post,
-            async_state=async_state,
             async_decider=async_decider,
             poll=poll,
             conflict_deadline=conflict_deadline,
@@ -461,11 +460,17 @@ class AsyncAlsoAskedClient:
             search_inputs=inputs,
             first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
         )
-        async_state = {"async": (not wait) or len(values) > 1}
+        state.async_first = (not wait) or len(values) > 1
         wait_bound = _Deadline(wait_timeout, self._transport.clock.monotonic)
-        conflict_bound = None if wait else _Deadline(15.0, self._transport.clock.monotonic)
+        conflict_bound = (
+            None
+            if wait
+            else _Deadline(START_SEARCH_CONFLICT_BUDGET, self._transport.clock.monotonic)
+        )
         async_decider = _async_decider(_Deadline(None, self._transport.clock.monotonic), wait_bound)
-        post_default = 130.0 if wait and len(values) == 1 else 30.0
+        post_default = (
+            REQUEST_TIMEOUT_SYNC_POST if wait and len(values) == 1 else REQUEST_TIMEOUT_OTHER
+        )
         response, meta = await self._request(
             "POST",
             "/search",
@@ -478,7 +483,6 @@ class AsyncAlsoAskedClient:
             idempotency_key=key,
             search_state=state,
             is_post=True,
-            async_state=async_state,
             async_decider=async_decider,
             conflict_deadline=conflict_bound,
             wait_deadline=wait_bound,
@@ -487,22 +491,21 @@ class AsyncAlsoAskedClient:
             search = decode_search(_json(response), meta=_search_meta(meta, key, response))
         except (DecodeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             if state.ambiguous:
-                from alsoasked._errors import UnexpectedResponseError
-
-                raise UnexpectedResponseError(
+                prefix = (
                     "POST /search returned 200 with a body that doesn't decode, after an "
-                    "attempt whose outcome was unknown. The search may have been created and "  # pyright: ignore[reportImplicitStringConcatenation]
+                    "attempt whose outcome was unknown. The search may have been created and "
                     "charged. To get it without paying twice, call "
-                    f'perform_search(terms, idempotency_key="{key}") again within 24 hours '
-                    "of the first attempt, with the same terms in the same order and the same "
-                    "options.",
+                )
+                message = prefix + call_perform_with_key(key)
+                raise UnexpectedResponseError(
+                    message,
                     status_code=200,
                     request_ids=response.request_ids,
                     ray_ids=response.ray_ids,
                     attempts=response.attempts,
                     idempotency_key=key,
                     content_type=response.header("Content-Type"),
-                    body_excerpt=response.body.decode("utf-8", errors="replace")[:500],
+                    body_excerpt=body_excerpt(response.body),
                     request_id=meta.request_id,
                     ray_id=meta.ray_id,
                     credits=meta.credits,
@@ -552,7 +555,7 @@ class AsyncAlsoAskedClient:
         notify_webhooks: bool | None = None,
         coordinates: Coordinates | None = None,
         idempotency_key: str | None = None,
-        wait_timeout: float = 1200.0,
+        wait_timeout: float = WAIT_TIMEOUT,
     ) -> Search:
         """Perform a search and wait until it is complete. It costs credits.
 
@@ -666,7 +669,7 @@ class AsyncAlsoAskedClient:
             notify_webhooks=notify_webhooks,
             coordinates=coordinates,
             idempotency_key=idempotency_key,
-            wait_timeout=1200.0,
+            wait_timeout=WAIT_TIMEOUT,
             wait=False,
         )
 
@@ -674,12 +677,12 @@ class AsyncAlsoAskedClient:
         self,
         search_id: str,
         *,
-        wait_timeout: float = 1200.0,
+        wait_timeout: float = WAIT_TIMEOUT,
     ) -> Search:
         """Wait until an existing search is complete.
 
-        It polls 5, 15, 35 and 75 seconds after the call starts, then every 60 seconds. A
-        deleted search raises ``SearchDeletedError``.
+        It polls immediately, then after 5, 15, 35 and 75 seconds and every 60 seconds.
+        A deleted search raises ``SearchDeletedError``.
 
         Args:
             search_id: The search ID, ASCII letters and digits.
@@ -746,7 +749,7 @@ class AsyncAlsoAskedClient:
                 )
             remaining = wait_deadline.remaining()
             configured = self._config.request_timeout
-            default_timeout = 30.0 if configured is None else configured
+            default_timeout = REQUEST_TIMEOUT_OTHER if configured is None else configured
             response, meta = await self._request(
                 "GET",
                 f"/search/{search_id}",

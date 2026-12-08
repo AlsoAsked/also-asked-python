@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from alsoasked._defaults import MAX_RETRIES, MAX_RETRY_WAIT, REQUEST_TIMEOUT_OTHER
 from alsoasked._models import ResponseMeta, Search, SearchInputs
 
 
@@ -62,11 +63,14 @@ class _SearchState:
         search_id: The search the POST created, once known.
         ambiguous: Whether a POST may have created and charged a search.
         conflict_seen: Whether a 409 was seen.
+        conflict_budget_exhausted: Whether the 409 budget ended the call.
         replayed: Whether the server replayed an existing search.
         last_search: The latest search resource.
         last_meta: The latest response metadata.
         last_request_ids: The request IDs seen on the POST.
         last_ray_ids: The Ray IDs seen on the POST.
+        async_first: Whether the first POST uses ``async: true``.
+        async_retry: Whether a retried POST must use ``async: true``.
     """
 
     idempotency_key: str | None
@@ -75,11 +79,14 @@ class _SearchState:
     search_id: str | None = None
     ambiguous: bool = False
     conflict_seen: bool = False
+    conflict_budget_exhausted: bool = False
     replayed: bool = False
     last_search: Search | None = None
     last_meta: ResponseMeta | None = None
     last_request_ids: tuple[str, ...] = ()
     last_ray_ids: tuple[str, ...] = ()
+    async_first: bool = False
+    async_retry: bool = False
 
 
 class ResponseLike(Protocol):
@@ -127,7 +134,6 @@ class _Call:
         max_retry_wait: The longest 429 sleep.
         search_state: The search call's state, if this is part of a search.
         search_id: The search being waited on, if known.
-        async_state: The mutable async-mode flag for POST /search.
         async_decider: Decides whether a retry sends ``async``.
         conflict_deadline: The 409 budget bound.
         wait_deadline: The wait-timeout bound.
@@ -148,13 +154,12 @@ class _Call:
     poll: bool = False
     body: dict[str, object] | None = None
     idempotency_key: str | None = None
-    request_timeout: float = 30.0
+    request_timeout: float = REQUEST_TIMEOUT_OTHER
     timeout_is_default: bool = True
-    max_retries: int = 2
-    max_retry_wait: float = 60.0
+    max_retries: int = MAX_RETRIES
+    max_retry_wait: float = MAX_RETRY_WAIT
     search_state: _SearchState | None = None
     search_id: str | None = None
-    async_state: dict[str, bool] | None = None
     async_decider: Callable[[float], bool] | None = None
     conflict_deadline: _Deadline | None = None
     wait_deadline: _Deadline | None = None
@@ -190,5 +195,5 @@ class _Call:
 
     def mark_async(self) -> None:
         """Switch a retried POST to async mode once the outcome is unknown."""
-        if self.async_state is not None and self.ambiguous:
-            self.async_state["async"] = True
+        if self.search_state is not None and self.ambiguous:
+            self.search_state.async_retry = True

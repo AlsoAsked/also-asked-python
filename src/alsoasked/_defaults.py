@@ -23,7 +23,6 @@ WEBHOOK_TOLERANCE: Final[float] = 300.0
 IDEMPOTENCY_KEY_RETENTION: Final[float] = 86400.0
 IDEMPOTENCY_KEY_CLAIM_TIMEOUT: Final[float] = 360.0
 ITERATE_SEARCHES_COUNT: Final[int] = 100
-BODY_READ_CHUNK: Final[int] = 65536
 
 
 def defaults_dump() -> dict[str, object]:
