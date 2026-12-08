@@ -12,6 +12,7 @@ import copy
 import dataclasses
 import datetime as dt
 import enum
+import importlib
 import importlib.util
 import json
 import os
@@ -38,9 +39,8 @@ CONFORMANCE = ROOT / "conformance"
 MANIFEST = json.loads((CONFORMANCE / "scenarios/manifest.json").read_text(encoding="utf-8"))
 DEFAULT_CLOCK_START = 1796126400.0
 sys.path.insert(0, str(CONFORMANCE))
-from tools.messages import Messages  # noqa: E402
-
-MESSAGES = Messages("python")
+_messages = importlib.import_module("tools.messages")
+MESSAGES: Any = _messages.Messages("python")
 
 
 def load_scenario(scenario_id: str, case: str | None = None) -> dict[str, Any]:
@@ -1322,7 +1322,7 @@ def _fill_placeholder(text: str, scenario: dict[str, Any]) -> str:
             key = candidate
             break
     values["call.performSearchWithKey"] = f'perform_search(terms, idempotency_key="{key}")'
-    return MESSAGES.fill(text, values)
+    return cast("str", MESSAGES.fill(text, values))
 
 
 def _parse_time(value: str) -> float:

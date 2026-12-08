@@ -1,6 +1,7 @@
 """Error-message fragments shared by the transport and both clients."""
 
 import datetime as dt
+from collections.abc import Sequence
 
 from alsoasked._defaults import BODY_EXCERPT_LIMIT
 
@@ -45,8 +46,8 @@ def body_excerpt(body: bytes) -> str:
 
 
 def request_suffix(
-    request_ids: tuple[str, ...] | list[str],
-    ray_ids: tuple[str, ...] | list[str],
+    request_ids: Sequence[str],
+    ray_ids: Sequence[str],
     *,
     method: str,
     path: str,

@@ -39,7 +39,7 @@ RUNNABLE = {
 
 
 def main() -> int:
-    """Run each example and stop at the first failure."""
+    """Run every runnable example and report each failure."""
     if not EXAMPLES_PYTHON.is_file():
         sys.stderr.write("examples/.venv is missing: run `cd examples && uv sync --locked`\n")
         return 2

@@ -53,11 +53,21 @@ Status: not run yet.
   to build the wheel without the package when run through uv 0.13.10 in this checkout. The package
   allow-list checker now fails a wheel that contains no `alsoasked/__init__.py`.
 - Section 8b's open question is resolved: `uv pip install` honours `[tool.uv] exclude-newer` in the
-  lowest-direct job. The probe's exact install of `httpx2==2.18.1` (published 2026-12-07, inside the
-  7-day cooldown) was filtered, while the lowest-direct resolution selected httpx2 2.12.0. The
-  standalone `uv` 0.9.28 also failed to build the sdist, so CI and local tasks use the pinned uv.
-- The independent review (2026-12-07) ran against the private checkout. Its 14 findings were fixed or
-  triaged before go-public; the review report is kept with the session records. Re-run the failed
-  checks after any change to retry, timeout, release, webhook or results code.
+  lowest-direct job. The probe resolves the newest httpx2 release inside the 7-day window at run
+  time and fails if uv installs it. On 2026-12-08 it selected `httpx2==2.18.1`, which uv filtered,
+  while the lowest-direct resolution selected httpx2 2.12.0. The standalone `uv` 0.9.28 also failed
+  to build the sdist, so CI and local tasks use the pinned uv.
+- Griffe confirmation (plan section 3, Python notes): griffe does not read field or enum-member
+  docstrings from this SDK's source shape. pydoclint's DOC606 gate requires the class `Attributes:`
+  section instead, and `tests/test_docstrings.py` reads those sections. This is a plan correction:
+  the docstring gate validates the `Attributes:` text, not a separate griffe view. The owner
+  accepted this on 2026-12-08.
+- The independent review (plan section 6 step 5.2) has not run yet. It runs before go-public, and
+  the owner triages its findings. The prompt-5 Claude Code quality review is separate and ran on
+  2026-12-07/08; its report is in `~/Documents/sdk-v2-reviews/05/`.
 - The mock-server key-regeneration gap is a contract-repo issue: the SDK's own key seam now fails on
-  over-use, but the socket mock must enforce the same rule for every SDK.
+  over-use, but the socket mock must enforce the same rule for every SDK. It is on the contract
+  change list.
+- The conformance mock's generated depth-3 body is about 540 MB, not the plan's about 250 MB. The
+  memory budget imports the generator rather than copying it, so the figure is comparable with the
+  mock, and reports the decode-only RSS delta. The size difference is on the contract change list.

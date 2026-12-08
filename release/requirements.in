@@ -1,2 +1,0 @@
-# The publish job's signing tool, exported by the build job with `uv export --only-group release`.
-pypi-attestations==0.0.32

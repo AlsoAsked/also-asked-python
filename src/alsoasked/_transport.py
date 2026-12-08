@@ -34,6 +34,10 @@ from alsoasked._defaults import (
     CONFLICT_INTERVAL_CAP,
     CONFLICT_MINIMUM_WAIT,
     IDEMPOTENCY_KEY_RETENTION,
+    POLL_GAPS,
+    POLL_INTERVAL,
+    SERVER_SYNCHRONOUS_WAIT,
+    START_SEARCH_CONFLICT_BUDGET,
     defaults_dump,
 )
 from alsoasked._enums import Environment
@@ -62,7 +66,18 @@ from alsoasked._messages import body_excerpt, request_suffix, rfc3339
 from alsoasked._models import Coordinates, RateLimit, ResponseMeta, Search, SearchInputs
 from alsoasked._version import __version__
 
-__all__ = ["ClientConfig", "Response", "Transport", "validate_api_key", "validate_search_id"]
+__all__ = [
+    "ASYNC_FIRST_MARGIN",
+    "POLL_GAPS",
+    "POLL_INTERVAL",
+    "SERVER_SYNCHRONOUS_WAIT",
+    "START_SEARCH_CONFLICT_BUDGET",
+    "ClientConfig",
+    "Response",
+    "Transport",
+    "validate_api_key",
+    "validate_search_id",
+]
 
 LIVE_BASE_URL: Final[str] = "https://alsoaskedapi.com/v1.1"
 SANDBOX_BASE_URL: Final[str] = "https://sandbox.alsoaskedapi.com/v1.1"
@@ -1235,8 +1250,11 @@ class Transport:
             wait_deadline: The wait deadline.
 
         Returns:
-            The result.
-        """
+            The successful response and its metadata.
+
+        Raises:
+            AlsoAskedError: The contract's error for this call.
+        """  # noqa: DOC503 - the local variable error is re-raised
         timeout = 30.0 if request_timeout is None else request_timeout
         retries = self.config.max_retries if max_retries is None else max_retries
         request_ids: list[str] = []
@@ -1294,8 +1312,8 @@ class Transport:
                 headers_elapsed = self.clock.monotonic() - attempt_started
                 if headers_elapsed > effective_timeout + LOCAL_OVERHEAD_GRACE:
                     raw.close()
-                    msg = "response headers arrived after the request timeout"
-                    raise httpx2.ReadTimeout(msg)
+                    error = httpx2.ReadTimeout("response headers arrived after the request timeout")
+                    raise error  # noqa: TRY301 - the try is the request's error boundary
             except httpx2.TimeoutException as exc:
                 error, timed_out = exc, True
             except httpx2.HTTPError as exc:
@@ -1689,8 +1707,11 @@ class Transport:
             wait_deadline: The wait deadline.
 
         Returns:
-            The result.
-        """
+            The successful response and its metadata.
+
+        Raises:
+            AlsoAskedError: The contract's error for this call.
+        """  # noqa: DOC503 - the local variable error is re-raised
         timeout = 30.0 if request_timeout is None else request_timeout
         retries = self.config.max_retries if max_retries is None else max_retries
         request_ids: list[str] = []
@@ -1744,8 +1765,8 @@ class Transport:
                 headers_elapsed = self.clock.monotonic() - attempt_started
                 if headers_elapsed > effective_timeout + LOCAL_OVERHEAD_GRACE:
                     await raw.aclose()
-                    msg = "response headers arrived after the request timeout"
-                    raise httpx2.ReadTimeout(msg)
+                    error = httpx2.ReadTimeout("response headers arrived after the request timeout")
+                    raise error  # noqa: TRY301 - the try is the request's error boundary
             except httpx2.TimeoutException as exc:
                 error, timed_out = exc, True
             except httpx2.HTTPError as exc:
@@ -2017,7 +2038,6 @@ class Transport:
 
         Raises:
             httpx2.DecodingError: When the gzip stream has no end-of-stream marker.
-            httpx2.ReadTimeout: When an overall bound passes while the body arrives.
         """
         if raw.is_stream_consumed:
             # Mock and in-memory transports hand back an already-decoded response.
@@ -2056,7 +2076,6 @@ class Transport:
 
         Raises:
             httpx2.DecodingError: When the gzip stream has no end-of-stream marker.
-            httpx2.ReadTimeout: When an overall bound passes while the body arrives.
         """
         if raw.is_stream_consumed:
             return await raw.aread()

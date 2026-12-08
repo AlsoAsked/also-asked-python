@@ -98,7 +98,7 @@ def _public_properties(error: alsoasked.AlsoAskedError) -> list[str]:
     return names
 
 
-@pytest.mark.parametrize("error", _instances(), ids=lambda error: type(error).__name__)
+@pytest.mark.parametrize("error", _instances(), ids=lambda error: type(error).__name__)  # pyright: ignore[reportAny]
 def test_pickle_and_deepcopy_keep_every_field(error: alsoasked.AlsoAskedError) -> None:
     for clone in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):  # noqa: S301
         assert vars(clone) == vars(error)

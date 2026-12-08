@@ -72,12 +72,20 @@ def _expect(condition: object, message: str) -> None:
         raise AssertionError(msg)
 
 
-def _client(key: str, **kwargs: object) -> AlsoAskedClient:
+def _client(
+    key: str,
+    *,
+    http_client: httpx2.Client | None = None,
+    max_retries: int = 2,
+    max_retry_wait: float = 0,
+) -> AlsoAskedClient:
     """Create a sandbox client with the suite's defaults.
 
     Args:
         key: The sandbox API key.
-        kwargs: Overrides for the client options.
+        http_client: An injected client for request counting.
+        max_retries: Retries for the smoke cases.
+        max_retry_wait: The longest 429 sleep.
 
     Returns:
         The client.
@@ -85,8 +93,9 @@ def _client(key: str, **kwargs: object) -> AlsoAskedClient:
     return AlsoAskedClient(
         key,
         environment=Environment.SANDBOX,
-        max_retry_wait=0,
-        **kwargs,  # pyright: ignore[reportArgumentType]
+        max_retries=max_retries,
+        max_retry_wait=max_retry_wait,
+        http_client=http_client,
     )
 
 
@@ -128,17 +137,16 @@ def _check_error_terms(client: AlsoAskedClient, counter: Counter) -> None:
         counter.count == EXPECTED_RETRIES,
         f"[rate_limit] sent {counter.count} requests, expected 3",
     )
-    api_key = client._transport.config.api_key
-    for kwargs in ({"max_retries": 0}, {"max_retry_wait": 0}):
+    for overrides in ({"max_retries": 0}, {"max_retry_wait": 0}):
         counter.reset()
-        with _client(api_key, http_client=counter.http, **kwargs) as one:
+        with _client(key, http_client=counter.http, **overrides) as one:
             try:
                 one.start_search("[rate_limit]")
                 msg = "expected RateLimitError"
                 raise AssertionError(msg)
             except RateLimitError:
                 pass
-        _expect(counter.count == 1, f"[rate_limit] {kwargs} sent {counter.count} requests")
+        _expect(counter.count == 1, f"[rate_limit] {overrides} sent {counter.count} requests")
 
 
 def _check_replay(client: AlsoAskedClient) -> None:
@@ -209,15 +217,15 @@ def main() -> int:
 
     with _client(key) as account_client:
         account = account_client.get_account()
-        rate = account.meta.rate_limit if account.meta else None
+        rate = account.meta.rate_limit
         remaining = rate.remaining if rate is not None else MIN_RATE_REMAINING
         credit_balance = account.credits
         sys.stdout.write(
             f"sandbox account reachable; credits={credit_balance} rate_remaining={remaining}\n"
         )
-    skipped = _threshold_skip(args.release, credit_balance, remaining)
-    if skipped is not None:
-        return skipped
+    if credit_balance < MIN_CREDITS or remaining < MIN_RATE_REMAINING:
+        skipped = _threshold_skip(args.release, credit_balance, remaining)
+        return 0 if skipped is None else skipped
 
     counter = Counter()
     try:

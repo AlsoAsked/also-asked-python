@@ -189,8 +189,7 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         queries=tuple(decode_query(item) for item in _list(data.get("queries"))),
         meta=meta,
     )
-    search = dataclasses.replace(search, _queries_present=queries_present)
-    return search
+    return dataclasses.replace(search, _queries_present=queries_present)
 
 
 def decode_search_summary(wire: object) -> SearchSummary:
