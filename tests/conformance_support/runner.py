@@ -998,6 +998,16 @@ class KeySeam:
         return []
 
 
+def repeated_sentences(message: str) -> list[str]:
+    """Return a failure for each sentence a message says twice (CONTRACT.md, "Runners")."""
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", message) if part.strip()]
+    return [
+        f"message repeats {sentence!r}"
+        for sentence in dict.fromkeys(sentences)
+        if sentences.count(sentence) > 1
+    ]
+
+
 def distinct_key_failures(scenario: dict[str, Any], inprocess: Any) -> list[str]:
     """Return the failure for exchanges that must carry different Idempotency-Key values."""
     names = scenario.get("expect", {}).get("distinctIdempotencyKeys", [])
@@ -1293,6 +1303,7 @@ def _check_outcome(
         for text in want.get("messageNotContains", []):
             if _fill_placeholder(text, scenario) in message:
                 failures.append(f"{step_id}: message contains {text!r}")
+        failures.extend(f"{step_id}: {problem}" for problem in repeated_sentences(message))
         if want.get("secretsAbsent"):
             secret = _api_key(scenario)
             forms = [str(actual), repr(actual)]

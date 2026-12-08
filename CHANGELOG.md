@@ -10,7 +10,7 @@ All notable changes to this project are documented in this file. The format is b
 
 - The full v1 SDK against the frozen `contract-v1.0.0`: sync and asyncio clients, models, errors,
   generated language and region constants, webhook verification and the `alsoasked.testing` helpers.
-- Sync and async conformance runners, result merging and local edge tests. All 276 expected Python
+- Sync and async conformance runners, result merging and local edge tests. All 277 expected Python
   results pass through the frozen checker; the coverage floor is 90% overall and 100% on the
   webhook, retry and error files.
 - The memory-budget probe for the 1,000-term depth-3 body, the package allow-list check, lowest-direct
@@ -30,10 +30,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- The conformance submodule is pinned to the `contract-v1.1.0` tag, which adds the trickled-headers
+- The conformance submodule is pinned to the `contract-v1.1.1` tag, which adds the trickled-headers
   and short-compressed-stream wire scenarios, a real-time ceiling for wire-only scenarios, the
-  redirect-after-ambiguous-POST rule and the singular "1 attempt"; the 409 retry-budget scenario
-  came with `contract-v1.0.1`. The expected Python results are now 276.
+  redirect-after-ambiguous-POST rule, the singular "1 attempt" and a cut-off-redirect scenario; the
+  409 retry-budget scenario came with `contract-v1.0.1`. The expected Python results are now 277.
 - The README, `llms.txt`, examples and agent notes now describe the implemented SDK, including the
   measured memory budget and release verification.
 
@@ -139,7 +139,7 @@ All notable changes to this project are documented in this file. The format is b
 - The conformance runner checks the `Idempotency-Key` value of each exchange: equal to the scenario's
   key where one is listed, the same across a replay (`sameIdempotencyKeyAs`), different where
   `distinctIdempotencyKeys` says so, and sent once (`exactlyOnce`). Self-tests change the key on the
-  second attempt and expect a failure.
+  second attempt and expect a failure. It also fails a message that says a sentence twice.
 - `SAMPLE_WEBHOOK_BODY` is a recorded v1.1 body with positions from 1. `alsoasked.testing` no longer
   exposes `hashlib`, `hmac` or `Final`.
 - Doc fixes: `iterate_searches` doesn't pace itself (the example sleeps for `retry_after`),
