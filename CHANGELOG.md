@@ -71,3 +71,7 @@ All notable changes to this project are documented in this file. The format is b
   the 409 budget ended the call, and the examples include `handle_errors`.
 - The retry policy has table-driven tests, the cooldown probe proves `exclude-newer` rather than
   any failure, and the release workflow's verify jobs use the Python they install.
+- Error state, webhook byte headers and request-ID suffixes now have CHANGELOG entries; the
+  results merge no longer hides a skip in one pass behind a pass in the other.
+- The memory budget reports the decode-only RSS delta (616 MiB on CPython 3.11) rather than a peak
+  that included generating the body.
