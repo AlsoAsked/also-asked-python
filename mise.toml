@@ -130,7 +130,7 @@ run = [
   "mise run results:in-process",
   "mise run results:socket",
   "$PY tools/merge_results.py .cache/results-in-process.json .cache/results-socket.json .cache/results.json",
-  "$PY conformance/tools/check_results.py .cache/results.json --language python --skips conformance-skips.json --sdk-version $(uv version --short) --contract contract-v1.0.1 --socket-pass",
+  "$PY conformance/tools/check_results.py .cache/results.json --language python --skips conformance-skips.json --sdk-version $(uv version --short) --contract $(git -C conformance describe --tags --exact-match) --socket-pass",
 ]
 
 [tasks.package]
