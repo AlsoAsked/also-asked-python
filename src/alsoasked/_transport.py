@@ -734,8 +734,9 @@ class Transport:
         message = typed_message or self._untyped_message(response, body, retry_after)
         if cls is UnknownEndpointError:
             message += " Check that the base URL includes the API version, for example https://alsoaskedapi.com/v1.1."
-        elif cls is RateLimitError and not (typed_message is None and "Retry after " in message):
-            # Cloudflare's untyped 1015 message already states the wait.
+        elif cls is RateLimitError and not (
+            typed_message is None and self._states_wait(response, body, retry_after)
+        ):
             if retry_after is None:
                 message += " The response had no Retry-After; wait before retrying."
             else:
@@ -785,6 +786,27 @@ class Transport:
                     identity=identity,
                 )
         raise error
+
+    @staticmethod
+    def _states_wait(
+        response: Response, body: dict[str, object] | None, retry_after: float | None
+    ) -> bool:
+        """Return whether Cloudflare's untyped 429 message already states the wait.
+
+        Args:
+            response: The response.
+            body: The decoded JSON body, if any.
+            retry_after: The parsed ``Retry-After`` in seconds.
+
+        Returns:
+            True when the message carries its own "Retry after" sentence.
+        """
+        return (
+            response.status == 429
+            and retry_after is not None
+            and body is not None
+            and isinstance(body.get("status"), int)
+        )
 
     def _untyped_message(
         self, response: Response, body: dict[str, object] | None, retry_after: float | None
@@ -1048,6 +1070,9 @@ class Transport:
     def _without_request(sent: Sent) -> Sent:
         """Swap an httpx2 error for a copy that holds no request, so ``X-Api-Key`` can't leak.
 
+        The copy keeps the message, ``__cause__`` and traceback. A type that can't be built from
+        its message alone becomes ``httpx2.TransportError``.
+
         Args:
             sent: The attempt's result.
 
@@ -1062,6 +1087,7 @@ class Transport:
         except TypeError:
             clean = httpx2.TransportError(str(error))
         clean.__cause__ = error.__cause__
+        clean.__traceback__ = error.__traceback__
         return dataclasses.replace(sent, error=clean)
 
     def request_sync(

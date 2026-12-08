@@ -52,7 +52,7 @@ SAMPLE_WEBHOOK_BODY: _Final[bytes] = (
     b'_overview":false,"ai_overview_hrefs":null,"ai_overview_page_titles":null,"results":['
     b"]}]}]}]}"
 )
-"""A recorded v1.1 ``search_succeeded`` body from live, for webhook handler tests."""
+"""A recorded v1.1 ``search_succeeded`` body, as the web app's webhook payload produces it."""
 
 
 def sign_webhook_for_testing(raw_body: bytes, signing_key: str, timestamp: int) -> dict[str, str]:

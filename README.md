@@ -337,7 +337,7 @@ raises `RateLimitError` with `retry_after`. Pace yourself with `meta.rate_limit`
 
 <!-- snippet: rate_limits -->
 ```python
-"""Let the client wait out a short 429, then pace from the response headers."""
+"""Let the client wait out a short 429, then read the budget from the response headers."""
 
 import alsoasked
 from alsoasked import AlsoAskedClient
@@ -379,16 +379,17 @@ The worst-case time to the last response headers under the defaults:
 | `start_search` | about 2.5 minutes, plus 15 seconds of 409 retries |
 | `perform_search`, `wait_for_search` | 20 minutes (`wait_timeout`) |
 
-Reading a large body adds time that `deadline` (sync) or `wait_timeout` (while waiting) bounds in total; an asyncio
-timeout does the same for the async client. Pass `deadline=` in seconds on the sync client, or wrap an async call in
-`asyncio.timeout()`. Cancelling neither stops nor refunds a search.
+Reading a large body adds time that `deadline` (sync) or `wait_timeout` (while waiting) bounds in total on the client
+the SDK creates; an asyncio timeout does the same for the async client. Pass `deadline=` in seconds on the sync
+client, or wrap an async call in `asyncio.timeout()`. Cancelling neither stops nor refunds a search.
 
 The sync client the SDK creates holds `request_timeout`, `wait_timeout` and `deadline` in total, even against a
 server that sends response headers a few bytes at a time. A sync client you inject as `http_client` is never
 changed, so its `request_timeout` limits each socket read: headers that trickle in can take longer, and the SDK
 raises the timeout once they arrive. That holds for `deadline` and `wait_timeout` too, which an injected sync
-client checks between socket reads and not within one. Use the client the SDK creates, or the async client, when
-you need the total bound.
+client checks between socket reads and not within one, while waiting for the headers and while reading the body:
+a body that sends a piece every 1.9 s against `deadline=2` overshoots it by up to one read. Use the client the SDK
+creates, or the async client, when you need the total bound.
 
 <!-- snippet: timeouts_and_cancellation -->
 ```python
@@ -445,9 +446,14 @@ if __name__ == "__main__":
     print(handler({}, None))
 ```
 
+## Network
+
+With its default `trust_env`, httpx2 reads `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and trusts the system's CA
+store (`SSL_CERT_FILE` and `SSL_CERT_DIR` override it). To change either, pass your own `httpx2.Client` as
+`http_client`, as `examples/core/custom_http_client.py` shows; the client still sets the URL, headers, timeouts
+and `follow_redirects=False` on every request. An injected client's own 5 s default is replaced per request.
 The proxy CONNECT wire case passes: a CONNECT tunnel to a loopback HTTPS mock returns the response, and a
-proxy that refuses CONNECT raises `APIConnectionError`. `examples/core/custom_http_client.py` shows an
-injected client:
+proxy that refuses CONNECT raises `APIConnectionError`.
 
 <!-- snippet: custom_http_client -->
 ```python
@@ -460,13 +466,6 @@ with httpx2.Client() as http_client, AlsoAskedClient.from_env(http_client=http_c
     account = client.get_account()
     print(f"Credits: {account.credits}")
 ```
-
-## Network
-
-With its default `trust_env`, httpx2 reads `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and trusts the system's CA
-store (`SSL_CERT_FILE` and `SSL_CERT_DIR` override it). To change either, pass your own `httpx2.Client` as
-`http_client`, as `examples/core/custom_http_client.py` shows; the client still sets the URL, headers, timeouts
-and `follow_redirects=False` on every request. An injected client's own 5 s default is replaced per request.
 
 ## Verifying a release
 
