@@ -222,16 +222,10 @@ def test_retry_after_parsing_edges() -> None:
     )
 
 
-def test_next_key_for_call_retries_collisions() -> None:
+def test_next_key_for_call_uses_the_key_factory() -> None:
     first = "1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1"
-    second = "2f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f2"
-    keys = iter([first, first, second])
-    generated = Transport(config(), key_factory=lambda: next(keys))
-    generated._used_idempotency_keys.add(first)
-    assert generated.next_key_for_call() == second
-    exhausted = Transport(config(), key_factory=lambda: first)
-    exhausted._used_idempotency_keys.add(first)
-    assert exhausted.next_key_for_call() == first
+    generated = Transport(config(), key_factory=lambda: first)
+    assert generated.next_key_for_call() == first
 
 
 def test_response_error_edge_classification() -> None:
@@ -679,7 +673,7 @@ def test_apply_body_timeout_and_confirm_deleted_non_dict() -> None:
         request=httpx2.Request("GET", "https://example.invalid/v1.1/account"),
     )
     raw.request.extensions["timeout"] = {"read": 10}
-    client._apply_body_timeout(raw)
+    client._apply_body_timeout(raw, deadline=None, wait_deadline=None)
     assert raw.request.extensions["timeout"]["read"] == 30
 
     http = httpx2.Client(
@@ -997,11 +991,11 @@ def test_conflict_without_search_state_and_connection_wait_cut() -> None:
 def test_apply_body_timeout_without_request() -> None:
     client = transport()
     raw = cast("httpx2.Response", cast("object", type("Raw", (), {"request": None})()))
-    client._apply_body_timeout(raw)
+    client._apply_body_timeout(raw, deadline=None, wait_deadline=None)
     real = httpx2.Response(200, content=b"x")
     real.request = httpx2.Request("GET", "https://example.invalid")
     real.request.extensions["timeout"] = "not a dict"
-    client._apply_body_timeout(real)
+    client._apply_body_timeout(real, deadline=None, wait_deadline=None)
 
 
 @pytest.mark.anyio

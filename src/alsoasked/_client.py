@@ -26,6 +26,7 @@ from alsoasked._models import (
     SearchPage,
     SearchSummary,
 )
+from alsoasked._messages import request_suffix
 from alsoasked._transport import (
     ASYNC_FIRST_MARGIN,
     POLL_GAPS,
@@ -448,6 +449,7 @@ class AlsoAskedClient:
         wait: bool,
     ) -> Search:
         values = validate_terms(terms)
+        _check_depth(depth)
         key = (
             validate_idempotency_key(idempotency_key)
             if idempotency_key is not None
@@ -518,13 +520,16 @@ class AlsoAskedClient:
                     rate_limit=meta.rate_limit,
                     cause=exc,
                 ) from exc
-            raise _unexpected_decode(response, meta, operation="POST /search", cause=exc) from exc
+            raise _unexpected_decode(
+                response, meta, operation="POST /search", cause=exc, idempotency_key=key
+            ) from exc
         if search.is_deleted:
             if not wait:
                 return search
             raise SearchDeletedError(
                 f"Search {search.id} was deleted. Perform a new search with a new "  # pyright: ignore[reportImplicitStringConcatenation]
-                "idempotency_key.",
+                "idempotency_key."
+                + _request_suffix_for(response, "POST /search"),
                 search_id=search.id,
                 idempotency_key=key,
                 request_ids=response.request_ids,
@@ -790,7 +795,8 @@ class AlsoAskedClient:
             if search.is_deleted:
                 raise SearchDeletedError(
                     f"Search {search.id} was deleted while waiting for it. "  # pyright: ignore[reportImplicitStringConcatenation]
-                    "Perform a new search to get results.",
+                    "Perform a new search to get results."
+                    + _request_suffix_for(response, "GET /search"),
                     search_id=search.id,
                     idempotency_key=state.idempotency_key or None,
                     request_ids=response.request_ids,
@@ -826,7 +832,12 @@ class AlsoAskedClient:
 
 
 def _unexpected_decode(
-    response: Response, meta: ResponseMeta, *, operation: str, cause: BaseException
+    response: Response,
+    meta: ResponseMeta,
+    *,
+    operation: str,
+    cause: BaseException,
+    idempotency_key: str | None = None,
 ) -> BaseException:
     from alsoasked._errors import UnexpectedResponseError
 
@@ -847,6 +858,7 @@ def _unexpected_decode(
         attempts=response.attempts,
         content_type=content_type,
         body_excerpt=body.decode("utf-8", errors="replace")[:500],
+        idempotency_key=idempotency_key,
         request_id=meta.request_id,
         ray_id=meta.ray_id,
         credits=meta.credits,
@@ -947,6 +959,11 @@ def _with_search_meta(
     )
 
 
+def _check_depth(depth: int | None) -> None:
+    if depth is not None and (isinstance(depth, bool) or not isinstance(depth, int)):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise InvalidArgumentError("depth", "depth must be an integer from 1 to 3.")
+
+
 def _check_page_count(page: int | None, count: int | None) -> None:
     if page is not None and (
         isinstance(page, bool) or not isinstance(page, int)  # pyright: ignore[reportUnnecessaryIsInstance]
@@ -967,6 +984,26 @@ def _async_decider(deadline: _Deadline, wait_deadline: _Deadline) -> Callable[[f
         )
 
     return decide
+
+
+def _request_suffix_for(response: Response, operation: str) -> str:
+    """Append the request-ID sentence for an error raised from a response.
+
+    Args:
+        response: The response.
+        operation: The operation label, for example ``GET /search``.
+
+    Returns:
+        The sentence, beginning with a space.
+    """
+    return request_suffix(
+        response.request_ids,
+        response.ray_ids,
+        method=operation.split(" ")[0],
+        path=operation.split(" ")[1],
+        last_response_at=response.arrived_at,
+        last_attempt_at=None,
+    )
 
 
 def _bounded_sleep(gap: float, deadline: _Deadline, wait_deadline: _Deadline) -> float:
@@ -991,7 +1028,7 @@ def _wait_timeout(
         "waiting; don't perform it again."
     )
     return SearchWaitTimeoutError(
-        message,
+        message + (request_suffix(request_ids, ray_ids, method="GET", path=f"/search/{search_id}", last_response_at=None, last_attempt_at=None) if request_ids or ray_ids else ""),
         search_id=search_id,
         last_search=state.last_search,
         idempotency_key=state.idempotency_key or None,
