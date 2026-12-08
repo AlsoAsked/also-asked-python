@@ -159,3 +159,5 @@ All notable changes to this project are documented in this file. The format is b
   `ConfigurationError`; the in-process fault for a cut-off non-2xx body now breaks the stream after the
   headers, so a cut-off redirect is exercised in process; the two verify jobs keep the plan's 30-minute
   timeout; and the sanitised cause keeps its traceback.
+- The contract tag comes from `tools/contract_tag.py`, which asks the remote when a shallow CI checkout of
+  the submodule brought no tag; two CI runs failed with "No names found" for that reason.

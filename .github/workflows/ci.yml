@@ -140,7 +140,7 @@ jobs:
         run: |
           mise run results:in-process
           mise exec -- uv run --locked python tools/merge_results.py .cache/results-in-process.json .cache/results-socket.json .cache/results.json
-          mise exec -- uv run --locked python conformance/tools/check_results.py .cache/results.json --language python --skips conformance-skips.json --sdk-version "$(mise exec -- uv version --short)" --contract "$(git -C conformance describe --tags --exact-match)" --socket-pass
+          mise exec -- uv run --locked python conformance/tools/check_results.py .cache/results.json --language python --skips conformance-skips.json --sdk-version "$(mise exec -- uv version --short)" --contract "$(mise exec -- uv run --locked python tools/contract_tag.py)" --socket-pass
 
   coverage:
     name: coverage and conformance results
