@@ -36,6 +36,11 @@ def test_a_key_that_changes_between_attempts_fails_the_in_process_pass(
             assert "Idempotency-Key" in cast("str", result["reason"]), scenario
 
 
+def test_a_message_that_says_a_sentence_twice_fails() -> None:
+    assert runner.repeated_sentences("Rate limited. Retry after 5 seconds. Retry after 5 seconds.")
+    assert not runner.repeated_sentences("Rate limited. Retry after 5 seconds. (req_1)")
+
+
 def test_a_scenario_with_distinct_keys_fails_when_two_attempts_share_one() -> None:
     class Fake:
         def __init__(self, keys: list[str]) -> None:
