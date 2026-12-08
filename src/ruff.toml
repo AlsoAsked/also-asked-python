@@ -36,6 +36,7 @@ extend = "../pyproject.toml"
 ]
 "alsoasked/_codec.py" = ["FBT001", "FBT002", "FBT003"]
 "alsoasked/_errors.py" = ["PLR0913", "A002", "SLF001", "EM101", "EM102"]
+"alsoasked/_flow.py" = ["EM101"]
 "alsoasked/_webhooks.py" = ["TRY003", "EM101", "EM102"]
 "alsoasked/_client.py" = [
   "TID251",

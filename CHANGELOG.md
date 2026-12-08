@@ -91,5 +91,14 @@ All notable changes to this project are documented in this file. The format is b
 - The conformance runner reads each scenario's top-level `keys` (it read a field no scenario uses),
   falls back to real UUIDs when a scenario lists none, and fails a run whose SDK asks for more keys
   than the scenario lists; a self-test with an SDK that generates a key per attempt covers it.
-- `brotli` is a locked dev dependency, so the `br` conformance case runs instead of being reported
-  not applicable.
+- The error builders that two code paths each wrote are one: the outcome-unknown error, the wait-timeout
+  error, the deleted-search message, the undecodable-body error and the request-ID sentence now live in
+  `_failures.py`, `_messages.py` and `_flow.py`, shared by the engine, the transport and both clients.
+  This fixes the request-ID sentence on a wait timeout (it was missing without IDs, and gave 1970 when
+  only a Ray ID was known), on a deleted search (the search ID was missing from the request line) and on
+  a non-JSON 200 from `get_search`; the "last attempt sent at" time is the last attempt's, not the first;
+  `SearchOutcomeUnknownError` now wins over the redirect error when a 3xx follows an ambiguous POST;
+  and one attempt reads "after 1 attempt".
+- `brotli` is a locked default dependency group (left out of the free-threaded CI cells, where it has
+  no wheel and re-enables the GIL), so the `br` conformance case runs instead of being reported not
+  applicable.

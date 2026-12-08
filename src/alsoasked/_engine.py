@@ -6,7 +6,6 @@ conflict budget, the deadline bounds, the response-class policy and the error co
 here, so the two drivers cannot drift.
 """
 
-import datetime as dt
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -15,16 +14,10 @@ from typing import Final, Literal, NoReturn, final
 from alsoasked._call import (
     ResponseLike,
     _Call,  # pyright: ignore[reportPrivateUsage]
-    _SearchState,  # pyright: ignore[reportPrivateUsage]
 )
-from alsoasked._defaults import IDEMPOTENCY_KEY_RETENTION, REQUEST_TIMEOUT_OTHER
-from alsoasked._errors import (
-    APIConnectionError,
-    APITimeoutError,
-    SearchOutcomeUnknownError,
-    SearchWaitTimeoutError,
-)
-from alsoasked._messages import request_suffix, rfc3339
+from alsoasked._defaults import REQUEST_TIMEOUT_OTHER
+from alsoasked._errors import APIConnectionError, APITimeoutError
+from alsoasked._failures import outcome_unknown_error, wait_timeout_error
 from alsoasked._models import ResponseMeta
 from alsoasked._policy import Done, Raise, Retry, backoff, bounded_delay, classify
 
@@ -137,16 +130,17 @@ class Engine:
                 msg = "the driver must return Sent"
                 raise TypeError(msg)
             response = sent.response
+            call.last_attempt_at = sent.sent_at
             if response is not None:
                 call.record(response)
-                if call.search_state is not None:
-                    call.search_state.last_request_ids = tuple(call.request_ids)
-                    call.search_state.last_ray_ids = tuple(call.ray_ids)
+                call.last_response_at = response.arrived_at
+                self._remember_identity()
                 outcome = yield from self._handle_response(sent, response)
                 if outcome is True:
                     continue
                 if outcome is not None:
                     return outcome
+            self._remember_identity()
             yield from self._retry_connection(sent, response)
 
     def _handle_response(
@@ -284,14 +278,17 @@ class Engine:
 
     # -- finishing and errors ------------------------------------------------
 
+    def _remember_identity(self) -> None:
+        """Record which request the call's latest attempt belongs to, for later errors."""
+        if self.call.search_state is not None:
+            self.call.search_state.last_identity = self.call.identity()
+
     def _finish(self, response: ResponseLike) -> None:
         call = self.call
         response.request_ids = tuple(call.request_ids)
         response.ray_ids = tuple(call.ray_ids)
         response.attempts = call.attempt_number
-        if call.search_state is not None:
-            call.search_state.last_request_ids = tuple(call.request_ids)
-            call.search_state.last_ray_ids = tuple(call.ray_ids)
+        self._remember_identity()
 
     def _raise_if_bounded(self) -> None:
         for bound in (self.call.deadline, self.call.wait_deadline):
@@ -306,36 +303,17 @@ class Engine:
         if known_id is not None:
             meta = self._meta(response, call.idempotency_key) if response is not None else None
             state_meta = call.search_state.last_meta if call.search_state else None
-            effective = meta if meta is not None else state_meta
-            message = (
-                f"Search {known_id} is still running. "
-                f'Call wait_for_search("{known_id}") to keep waiting; '
-                "don't perform it again."
-            )
-            raise SearchWaitTimeoutError(
-                message,
-                search_id=known_id,
+            raise wait_timeout_error(
+                known_id,
+                key=call.idempotency_key,
                 last_search=call.search_state.last_search if call.search_state else None,
-                idempotency_key=call.idempotency_key,
-                request_ids=tuple(call.request_ids),
-                ray_ids=tuple(call.ray_ids),
-                request_id=effective.request_id if effective else None,
-                ray_id=effective.ray_id if effective else None,
-                credits=effective.credits if effective else None,
-                rate_limit=effective.rate_limit if effective else None,
+                identity=call.identity() if call.attempt_number else None,
+                meta=meta if meta is not None else state_meta,
                 retry_after=self._retry_after(response) if response is not None else None,
             )
         if response is not None and response.status == HTTPStatus.TOO_MANY_REQUESTS:
             self._raise_response_error(response)
-        message = "The call's deadline passed before a response arrived."
-        message += request_suffix(
-            call.request_ids,
-            call.ray_ids,
-            method=call.method,
-            path=call.path,
-            last_response_at=response.arrived_at if response is not None else None,
-            last_attempt_at=self.now(),
-        )
+        message = "The call's deadline passed before a response arrived." + call.identity().suffix
         raise APITimeoutError(
             message,
             request_ids=tuple(call.request_ids),
@@ -370,14 +348,7 @@ class Engine:
         )
         response = sent.response
         meta = self._meta(response, call.idempotency_key) if response is not None else None
-        message += request_suffix(
-            call.request_ids,
-            call.ray_ids,
-            method=call.method,
-            path=call.path,
-            last_response_at=response.arrived_at if response is not None else None,
-            last_attempt_at=sent.sent_at,
-        )
+        message += call.identity().suffix
         raise cls(
             message,
             request_ids=tuple(call.request_ids),
@@ -401,83 +372,12 @@ class Engine:
         if state is None:  # pragma: no cover - only called for search calls
             msg = "outcome-unknown needs search state"
             raise RuntimeError(msg)
-        retry_before = state.first_sent_at + dt.timedelta(seconds=IDEMPOTENCY_KEY_RETENTION)
-        message = outcome_unknown_message(
-            state=state,
-            attempt_number=call.attempt_number,
-            request_ids=tuple(call.request_ids),
-            ray_ids=tuple(call.ray_ids),
-            method=call.method,
-            path=call.path,
-            response=response,
-            last_attempt_at=state.first_sent_at.timestamp() if response is None else None,
-        )
         meta = self._meta(response, state.idempotency_key) if response is not None else None
-        raise SearchOutcomeUnknownError(
-            message,
-            idempotency_key=state.idempotency_key or "",
-            search_inputs=state.search_inputs,
-            first_sent_at=state.first_sent_at,
-            retry_before=retry_before,
+        raise outcome_unknown_error(
+            state,
             attempts=call.attempt_number,
-            request_ids=tuple(call.request_ids),
-            ray_ids=tuple(call.ray_ids),
-            cause=cause,
-            request_id=meta.request_id if meta else None,
-            ray_id=meta.ray_id if meta else None,
-            credits=meta.credits if meta else None,
-            rate_limit=meta.rate_limit if meta else None,
+            identity=call.identity(),
+            meta=meta,
             retry_after=self._retry_after(response) if response is not None else None,
-            search_id=state.search_id,
+            cause=cause,
         )
-
-
-def outcome_unknown_message(
-    *,
-    state: _SearchState,
-    attempt_number: int,
-    request_ids: tuple[str, ...],
-    ray_ids: tuple[str, ...],
-    method: str,
-    path: str,
-    response: ResponseLike | None,
-    last_attempt_at: float | None,
-) -> str:
-    """Build the outcome-unknown message used by the engine and the transport.
-
-    Args:
-        state: The search state.
-        attempt_number: The attempts sent.
-        request_ids: The request IDs seen.
-        ray_ids: The Ray IDs seen.
-        method: The HTTP method.
-        path: The request path.
-        response: The last response, if any.
-        last_attempt_at: When the last attempt was sent, if no response arrived.
-
-    Returns:
-        The message with the safe-resend instruction and request-ID sentence.
-    """
-    retry_before = state.first_sent_at + dt.timedelta(seconds=IDEMPOTENCY_KEY_RETENTION)
-    conflict = state.conflict_budget_exhausted
-    if conflict:
-        detail = (
-            ": another request is still using the idempotency key. The search may have been "
-            "created and charged. The key becomes usable again within 6 minutes."
-        )
-    else:
-        detail = ". The search may have been created and charged."
-    message = (
-        f"No usable response from POST /search after {attempt_number} attempts{detail}"
-        f" To get the search without paying twice, call "
-        f'perform_search(terms, idempotency_key="{state.idempotency_key}") again before '
-        f"{rfc3339(retry_before)}, with the same terms in the same order and the same options."
-    )
-    return message + request_suffix(
-        request_ids,
-        ray_ids,
-        method=method,
-        path=path,
-        last_response_at=response.arrived_at if response is not None else None,
-        last_attempt_at=last_attempt_at,
-    )

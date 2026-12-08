@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from alsoasked._defaults import MAX_RETRIES, MAX_RETRY_WAIT, REQUEST_TIMEOUT_OTHER
+from alsoasked._messages import RequestIdentity
 from alsoasked._models import ResponseMeta, Search, SearchInputs
 
 
@@ -67,8 +68,7 @@ class _SearchState:
         replayed: Whether the server replayed an existing search.
         last_search: The latest search resource.
         last_meta: The latest response metadata.
-        last_request_ids: The request IDs seen on the POST.
-        last_ray_ids: The Ray IDs seen on the POST.
+        last_identity: The request that got the call's last response or attempt, once one was sent.
         async_first: Whether the first POST uses ``async: true``.
         async_retry: Whether a retried POST must use ``async: true``.
     """
@@ -83,8 +83,7 @@ class _SearchState:
     replayed: bool = False
     last_search: Search | None = None
     last_meta: ResponseMeta | None = None
-    last_request_ids: tuple[str, ...] = ()
-    last_ray_ids: tuple[str, ...] = ()
+    last_identity: RequestIdentity | None = None
     async_first: bool = False
     async_retry: bool = False
 
@@ -146,6 +145,8 @@ class _Call:
         conflict_attempt: 409 attempts seen.
         last_failure_retryable: Whether the previous attempt failed retryably.
         ambiguous: Whether an attempt may have created and charged a search.
+        last_attempt_at: When the last attempt was sent, as wall-clock seconds.
+        last_response_at: When the last response arrived, as wall-clock seconds.
     """
 
     method: str
@@ -172,6 +173,23 @@ class _Call:
     conflict_attempt: int = 0
     last_failure_retryable: bool = False
     ambiguous: bool = False
+    last_attempt_at: float | None = None
+    last_response_at: float | None = None
+
+    def identity(self) -> RequestIdentity:
+        """Return the facts that identify this call's request in an error message.
+
+        Returns:
+            The identity.
+        """
+        return RequestIdentity(
+            request_ids=tuple(self.request_ids),
+            ray_ids=tuple(self.ray_ids),
+            method=self.method,
+            path=self.path,
+            last_response_at=self.last_response_at,
+            last_attempt_at=self.last_attempt_at,
+        )
 
     def record(self, response: ResponseLike) -> None:
         """Record a response's request and Ray IDs.
