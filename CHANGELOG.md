@@ -58,8 +58,7 @@ All notable changes to this project are documented in this file. The format is b
 - Responses the HTTP stack decodes itself (`br`, `zstd`) are now read through that decoder instead of
   being handed to the JSON decoder as compressed bytes.
 - The sandbox smoke job and the newest-runtime socket pass now use the Python their jobs
-  installed; the smoke suite's `[rate_limit]` case accepts the 2-or-3 requests the sandbox's
-  one-second Retry-After rounding can produce, and `[timeout]` waits past the sandbox's 120 s.
+  installed; the smoke suite's `[timeout]` case waits past the sandbox's 120 s.
 - Release signing no longer receives the removed `--repository`/`--environment` flags, the release
   verify job installs runtime dependencies before the memory probe, and API-break can read the
   built wheel. CI now runs only the in-process results pass on the floor runtime and merges the
@@ -75,3 +74,6 @@ All notable changes to this project are documented in this file. The format is b
   results merge no longer hides a skip in one pass behind a pass in the other.
 - The memory budget reports the decode-only RSS delta (616 MiB on CPython 3.11) rather than a peak
   that included generating the body.
+- The API-break check compares a release tag with the previous tag instead of with itself, loads the
+  built wheel and the baseline through griffe's Python API, and exits 0 before 1.0.0, including when
+  no earlier tag exists.
