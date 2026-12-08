@@ -136,8 +136,8 @@ def _check_error_terms(api_key: str, client: AlsoAskedClient, counter: Counter) 
     except RateLimitError:
         pass
     _expect(
-        counter.count in {2, EXPECTED_RETRIES},
-        f"[rate_limit] sent {counter.count} requests, expected 2 or 3",
+        counter.count == EXPECTED_RETRIES,
+        f"[rate_limit] sent {counter.count} requests, expected 3",
     )
     for overrides in ({"max_retries": 0}, {"max_retry_wait": 0}):
         counter.reset()
