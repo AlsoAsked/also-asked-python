@@ -352,7 +352,11 @@ def test_webhook_bytes_and_sequence_headers(monkeypatch: pytest.MonkeyPatch) -> 
     body = SAMPLE_WEBHOOK_BODY
     signed = _signed(body, NOW)
     assert isinstance(
-        webhooks.verify_webhook(body, {k.encode(): v.encode() for k, v in signed.items()}, KEY),
+        webhooks.verify_webhook(
+            body,
+            cast("Any", {k.encode(): v.encode() for k, v in signed.items()}),
+            KEY,
+        ),
         alsoasked.WebhookEvent,
     )
     assert isinstance(
@@ -360,6 +364,6 @@ def test_webhook_bytes_and_sequence_headers(monkeypatch: pytest.MonkeyPatch) -> 
         alsoasked.WebhookEvent,
     )
     with pytest.raises(alsoasked.WebhookVerificationError):
-        webhooks.verify_webhook(body, {"X-AlsoAsked-Timestamp": [b"1"]}, KEY)
+        webhooks.verify_webhook(body, {"X-AlsoAsked-Timestamp": [b"1"]}, KEY)  # type: ignore[list-item]
     with pytest.raises(alsoasked.WebhookVerificationError):
         webhooks.verify_webhook(body, {"X-AlsoAsked-Timestamp": [1]}, KEY)  # type: ignore[list-item]

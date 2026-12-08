@@ -23,13 +23,29 @@ TIMESTAMP_PATTERN: Final = re.compile(r"^[0-9]{1,12}$")
 SIGNATURE_PATTERN: Final = re.compile(r"^[0-9a-fA-F]{96}$")
 
 
-def _header(headers: Mapping[str, str | Sequence[str]], name: str) -> str | None:
-    lower = name.lower()
+def _normalise_headers(headers: Mapping[object, object]) -> dict[str, object]:
+    """Decode byte header names and values into text for ``_header``.
+
+    Args:
+        headers: The request headers, as a framework or test provides them.
+
+    Returns:
+        Header names as text, values unchanged.
+    """
+    normalised: dict[str, object] = {}
     for key, value in headers.items():
         name = key.decode("latin-1") if isinstance(key, bytes) else key
-        if name.lower() != lower:
+        if isinstance(name, str):
+            normalised[name] = value
+    return normalised
+
+
+def _header(headers: Mapping[str, object], name: str) -> str | None:
+    lower = name.lower()
+    for key, value in headers.items():
+        if key.lower() != lower:
             continue
-        raw = cast("object", value)
+        raw = value
         if isinstance(raw, bytes):
             return raw.decode("latin-1").strip(" \t")
         if isinstance(raw, str):
@@ -93,8 +109,9 @@ def verify_webhook(
     if not isinstance(raw_body, bytes):  # pyright: ignore[reportUnnecessaryIsInstance]
         msg = "raw_body must be bytes: pass the raw request body, not a parsed object."  # type: ignore[unreachable]
         raise TypeError(msg)  # pyright: ignore[reportUnreachable]
-    timestamp = _header(headers, "X-AlsoAsked-Timestamp")
-    signature = _header(headers, "X-AlsoAsked-Signature")
+    normalised = _normalise_headers(cast("Mapping[object, object]", headers))
+    timestamp = _header(normalised, "X-AlsoAsked-Timestamp")
+    signature = _header(normalised, "X-AlsoAsked-Signature")
     if timestamp is None or signature is None:
         raise WebhookVerificationError(
             WebhookVerificationReason.MISSING_HEADER,
