@@ -80,6 +80,7 @@ All notable changes to this project are documented in this file. The format is b
   with the release verify's steps. The verify jobs run the packaging test, the sandbox smoke and
   the memory budget from one clean venv holding the built wheel (asserting that `alsoasked` comes
   from it) and keep the runtime requirements out of `dist/`. Guard tests cover these rules.
+- The sandbox smoke suite asserts the plan's three requests for `[rate_limit]` instead of accepting two.
 - The API-break check compares a release tag with the previous tag instead of with itself, loads the
   built wheel and the baseline through griffe's Python API, and exits 0 before 1.0.0, including when
   no earlier tag exists.
