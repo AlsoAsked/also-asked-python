@@ -37,6 +37,7 @@ Source = "https://github.com/AlsoAsked/also-asked-python"
 dev = [
   "anyio==4.16.0",
   "basedpyright==1.40.2",
+  "brotli==1.2.1",
   "coverage==7.17.5",
   "griffe==2.4.1",
   "mypy==2.4.1",
