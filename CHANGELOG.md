@@ -102,3 +102,12 @@ All notable changes to this project are documented in this file. The format is b
 - `brotli` is a locked default dependency group (left out of the free-threaded CI cells, where it has
   no wheel and re-enables the GIL), so the `br` conformance case runs instead of being reported not
   applicable.
+- Response bodies are read raw and decoded by the SDK's own gzip (including concatenated members),
+  deflate, brotli and zstd decoders, stacked encodings in reverse order. A body whose compressed
+  stream ends early, such as deflate without its Adler-32 trailer (which the HTTP stack returned as
+  a success) or brotli through the `brotli` package, is now a retryable connection error, and a
+  content encoding no decoder handles raises `UnexpectedResponseError` naming it. Real-socket tests
+  cut every encoding inside the stream with a matching Content-Length.
+- A `start_search` 429 or backoff sleep is no longer cut at the 15 s 409 budget: only a 409's sleep
+  answers to that budget. With the default retries the sandbox's `[rate_limit]` term now sends three
+  requests, as the plan says; the second sleep was cut short and the call raised after two.

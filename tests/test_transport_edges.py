@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 from alsoasked._call import _Call, _Deadline, _SearchState
 from alsoasked._codec import DecodeError
+from alsoasked._decoding import BodyDecodeError
 from alsoasked._enums import Environment
 from alsoasked._errors import (
     APIConnectionError,
@@ -371,7 +372,7 @@ def test_body_read_failures_and_timeout_marker() -> None:
     assert isinstance(timeout_marker.cause, httpx2.ReadTimeout)
     assert failure_marker.response is marker_response
     assert isinstance(failure_marker.cause, ValueError)
-    with pytest.raises(httpx2.DecodingError):
+    with pytest.raises(BodyDecodeError):
         client._read_body_bytes(raw)
     assert client._body_json(response(body=b'{"ok": true}')) == {"ok": True}
     with pytest.raises(UnicodeDecodeError):
@@ -387,7 +388,7 @@ async def test_async_body_read_and_sleep(monkeypatch: pytest.MonkeyPatch) -> Non
         stream=httpx2.ByteStream(b"bad"),
         request=httpx2.Request("GET", "https://example.invalid/v1.1/account"),
     )
-    with pytest.raises(httpx2.DecodingError):
+    with pytest.raises(BodyDecodeError):
         await client._read_body_bytes_async(raw)
     slept: list[float] = []
     client._async_sleep_seam = lambda seconds: _record_sleep(slept, seconds)

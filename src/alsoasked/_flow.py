@@ -92,7 +92,12 @@ def unexpected_decode(
     """
     identity = response_identity(response, method, path)
     return unexpected_response_error(
-        decode_failure_message(response.status, identity, resend_key=resend_key),
+        decode_failure_message(
+            response.status,
+            identity,
+            resend_key=resend_key,
+            encoding=response.unsupported_encoding,
+        ),
         status=response.status,
         identity=identity,
         meta=meta,

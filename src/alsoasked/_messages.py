@@ -217,7 +217,11 @@ def deleted_message(search_id: str, identity: RequestIdentity, *, while_waiting:
 
 
 def decode_failure_message(
-    status: int, identity: RequestIdentity, *, resend_key: str | None = None
+    status: int,
+    identity: RequestIdentity,
+    *,
+    resend_key: str | None = None,
+    encoding: str | None = None,
 ) -> str:
     """Build the message of a response whose body doesn't decode.
 
@@ -226,10 +230,14 @@ def decode_failure_message(
         identity: The request the error belongs to.
         resend_key: The idempotency key of a POST whose earlier attempt had an unknown outcome;
             ``None`` for any other response.
+        encoding: The Content-Encoding this runtime can't decode, if that is why.
 
     Returns:
         The message.
     """
+    reason = (
+        "" if encoding is None else f" This runtime can't decode its content encoding {encoding!r}."
+    )
     if resend_key is not None:
         lead = f"POST /search returned {status} with a body that doesn't decode,"
         return (
@@ -242,9 +250,11 @@ def decode_failure_message(
                     call_perform_with_key(resend_key),
                 ]
             )
+            + reason
             + identity.suffix
         )
     return (
         f"The AlsoAsked API returned HTTP {status} with a body that doesn't decode."
+        + reason
         + identity.suffix
     )
