@@ -7,7 +7,7 @@ the attempt count and the attempt times are exact.
 from __future__ import annotations
 
 import datetime as dt
-from typing import TYPE_CHECKING, final
+from typing import TYPE_CHECKING, cast, final
 
 import httpx2
 import pytest
@@ -21,6 +21,7 @@ from alsoasked import (
     SearchOutcomeUnknownError,
     SearchWaitTimeoutError,
     UnexpectedResponseError,
+    verify_webhook,
 )
 from alsoasked._errors import APIConnectionError
 
@@ -252,3 +253,81 @@ def test_start_search_429_sleeps_are_not_cut_by_the_409_budget() -> None:
         sync_client(limited, clock).start_search("beans")
     assert len(requests) == 3
     assert clock.elapsed > 15
+
+
+def test_a_cloudflare_1015_message_states_the_wait_once() -> None:
+    body = {"status": 429, "error_code": 1015, "ray_id": "8f1"}
+
+    def limited(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(429, json=body, headers={"Retry-After": "120", "CF-Ray": "8f1"})
+
+    with pytest.raises(RateLimitError) as caught:
+        sync_client(limited, Clock(), max_retries=0).get_account()
+    assert str(caught.value).count("Retry after 120 seconds.") == 1
+
+
+def test_the_cause_of_an_outcome_unknown_error_ends_with_the_request_id_sentence() -> None:
+    def reset(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadError("reset", request=request)
+
+    with pytest.raises(SearchOutcomeUnknownError) as caught:
+        sync_client(reset, Clock(), max_retries=1).start_search("beans")
+    cause = caught.value.__cause__
+    assert cause is not None
+    assert str(cause).endswith(", POST /search.")
+    assert "No response; last attempt sent at" in str(cause)
+
+
+def test_the_409_and_other_outcome_unknown_messages_use_their_own_lead() -> None:
+    def conflict(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            409,
+            json={"status": "idempotency_key_in_progress", "message": "busy"},
+            headers={"Retry-After": "1"},
+        )
+
+    def reset(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadError("reset", request=request)
+
+    with pytest.raises(SearchOutcomeUnknownError) as busy:
+        sync_client(conflict, Clock()).start_search("beans")
+    assert "To get the search without paying twice, call" in str(busy.value)
+    with pytest.raises(SearchOutcomeUnknownError) as lost:
+        sync_client(reset, Clock(), max_retries=0).start_search("beans")
+    assert "To get it without paying twice, call" in str(lost.value)
+
+
+def test_the_stack_exception_on_cause_holds_no_request_and_so_no_api_key() -> None:
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused", request=request)
+
+    with pytest.raises(APIConnectionError) as caught:
+        sync_client(refuse, Clock(), max_retries=0).get_account()
+    cause = caught.value.__cause__
+    assert isinstance(cause, httpx2.ConnectError)
+    assert str(cause) == "refused"
+    with pytest.raises(RuntimeError):
+        _ = cause.request
+    assert KEY not in repr(vars(cause))
+
+
+def test_an_error_type_that_cannot_be_rebuilt_still_loses_its_request() -> None:
+    class Odd(httpx2.TransportError):
+        def __init__(self, first: str, second: str, request: httpx2.Request) -> None:
+            super().__init__(f"{first}{second}", request=request)
+
+    def odd(request: httpx2.Request) -> httpx2.Response:
+        raise Odd("a", "b", request)
+
+    with pytest.raises(APIConnectionError) as caught:
+        sync_client(odd, Clock(), max_retries=0).get_account()
+    cause = caught.value.__cause__
+    assert isinstance(cause, httpx2.TransportError)
+    assert str(cause) == "ab"
+    with pytest.raises(RuntimeError):
+        _ = cause.request
+
+
+def test_the_webhook_type_error_names_the_framework_fix() -> None:
+    with pytest.raises(TypeError, match=r"request\.body.*get_data\(\).*await request\.body\(\)"):
+        _ = verify_webhook(cast("bytes", cast("object", {"a": 1})), {}, "0" * 96)

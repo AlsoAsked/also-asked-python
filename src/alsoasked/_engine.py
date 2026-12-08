@@ -172,7 +172,7 @@ class Engine:
                 yield from self._retry(action, response)
                 return _RETRIED
             self._raise_response_error(response)
-        if response.status >= HTTPStatus.BAD_REQUEST:
+        if response.status >= HTTPStatus.MULTIPLE_CHOICES:
             action = self._classify(response)
             if isinstance(action, Retry):
                 yield from self._retry(action, response)
@@ -330,9 +330,9 @@ class Engine:
         call = self.call
         if call.is_post and call.search_state is not None and call.ambiguous:
             error = APIConnectionError(
-                "The request timed out."
+                "The request timed out." + call.identity().suffix
                 if sent.timed_out
-                else "No response from the AlsoAsked API.",
+                else "No response from the AlsoAsked API." + call.identity().suffix,
                 request_ids=tuple(call.request_ids),
                 ray_ids=tuple(call.ray_ids),
                 attempts=call.attempt_number,

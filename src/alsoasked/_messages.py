@@ -158,8 +158,10 @@ def outcome_unknown_message(
             ": another request is still using the idempotency key. The search may have been "
             "created and charged. The key becomes usable again within 6 minutes."
         )
+        lead = "To get the search without paying twice, call"
     else:
         detail = ". The search may have been created and charged."
+        lead = "To get it without paying twice, call"
     same_inputs = "with the same terms in the same order and the same options."
     resend = (
         f'perform_search(terms, idempotency_key="{key}") again before '
@@ -169,7 +171,7 @@ def outcome_unknown_message(
         " ".join(
             [
                 f"No usable response from POST /search after {attempts_phrase(attempts)}{detail}",
-                "To get the search without paying twice, call",
+                lead,
                 resend,
             ]
         )

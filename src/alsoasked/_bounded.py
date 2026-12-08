@@ -177,15 +177,18 @@ def is_bounded(client: httpx2.Client) -> bool:
 
 
 @contextmanager
-def attempt_window(seconds: float) -> Generator[None]:
+def attempt_window(seconds: float | None) -> Generator[None]:
     """Bound the socket operations this thread makes in the block to ``seconds`` in total.
 
     Args:
-        seconds: The time the attempt has to get its response headers.
+        seconds: The time left, or ``None`` for no bound.
 
     Yields:
         None: Leaving the block ends the window.
     """
+    if seconds is None:
+        yield
+        return
     _WINDOW.end = time.monotonic() + seconds
     try:
         yield

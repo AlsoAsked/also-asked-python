@@ -734,7 +734,8 @@ class Transport:
         message = typed_message or self._untyped_message(response, body, retry_after)
         if cls is UnknownEndpointError:
             message += " Check that the base URL includes the API version, for example https://alsoaskedapi.com/v1.1."
-        elif cls is RateLimitError:
+        elif cls is RateLimitError and not (typed_message is None and "Retry after " in message):
+            # Cloudflare's untyped 1015 message already states the wait.
             if retry_after is None:
                 message += " The response had no Retry-After; wait before retrying."
             else:
@@ -1043,6 +1044,26 @@ class Transport:
             ),
         )
 
+    @staticmethod
+    def _without_request(sent: Sent) -> Sent:
+        """Swap an httpx2 error for a copy that holds no request, so ``X-Api-Key`` can't leak.
+
+        Args:
+            sent: The attempt's result.
+
+        Returns:
+            ``sent``, with a sanitised error when the stack's exception carried the request.
+        """
+        error = sent.error
+        if not isinstance(error, httpx2.HTTPError):
+            return sent
+        try:
+            clean: httpx2.HTTPError = type(error)(str(error))
+        except TypeError:
+            clean = httpx2.TransportError(str(error))
+        clean.__cause__ = error.__cause__
+        return dataclasses.replace(sent, error=clean)
+
     def request_sync(
         self,
         client: httpx2.Client,
@@ -1111,7 +1132,7 @@ class Transport:
                 self._sleep(effect.seconds)
                 cause = Slept()
             else:
-                cause = self._send_sync(client, call, effect)
+                cause = self._without_request(self._send_sync(client, call, effect))
             try:
                 effect = drive.send(cause)
             except StopIteration as stop:
@@ -1246,7 +1267,7 @@ class Transport:
                 await self._async_sleep(effect.seconds)
                 cause = Slept()
             else:
-                cause = await self._send_async(client, call, effect)
+                cause = self._without_request(await self._send_async(client, call, effect))
             try:
                 effect = drive.send(cause)
             except StopIteration as stop:
@@ -1337,7 +1358,9 @@ class Transport:
     ) -> Response:
         self._apply_body_timeout(raw, deadline=deadline, wait_deadline=wait_deadline)
         try:
-            body = self._read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
+            # A sync client the SDK created also caps each read at the time the call has left.
+            with attempt_window(_least_remaining(deadline, wait_deadline)):
+                body = self._read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
         except UnsupportedEncodingError as exc:
             return self._response_from_raw(raw, exc.body, unsupported_encoding=exc.encoding)
         except httpx2.TimeoutException as exc:
@@ -1354,9 +1377,13 @@ class Transport:
     ) -> Response:
         self._apply_body_timeout(raw, deadline=None, wait_deadline=wait_deadline)
         try:
-            body = await self._read_body_bytes_async(raw, wait_deadline=wait_deadline)
+            async with asyncio.timeout(_least_remaining(wait_deadline)):
+                body = await self._read_body_bytes_async(raw, wait_deadline=wait_deadline)
         except UnsupportedEncodingError as exc:
             return self._response_from_raw(raw, exc.body, unsupported_encoding=exc.encoding)
+        except TimeoutError as exc:
+            timeout = httpx2.ReadTimeout("the body read passed the call's overall bound")
+            raise _BodyTimeout(self._response_from_raw(raw, b""), timeout) from exc
         except httpx2.TimeoutException as exc:
             raise _BodyTimeout(self._response_from_raw(raw, b""), exc) from exc
         except (httpx2.HTTPError, BodyDecodeError) as exc:
@@ -1563,6 +1590,19 @@ class Transport:
             return typed.get("deleted") is True
         except (DecodeError, UnicodeDecodeError, json.JSONDecodeError, AlsoAskedError):
             return False
+
+
+def _least_remaining(*bounds: _Deadline | None) -> float | None:
+    """Return the shortest time left on the active bounds.
+
+    Args:
+        *bounds: The deadlines that apply; ``None`` entries are skipped.
+
+    Returns:
+        The seconds left, or ``None`` when no bound is active.
+    """
+    left = [r for bound in bounds if bound is not None and (r := bound.remaining()) is not None]
+    return max(0.0, min(left)) if left else None
 
 
 @final

@@ -107,7 +107,10 @@ def verify_webhook(
     """
     _verify_signing_key(signing_key)
     if not isinstance(raw_body, bytes):  # pyright: ignore[reportUnnecessaryIsInstance]
-        msg = "raw_body must be bytes: pass the raw request body, not a parsed object."  # type: ignore[unreachable]
+        msg = (  # type: ignore[unreachable]
+            "raw_body must be bytes: pass the raw request body, not a parsed object (Django: "
+            "request.body; Flask: request.get_data(); Starlette and FastAPI: await request.body())."
+        )
         raise TypeError(msg)  # pyright: ignore[reportUnreachable]
     normalised = _normalise_headers(cast("Mapping[object, object]", headers))
     timestamp = _header(normalised, "X-AlsoAsked-Timestamp")
