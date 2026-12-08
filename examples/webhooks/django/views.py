@@ -17,9 +17,10 @@ signing_key = os.environ["ALSOASKED_WEBHOOK_SIGNING_KEY"]
 def is_our_search(search_id: str) -> bool:
     """Return whether the app made this search; replace this with your own lookup.
 
-    The stub keeps only the format check, so it is safe to copy before the database exists.
+    The stub answers no, so a v1 body is ignored until the lookup exists.
     """
-    return search_id.isalnum()
+    _ = search_id
+    return False
 
 
 def queue_search(search_id: str) -> None:

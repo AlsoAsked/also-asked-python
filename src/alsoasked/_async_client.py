@@ -66,7 +66,9 @@ class AsyncAlsoAskedClient:
     The client is immutable after construction and safe to share across tasks. Create it in each
     worker process after a fork. Use it as an async context manager, or call ``close``, to close
     the HTTP client it created; closing is optional, and an injected ``http_client`` is never
-    closed. Every duration is in seconds.
+    closed. Every duration is in seconds. Under the defaults a call that isn't a wait can block
+    for about 2.5 minutes before its last response headers, and reading a large body adds time
+    that only an asyncio timeout bounds.
     """
 
     def __init__(

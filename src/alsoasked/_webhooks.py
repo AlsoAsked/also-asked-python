@@ -101,9 +101,10 @@ def verify_webhook(
         ...     queue(event.search.id)
 
     Raises:
-        TypeError: When the operation raises ``TypeError``.
-        WebhookMalformedBodyError: When the operation raises ``WebhookMalformedBodyError``.
-        WebhookVerificationError: When the operation raises ``WebhookVerificationError``.
+        TypeError: If ``raw_body`` isn't ``bytes``, for example a parsed object.
+        WebhookMalformedBodyError: If the signature is valid but the body isn't a v1 or v1.1 event.
+        WebhookVerificationError: If a header is missing or malformed, the signature doesn't match
+            or the timestamp is outside the tolerance.
     """
     _verify_signing_key(signing_key)
     if not isinstance(raw_body, bytes):  # pyright: ignore[reportUnnecessaryIsInstance]

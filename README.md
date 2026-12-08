@@ -272,9 +272,10 @@ signing_key = os.environ["ALSOASKED_WEBHOOK_SIGNING_KEY"]
 def is_our_search(search_id: str) -> bool:
     """Return whether the app made this search; replace this with your own lookup.
 
-    The stub keeps only the format check, so it is safe to copy before the database exists.
+    The stub answers no, so a v1 body is ignored until the lookup exists.
     """
-    return search_id.isalnum()
+    _ = search_id
+    return False
 
 
 def queue_search(search_id: str) -> None:
@@ -477,8 +478,8 @@ gh attestation verify alsoasked-1.0.0b1-py3-none-any.whl \
   --signer-workflow AlsoAsked/also-asked-python/.github/workflows/release.yml
 ```
 
-Builds run on AlsoAsked's own runners, so `--deny-self-hosted-runners` rejects them. The same-bytes check in the
-release run compares the files on PyPI with the attested build.
+Don't pass `--deny-self-hosted-runners`: the builds run on AlsoAsked's own self-hosted runners, which that flag
+rejects. The same-bytes check in the release run compares the files on PyPI with the attested build.
 
 ## Support policy
 

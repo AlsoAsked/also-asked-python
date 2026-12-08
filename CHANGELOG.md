@@ -146,6 +146,8 @@ All notable changes to this project are documented in this file. The format is b
   `start_search` carries the "may have been created and charged" sentence, an injected sync client's
   exception names `deadline` and `wait_timeout`, `timeouts_and_cancellation` now times out and
   resends with its key, `verify_webhook` is a handler that rejects, ignores another environment and
-  accepts, and the examples no longer claim to pace or retry.
+  accepts, the Flask, FastAPI and Django handlers ignore a v1 body unless `is_our_search` says the app made the search,
+  the examples no longer claim to pace or retry, the async class and `results_depth_first` carry their missing
+  doc-comment text, and the README no longer tells you to pass `--deny-self-hosted-runners`.
 - Ruff's `RUF100` and `B023` apply to the tests, the API-break step gates CI, and the sdist check
   rejects hidden files and key files under `tests/` and `examples/`.

@@ -184,6 +184,10 @@ class Result:
 
         Yields:
             Result: Each child, grandchild and so on, each before its children.
+
+        Examples:
+            >>> for descendant in result.results_depth_first():
+            ...     print(descendant.question)
         """
         for child in self.results:
             yield child
