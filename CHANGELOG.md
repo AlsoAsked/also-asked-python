@@ -14,6 +14,11 @@ All notable changes to this project are documented in this file. The format is b
   `_transport.py` with the request and retry drivers. The files that hold the request, body and error code
   each keep the 100% coverage floor, and the transport's long ruff ignore list is down to the three codes the
   request methods need.
+- The conformance runner (1,631 lines) is seven modules in `tests/conformance_support/`: scenarios and the
+  manifest, the in-process transport and virtual clock, outcome normalising, the extra checks (repeated sentences,
+  key fields, real time), client building with the key seam, the mock server and the driver. The transport tests
+  (1,491 lines) are five files in `tests/http_layer/`, one each for configuration, responses, response errors, body
+  reads and the request loops. The clients' and the errors' ruff ignores are down to what their signatures need.
 - The conformance submodule is pinned to `contract-v1.1.2`: wording for an injected sync client's body reads and
   a cut-off redirect, the mock's port-file fix, and the contract's own version label. The expected results stay
   277.

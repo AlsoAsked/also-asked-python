@@ -132,7 +132,7 @@ reportUnusedImport = "none"
 reportUnusedParameter = "none"
 
 [[tool.basedpyright.executionEnvironments]]
-root = "tests/test_transport_edges.py"
+root = "tests/http_layer"
 reportAny = "none"
 reportExplicitAny = "none"
 reportUnknownArgumentType = "none"
@@ -223,7 +223,7 @@ enable_error_code = [
   "exhaustive-match",
 ]
 files = ["src", "tests", "tools"]
-mypy_path = ["src", "tests", "tools"]
+mypy_path = ["src", "tests", "tests/http_layer", "tools"]
 explicit_package_bases = true
 
 [tool.pydoclint]

@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 import pytest
-from conformance_support import runner
+from conformance_support import mock_server, runner, scenarios
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFORMANCE = ROOT / "conformance"
@@ -26,14 +26,14 @@ def _require_conformance() -> None:
 
 def test_conformance_corpus_is_present() -> None:
     _require_conformance()
-    assert runner.MANIFEST["count"] >= 200
+    assert scenarios.MANIFEST["count"] >= 200
 
 
 @pytest.mark.parametrize(
     ("scenario_id", "case"),
     [
         (entry["id"], case["name"] if case else None)
-        for entry in runner.MANIFEST["scenarios"]
+        for entry in scenarios.MANIFEST["scenarios"]
         if "wire-only" not in entry["tags"]
         and "local" not in entry["tags"]
         and "python" in entry.get("onlyFor", ["python"])
@@ -56,13 +56,13 @@ def test_sync_scenario_in_process(scenario_id: str, case: str | None) -> None:
     ("scenario_id", "case"),
     [
         (entry["id"], case["name"] if case else None)
-        for entry in runner.MANIFEST["scenarios"]
+        for entry in scenarios.MANIFEST["scenarios"]
         if "wire-only" not in entry["tags"]
         and "local" not in entry["tags"]
         and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if (not case or "python" in case.get("onlyFor", ["python"]))
-        and not runner.is_deadline_scenario(entry["id"], case["name"] if case else None)
+        and not scenarios.is_deadline_scenario(entry["id"], case["name"] if case else None)
     ],
     ids=lambda value: str(value),
 )
@@ -80,7 +80,7 @@ def test_async_scenario_in_process(scenario_id: str, case: str | None) -> None:
     ("scenario_id", "case"),
     [
         (entry["id"], case["name"] if case else None)
-        for entry in runner.MANIFEST["scenarios"]
+        for entry in scenarios.MANIFEST["scenarios"]
         if "wire-only" in entry["tags"] and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if not case or "python" in case.get("onlyFor", ["python"])
@@ -91,7 +91,7 @@ def test_sync_wire_scenario(scenario_id: str, case: str | None) -> None:
     _require_conformance()
     if _runtime_requirement(case) is False:
         pytest.skip(_requirement_reason(scenario_id, case))
-    server = runner.MockServer()
+    server = mock_server.MockServer()
     server.start()
     try:
         result = runner.run_scenario(scenario_id, case, socket_pass=True, server=server)
@@ -104,7 +104,7 @@ def test_sync_wire_scenario(scenario_id: str, case: str | None) -> None:
     ("scenario_id", "case"),
     [
         (entry["id"], case["name"] if case else None)
-        for entry in runner.MANIFEST["scenarios"]
+        for entry in scenarios.MANIFEST["scenarios"]
         if "wire-only" in entry["tags"] and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if not case or "python" in case.get("onlyFor", ["python"])
@@ -115,7 +115,7 @@ def test_async_wire_scenario(scenario_id: str, case: str | None) -> None:
     _require_conformance()
     if _runtime_requirement(case) is False:
         pytest.skip(_requirement_reason(scenario_id, case))
-    server = runner.MockServer()
+    server = mock_server.MockServer()
     server.start()
     try:
         result = runner.run_async_scenario(scenario_id, case, socket_pass=True, server=server)
@@ -125,22 +125,22 @@ def test_async_wire_scenario(scenario_id: str, case: str | None) -> None:
 
 
 def _tags(scenario_id: str) -> list[str]:
-    entry = next(item for item in runner.MANIFEST["scenarios"] if item["id"] == scenario_id)
+    entry = next(item for item in scenarios.MANIFEST["scenarios"] if item["id"] == scenario_id)
     return list(entry["tags"])
 
 
 def _runtime_requirement(case: str | None) -> bool | None:
     if case is None:
         return None
-    for entry in runner.MANIFEST["scenarios"]:
+    for entry in scenarios.MANIFEST["scenarios"]:
         for candidate in entry["cases"]:
             if candidate["name"] == case and "requires" in candidate:
-                return runner._runtime_requirement(candidate["requires"])
+                return scenarios.runtime_requirement(candidate["requires"])
     return None
 
 
 def _requirement_reason(scenario_id: str, case: str | None) -> str:
-    entry = next(item for item in runner.MANIFEST["scenarios"] if item["id"] == scenario_id)
+    entry = next(item for item in scenarios.MANIFEST["scenarios"] if item["id"] == scenario_id)
     if case is None:
         return "runtime requirement not met"
     case_entry = next(item for item in entry["cases"] if item["name"] == case)

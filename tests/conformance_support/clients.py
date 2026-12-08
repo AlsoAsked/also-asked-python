@@ -1,0 +1,166 @@
+"""Build the SDK's client for a scenario, with the key seam that counts generated keys."""
+
+from __future__ import annotations
+
+import os
+import uuid
+from typing import Any, cast
+
+import httpx2
+
+import alsoasked
+from alsoasked import AlsoAskedClient
+from conformance_support.inprocess import InProcessTransport, VirtualClock
+from conformance_support.scenarios import api_key
+
+
+def base_path(base_url: str) -> str:
+    from urllib.parse import urlsplit
+
+    path = urlsplit(base_url).path
+    return path.removesuffix("/")
+
+
+def sequence(values: list[Any]) -> Any:
+    index = 0
+
+    def next_value() -> Any:
+        nonlocal index
+        value = values[min(index, len(values) - 1)]
+        index += 1
+        return value
+
+    return next_value
+
+
+class KeySeam:
+    """The key seam: the scenario's ``keys`` in order, or real UUIDs when the scenario has none.
+
+    Asking for more keys than the list holds fails the run (CONTRACT.md, "Seams"). The seam hands
+    out a distinct stand-in key so the run continues to its own checks and reports the overuse.
+    """
+
+    def __init__(self, values: list[str] | None) -> None:
+        self.values = values
+        self.asked = 0
+
+    def __call__(self) -> str:
+        self.asked += 1
+        if self.values is None:
+            return str(uuid.uuid4())
+        if self.asked > len(self.values):
+            return f"overflow-key-{self.asked:04d}"
+        return self.values[self.asked - 1]
+
+    def failures(self) -> list[str]:
+        """Return the failure for asking for more keys than the scenario lists."""
+        if self.values is not None and self.asked > len(self.values):
+            return [
+                f"the SDK asked for {self.asked} keys, but the scenario lists {len(self.values)}"
+            ]
+        return []
+
+
+def build_client(
+    scenario: dict[str, Any],
+    clock: VirtualClock,
+    transport: httpx2.BaseTransport | None,
+    *,
+    async_client: bool = False,
+    own_http: bool = False,
+) -> tuple[Any, InProcessTransport | None]:
+    client_spec = scenario.get("client", {})
+    key = api_key(scenario)
+    env_base = client_spec.get("env", {}).get("ALSOASKED_BASE_URL")
+    options = dict(client_spec.get("options", {}))
+    explicit_base = "baseUrl" in options
+    raw_base_url = options.pop("baseUrl", None) or env_base
+    is_construct = "construct" in scenario.get("expect", {})
+    base_url = raw_base_url if is_construct else (raw_base_url or "http://127.0.0.1/v1.1")
+    if isinstance(base_url, str):
+        base_url = base_url.replace("$mockBaseUrl", "http://127.0.0.1/s/inprocess/v1.1")
+        base_url = base_url.replace("$mockSessionUrl", "http://127.0.0.1/s/inprocess")
+        base_url = base_url.replace("$closedPortBaseUrl", "http://127.0.0.1:1/v1.1")
+    # Construction cases use real inference; request cases point at the in-process mock.
+    if is_construct and raw_base_url is None:
+        base_url = None
+    elif raw_base_url == "$mockSessionUrl":
+        base_url = "http://127.0.0.1/s/inprocess"
+    for name in ("requestTimeout", "maxRetryWait"):
+        if name in options:
+            options[name] = options[name]["seconds"]
+    options.pop("httpClient", None)
+    if "userAgentSuffix" in options:
+        options["user_agent_suffix"] = options.pop("userAgentSuffix")
+    kwargs = {
+        "environment": options.pop("environment", None),
+        "base_url": base_url,
+        "request_timeout": options.pop("requestTimeout", None),
+        "max_retries": options.pop("maxRetries", 2),
+        "max_retry_wait": options.pop("maxRetryWait", 60.0),
+        "user_agent_suffix": options.pop("user_agent_suffix", None),
+    }
+    seam = client_spec.get("seams", {})
+    if transport is None:
+        transport = InProcessTransport(
+            scenario, clock, base_path=base_path(base_url or "http://127.0.0.1/v1.1")
+        )
+    cls = alsoasked.AsyncAlsoAskedClient if async_client else AlsoAskedClient
+    if async_client:
+        http: httpx2.AsyncClient | httpx2.Client = httpx2.AsyncClient(
+            transport=cast("httpx2.AsyncBaseTransport | None", transport)
+        )
+    else:
+        http = httpx2.Client(transport=cast("httpx2.BaseTransport | None", transport))
+    construct = client_spec.get("construct")
+    # A scenario with a real-time ceiling runs on the SDK's own HTTP client, which holds the total.
+    injected = None if own_http else cast("Any", http)
+    if construct == "fromEnv":
+        previous = {
+            name: os.environ.get(name) for name in ("ALSOASKED_API_KEY", "ALSOASKED_BASE_URL")
+        }
+        os.environ["ALSOASKED_API_KEY"] = key
+        env_base_url = client_spec.get("env", {}).get("ALSOASKED_BASE_URL")
+        if env_base_url:
+            env_base_url = env_base_url.replace("$mockBaseUrl", "http://127.0.0.1/s/inprocess/v1.1")
+            env_base_url = env_base_url.replace("$mockSessionUrl", "http://127.0.0.1/s/inprocess")
+            os.environ["ALSOASKED_BASE_URL"] = env_base_url
+        else:
+            os.environ.pop("ALSOASKED_BASE_URL", None)
+        try:
+            env_kwargs = {k: v for k, v in kwargs.items() if k != "base_url"}
+            if explicit_base:
+                env_kwargs["base_url"] = base_url
+            client = cls.from_env(http_client=injected, **env_kwargs)
+        finally:
+            for name, value in previous.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+    else:
+        client = cls(key, http_client=injected, **kwargs)
+    client._transport.clock = cast("Any", clock)
+    client._transport.random = sequence(scenario.get("random", [0]))
+    if isinstance(transport, InProcessTransport):
+        original_build_request = http.build_request
+
+        def build_request(*args: Any, **kwargs: Any) -> httpx2.Request:
+            built = original_build_request(*args, **kwargs)
+            timeout = kwargs.get("timeout")
+            if timeout is not None:
+                built.extensions["x-alsoasked-time-to-headers"] = getattr(timeout, "read", None)
+            return built
+
+        http.build_request = build_request  # type: ignore[method-assign]
+    if async_client:
+
+        async def virtual_sleep(seconds: float) -> None:
+            clock.sleep(seconds)
+
+        client._transport._async_sleep_seam = virtual_sleep
+    keys = scenario.get("keys")
+    client._transport.key_factory = KeySeam(keys)
+    if "bodyInactivityLimit" in seam:
+        client._transport.body_inactivity_limit = seam["bodyInactivityLimit"]["seconds"]
+    return client, transport if isinstance(transport, InProcessTransport) else None
