@@ -277,7 +277,7 @@ class Search:
     cached_at: dt.datetime | None
     queries: tuple[Query, ...]
     meta: ResponseMeta | None = dataclasses.field(default=None, compare=False)
-    _queries_present: bool = dataclasses.field(default=True, repr=False, compare=False)
+    _queries_present: bool = dataclasses.field(default=True, repr=False, compare=False, init=True)
 
     @property
     def is_complete(self) -> bool:

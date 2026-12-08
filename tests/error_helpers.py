@@ -2,7 +2,7 @@
 
 import json
 
-from alsoasked import APIError, AlsoAskedError
+from alsoasked import AlsoAskedError, APIError
 
 
 def error_json(error: AlsoAskedError) -> str:

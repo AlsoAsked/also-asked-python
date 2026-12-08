@@ -14,6 +14,7 @@ import argparse
 import os
 import sys
 import uuid
+from dataclasses import dataclass, field
 
 import httpx2
 
@@ -28,21 +29,32 @@ from alsoasked import (
 
 MIN_CREDITS = 40
 MIN_RATE_REMAINING = 40
+MAX_PAGES = 2
+EXPECTED_RETRIES = 3
 TERMS = ["alsoasked sandbox smoke", "when to plant broad beans"]
 
 
-class CountingClient:
-    """An httpx2 client that counts requests while the SDK uses it."""
+@dataclass(slots=True)
+class Counter:
+    """Counts requests through an httpx2 event hook.
 
-    def __init__(self) -> None:
-        """Create the counting transport."""
-        self.count = 0
-        self._http = httpx2.Client(
+    Attributes:
+        count: The requests sent so far.
+        http: The client to inject.
+    """
+
+    count: int = 0
+    http: httpx2.Client = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Build the injected HTTP client."""
+        self.http = httpx2.Client(
             transport=httpx2.HTTPTransport(),
             event_hooks={"request": [self._on_request]},
         )
 
     def _on_request(self, request: httpx2.Request) -> None:
+        _ = request
         self.count += 1
 
     def reset(self) -> None:
@@ -51,10 +63,25 @@ class CountingClient:
 
     def close(self) -> None:
         """Close the underlying HTTP client."""
-        self._http.close()
+        self.http.close()
+
+
+def _expect(condition: object, message: str) -> None:
+    if not condition:
+        msg = f"smoke assertion failed: {message}"
+        raise AssertionError(msg)
 
 
 def _client(key: str, **kwargs: object) -> AlsoAskedClient:
+    """Create a sandbox client with the suite's defaults.
+
+    Args:
+        key: The sandbox API key.
+        kwargs: Overrides for the client options.
+
+    Returns:
+        The client.
+    """
     return AlsoAskedClient(
         key,
         environment=Environment.SANDBOX,
@@ -63,14 +90,108 @@ def _client(key: str, **kwargs: object) -> AlsoAskedClient:
     )
 
 
-def _expect(condition: bool, message: str) -> None:
-    if not condition:
-        msg = f"smoke assertion failed: {message}"
+def _check_error_terms(client: AlsoAskedClient, counter: Counter) -> None:
+    counter.reset()
+    key = str(uuid.uuid4())
+    try:
+        client.start_search("[server_error]", idempotency_key=key)
+        msg = "expected ServerError"
         raise AssertionError(msg)
+    except ServerError as error:
+        _expect(error.idempotency_key == key, "server_error carries the key")
+    _expect(
+        counter.count == EXPECTED_RETRIES,
+        f"[server_error] sent {counter.count} requests, expected 3",
+    )
+
+    counter.reset()
+    key = str(uuid.uuid4())
+    try:
+        client.start_search("[unexpected_error]", idempotency_key=key)
+        msg = "expected SearchOutcomeUnknownError"
+        raise AssertionError(msg)
+    except SearchOutcomeUnknownError as error:
+        _expect(error.idempotency_key == key, "outcome-unknown carries the key")
+    _expect(
+        counter.count == EXPECTED_RETRIES,
+        f"[unexpected_error] sent {counter.count} requests, expected 3",
+    )
+
+    counter.reset()
+    try:
+        client.start_search("[rate_limit]")
+        msg = "expected RateLimitError"
+        raise AssertionError(msg)
+    except RateLimitError:
+        pass
+    _expect(
+        counter.count == EXPECTED_RETRIES,
+        f"[rate_limit] sent {counter.count} requests, expected 3",
+    )
+    api_key = client._transport.config.api_key
+    for kwargs in ({"max_retries": 0}, {"max_retry_wait": 0}):
+        counter.reset()
+        with _client(api_key, http_client=counter.http, **kwargs) as one:
+            try:
+                one.start_search("[rate_limit]")
+                msg = "expected RateLimitError"
+                raise AssertionError(msg)
+            except RateLimitError:
+                pass
+        _expect(counter.count == 1, f"[rate_limit] {kwargs} sent {counter.count} requests")
+
+
+def _check_replay(client: AlsoAskedClient) -> None:
+    key = str(uuid.uuid4())
+    started = client.start_search(TERMS, idempotency_key=key)
+    replayed = client.perform_search(TERMS, idempotency_key=key)
+    _expect(replayed.id == started.id, "replay returns the same search")
+    _expect(replayed.meta is not None and replayed.meta.replayed, "replay is marked replayed")
+
+
+def _check_free_402(client: AlsoAskedClient, counter: Counter) -> None:
+    counter.reset()
+    terms = [f"smoke term {index}" for index in range(251)]
+    try:
+        client.start_search(terms, depth=3)
+        msg = "expected InsufficientCreditsError"
+        raise AssertionError(msg)
+    except InsufficientCreditsError:
+        pass
+    _expect(counter.count == 1, f"402 case sent {counter.count} requests, expected 1")
+
+
+def _check_terms_and_iterator(client: AlsoAskedClient) -> None:
+    for term in ("[error]", "[no_results]", "[delay 1]"):
+        client.start_search(term)
+    started = client.start_search("[timeout]")
+    waited = client.wait_for_search(started.id, wait_timeout=120)
+    _expect(waited.is_complete, "[timeout] eventually completes")
+    for seen, _summary in enumerate(client.iterate_searches(count=100), start=1):
+        if seen >= MAX_PAGES:
+            break
+
+
+def _threshold_skip(release: bool, credit_balance: int, remaining: int) -> int | None:  # noqa: FBT001
+    if credit_balance >= MIN_CREDITS and remaining >= MIN_RATE_REMAINING:
+        return None
+    message = (
+        f"sandbox thresholds too low: credits={credit_balance} (need {MIN_CREDITS}), "
+        f"rate remaining={remaining} (need {MIN_RATE_REMAINING})"
+    )
+    if release:
+        sys.stderr.write(message + "\n")
+        return 1
+    sys.stdout.write("skipping: " + message + "\n")
+    return 0
 
 
 def main() -> int:
-    """Run the smoke suite, or skip on a push when the thresholds are too low."""
+    """Run the smoke suite, or skip on a push when the thresholds are too low.
+
+    Returns:
+        0 on success or a legitimate skip, 1 on failure.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument(
         "--release",
@@ -94,97 +215,21 @@ def main() -> int:
         sys.stdout.write(
             f"sandbox account reachable; credits={credit_balance} rate_remaining={remaining}\n"
         )
-        if credit_balance < MIN_CREDITS or remaining < MIN_RATE_REMAINING:
-            message = (
-                f"sandbox thresholds too low: credits={credit_balance} (need {MIN_CREDITS}), "
-                f"rate remaining={remaining} (need {MIN_RATE_REMAINING})"
-            )
-            if args.release:
-                sys.stderr.write(message + "\n")
-                return 1
-            sys.stdout.write("skipping: " + message + "\n")
-            return 0
+    skipped = _threshold_skip(args.release, credit_balance, remaining)
+    if skipped is not None:
+        return skipped
 
-    counting = CountingClient()
+    counter = Counter()
     try:
-        with _client(key, http_client=counting._http) as client:
-            _smoke_searches(client, counting)
+        with _client(key, http_client=counter.http) as client:
+            _check_error_terms(client, counter)
+            _check_replay(client)
+            _check_free_402(client, counter)
+            _check_terms_and_iterator(client)
     finally:
-        counting.close()
+        counter.close()
     sys.stdout.write("sandbox smoke suite passed\n")
     return 0
-
-
-def _smoke_searches(client: AlsoAskedClient, counting: CountingClient, key: str) -> None:
-    # [server_error]: 3 POSTs with the same key, then ServerError.
-    counting.reset()
-    key = str(uuid.uuid4())
-    try:
-        client.start_search("[server_error]", idempotency_key=key)
-        raise AssertionError("expected ServerError")
-    except ServerError as error:
-        _expect(error.idempotency_key == key, "server_error carries the key")
-    _expect(counting.count == 3, f"[server_error] sent {counting.count} requests, expected 3")
-
-    # [unexpected_error]: 3 POSTs with the same key, then SearchOutcomeUnknownError.
-    counting.reset()
-    key = str(uuid.uuid4())
-    try:
-        client.start_search("[unexpected_error]", idempotency_key=key)
-        raise AssertionError("expected SearchOutcomeUnknownError")
-    except SearchOutcomeUnknownError as error:
-        _expect(error.idempotency_key == key, "outcome-unknown carries the key")
-    _expect(counting.count == 3, f"[unexpected_error] sent {counting.count} requests, expected 3")
-
-    # [rate_limit]: 3 POSTs, then RateLimitError; one request with maxRetries or maxRetryWait 0.
-    counting.reset()
-    try:
-        client.start_search("[rate_limit]")
-        raise AssertionError("expected RateLimitError")
-    except RateLimitError:
-        pass
-    _expect(counting.count == 3, f"[rate_limit] sent {counting.count} requests, expected 3")
-    for kwargs in ({"max_retries": 0}, {"max_retry_wait": 0}):
-        counting.reset()
-        with _client(key, http_client=counting._http, **kwargs) as one:
-            try:
-                one.start_search("[rate_limit]")
-                raise AssertionError("expected RateLimitError")
-            except RateLimitError:
-                pass
-        _expect(counting.count == 1, f"[rate_limit] {kwargs} sent {counting.count} requests")
-
-    # Replay: start_search with a stored key, then perform_search with the same key.
-    counting.reset()
-    key = str(uuid.uuid4())
-    started = client.start_search(TERMS, idempotency_key=key)
-    replayed = client.perform_search(TERMS, idempotency_key=key)
-    _expect(replayed.id == started.id, "replay returns the same search")
-    _expect(replayed.meta is not None and replayed.meta.replayed, "replay is marked replayed")
-
-    # The free 402: 251 terms at depth 3, one request, InsufficientCreditsError.
-    counting.reset()
-    try:
-        client.start_search([f"smoke term {index}" for index in range(251)], depth=3)
-        raise AssertionError("expected InsufficientCreditsError")
-    except InsufficientCreditsError:
-        pass
-    _expect(counting.count == 1, f"402 case sent {counting.count} requests, expected 1")
-
-    # The search-status terms and the wait helper.
-    for term in ("[error]", "[no_results]", "[delay 1]"):
-        client.start_search(term)
-    started = client.start_search("[timeout]")
-    waited = client.wait_for_search(started.id, wait_timeout=120)
-    _expect(waited.is_complete, "[timeout] eventually completes")
-
-    # The iterator stops after a few pages and never asserts total.
-    seen = 0
-    for summary in client.iterate_searches(count=100):
-        _ = summary
-        seen += 1
-        if seen >= 2:
-            break
 
 
 if __name__ == "__main__":

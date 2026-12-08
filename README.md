@@ -12,7 +12,8 @@ need a reproducible environment.
 pip install alsoasked
 ```
 
-Needs Python 3.11 or later. Its one dependency is httpx2 2.x; httpx2 3.x means a new SDK major.
+Needs Python 3.11 or later. It depends on httpx2 2.x and, on Python 3.11, typing-extensions
+4.4 or later; httpx2 3.x means a new SDK major.
 
 Create a sandbox key at <https://alsoasked.com/developer/keys> (any plan) and set `ALSOASKED_API_KEY`.
 
@@ -168,7 +169,73 @@ with AlsoAskedClient.from_env(max_retries=0) as client:
 
 For your own retry loop, create the key once, outside the loop, with `client.new_idempotency_key()`, and pass
 `idempotency_key=` on every attempt with the same terms in the same order. A search exists under its key for
-24 hours. `retry_loop` and `queue_job` in `examples/` show the shape.
+24 hours. The `retry_loop` and `queue_job` examples show the shape:
+
+<!-- snippet: retry_loop -->
+```python
+"""A caller's own retry loop, with the key created once outside it."""
+
+import time
+
+import alsoasked
+from alsoasked import AlsoAskedClient
+
+terms = ["When to plant out broad beans?"]
+with AlsoAskedClient.from_env(max_retries=0) as client:
+    key = client.new_idempotency_key()
+    search = None
+    for attempt in range(3):
+        try:
+            search = client.perform_search(terms, idempotency_key=key)
+            break
+        except alsoasked.SearchOutcomeUnknownError:
+            if attempt == 2:
+                raise
+            print(f"Attempt {attempt + 1} had an unknown outcome; resending with the same key")
+            time.sleep(2**attempt)
+        except alsoasked.APIError as error:
+            if not error.retryable or attempt == 2:
+                raise
+            print(f"Attempt {attempt + 1} failed; retryable={error.retryable}")
+            time.sleep(2**attempt)
+    if search is not None:
+        print(f"Search {search.id}: {search.status}")
+```
+
+<!-- snippet: queue_job -->
+```python
+"""A Celery task that keeps the idempotency key with the job, so a redelivery is safe."""
+
+from alsoasked import AlsoAskedClient
+from celery import Celery  # pyright: ignore[reportMissingTypeStubs]
+
+app = Celery("searches", broker="redis://localhost:6379/0")
+
+
+def run_search(terms: list[str], idempotency_key: str) -> str:
+    """Run a stored search; Celery retries pass the same key."""
+    with AlsoAskedClient.from_env(max_retries=0) as client:
+        search = client.perform_search(terms, idempotency_key=idempotency_key)
+        return f"{search.id}: {search.status}"
+
+
+# Celery's decorator and Task attributes are untyped (CONTRACT.md, job libraries).
+run_search_task = app.task(name="run_search")(run_search)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+
+
+def enqueue(terms: list[str]) -> None:
+    """Create the key before queueing, then store it with the job."""
+    with AlsoAskedClient.from_env() as client:
+        key = client.new_idempotency_key()
+    run_search_task.apply_async(args=[terms, key])  # pyright: ignore[reportUnknownMemberType, reportCallIssue]
+
+
+if __name__ == "__main__":
+    # The example scenario answers this one direct call.
+    with AlsoAskedClient.from_env() as client:
+        key = client.new_idempotency_key()
+    print(run_search(["When to plant out broad beans?"], key))  # pyright: ignore[reportCallIssue]
+```
 
 ## Queue jobs
 
@@ -240,7 +307,8 @@ def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
 | Flask | `request.get_data()` | `MAX_CONTENT_LENGTH` is `None`, no limit. |
 | FastAPI | `await request.body()` | None by default; `max_body_size` on the app or route sets one. |
 
-The Flask and FastAPI handlers are in `examples/webhooks/`. Delivery facts:
+The [Flask](examples/webhooks/flask/flask_app.py) and
+[FastAPI](examples/webhooks/fastapi/fastapi_app.py) handlers are in `examples/webhooks/`. Delivery facts:
 
 - AlsoAsked waits 30 seconds in total for each delivery, so receive, verify and answer within that time. For very
   large searches, pass `notify_webhooks=False` and poll instead.
@@ -260,6 +328,29 @@ including retries and polls. A 429 is retried when its `Retry-After` is within `
 raises `RateLimitError` with `retry_after`. Pace yourself with `meta.rate_limit`. Serverless handlers set
 `max_retry_wait=0`, bound each call with `deadline`, and use `start_search` with a webhook rather than
 `perform_search`.
+
+<!-- snippet: rate_limits -->
+```python
+"""Let the client wait out a short 429, then pace from the response headers."""
+
+import alsoasked
+from alsoasked import AlsoAskedClient
+
+with AlsoAskedClient.from_env(max_retry_wait=60) as client:
+    try:
+        account = client.get_account()
+    except alsoasked.RateLimitError as error:
+        print(f"Rate limited; retry after {error.retry_after} seconds")
+        raise
+    if account.meta.rate_limit is not None:
+        rate = account.meta.rate_limit
+        print(f"{rate.remaining} of {rate.limit} requests left")
+    print(f"Credits: {account.credits}")
+```
+
+The `iterate_searches` helper paces a long walk with `meta.rate_limit`; see
+[examples/core/iterate_searches.py](examples/core/iterate_searches.py) and
+[examples/core/bulk_search.py](examples/core/bulk_search.py) for large bodies.
 
 ## Large bodies
 
@@ -282,6 +373,75 @@ The worst-case time to the last response headers under the defaults:
 Reading a large body adds time that only `deadline` (or an asyncio timeout) bounds in total. Pass `deadline=` in
 seconds on the sync client, or wrap an async call in `asyncio.timeout()`. Cancelling neither stops nor refunds a
 search.
+
+<!-- snippet: timeouts_and_cancellation -->
+```python
+"""Bound a call with a request timeout, and keep the generated key after a cancel."""
+
+import alsoasked
+from alsoasked import AlsoAskedClient
+
+# request_timeout 1 s against headers at 2 s would time out (production: the default).
+with AlsoAskedClient.from_env(request_timeout=1, max_retries=0) as client:
+    key = client.new_idempotency_key()
+    print("Created the key before the call")
+    search = client.perform_search(["When to plant out broad beans?"], idempotency_key=key)
+    print(f"Search {search.id}: {search.status}")
+    try:
+        client.perform_search(["When to plant out broad beans?"], idempotency_key=key, deadline=30)
+    except alsoasked.AlsoAskedError as error:
+        print(f"{type(error).__name__}")
+```
+
+<!-- snippet: serverless -->
+```python
+"""A Lambda-style handler: no retry wait, a deadline per call, and results by webhook."""
+
+import json
+
+import alsoasked
+from alsoasked import AlsoAskedClient
+
+
+def handler(event: dict[str, object], context: object) -> dict[str, object]:
+    """Start a search and let the webhook carry the result."""
+    _ = context
+    body = json.loads(str(event.get("body", "{}")))
+    terms_value: object = body.get("terms", ["When to plant out broad beans?"])
+    terms: list[str] = (
+        [str(item) for item in terms_value]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+        if isinstance(terms_value, list)
+        else [str(terms_value)]
+    )
+    with AlsoAskedClient.from_env(max_retry_wait=0) as client:
+        try:
+            search = client.start_search(terms, notify_webhooks=True, deadline=10)
+        except alsoasked.RateLimitError as error:
+            return {"statusCode": 429, "body": str(error.retry_after)}
+        except alsoasked.AlsoAskedError as error:
+            return {"statusCode": 500, "body": error.message}
+    return {"statusCode": 202, "body": search.id}
+
+
+if __name__ == "__main__":
+    print(handler({}, None))
+```
+
+The proxy CONNECT wire case passes: a CONNECT tunnel to a loopback HTTPS mock returns the response, and a
+proxy that refuses CONNECT raises `APIConnectionError`. `examples/core/custom_http_client.py` shows an
+injected client:
+
+<!-- snippet: custom_http_client -->
+```python
+"""Inject an httpx2 client; the SDK still sets the URL, timeouts and no redirects."""
+
+import httpx2
+from alsoasked import AlsoAskedClient
+
+with httpx2.Client() as http_client, AlsoAskedClient.from_env(http_client=http_client) as client:
+    account = client.get_account()
+    print(f"Credits: {account.credits}")
+```
 
 ## Network
 
@@ -307,8 +467,9 @@ release run compares the files on PyPI with the attested build.
 
 The 1.x SDK targets the AlsoAsked API v1.1; this file was last checked against the changelog on 2026-12-07.
 Dropping a Python version after its end of life is a minor release (Python 3.11 after 2027-10-31). httpx2 3.x
-means a new SDK major. Only the latest major gets fixes. Report security problems as
-[SECURITY.md](SECURITY.md) says.
+means a new SDK major. Only the latest major gets fixes. Semantic versioning applies from 1.0.0: a breaking change is a new major,
+and a deprecated name keeps working for one minor before removal, marked with a `DeprecationWarning`. Report
+security problems as [SECURITY.md](SECURITY.md) says.
 
 ## Links
 

@@ -7,9 +7,12 @@ Usage:
     uv run --locked python tools/lowest_direct.py
 """
 
+import datetime as dt
+import json
 import os
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 from typing import cast
 
@@ -32,6 +35,25 @@ def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str
     return subprocess.run(  # noqa: S603
         command, check=True, text=True, timeout=600, cwd=ROOT
     )
+
+
+def newest_release_inside_cooldown() -> str | None:
+    """Return the newest httpx2 release published less than seven days ago.
+
+    Returns:
+        The version, or ``None`` when no release is inside the window.
+    """
+    with urllib.request.urlopen("https://pypi.org/pypi/httpx2/json", timeout=30) as response:
+        payload = json.loads(response.read())
+    cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=7)
+    candidates = []
+    for version, files in payload["releases"].items():
+        if not files:
+            continue
+        uploaded = dt.datetime.fromisoformat(files[0]["upload_time_iso_8601"])
+        if uploaded > cutoff:
+            candidates.append((uploaded, version))
+    return max(candidates)[1] if candidates else None
 
 
 def run_probe(command: list[str], *, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -105,25 +127,32 @@ def main() -> int:
         (line for line in versions.stdout.splitlines() if line.startswith("httpx2==")), "httpx2"
     )
     sys.stdout.write(f"lowest-direct resolved {httpx}\n")
-    probe = run_probe(
-        [
-            "uv",
-            "pip",
-            "install",
-            "--python",
-            str(VENV / "bin" / "python"),
-            "--resolution",
-            "lowest-direct",
-            "--dry-run",
-            "httpx2==2.18.1",
-        ],
-        env=env,
-    )
-    if probe.returncode == 0:
-        sys.stdout.write("exclude-newer probe unexpectedly installed httpx2 2.18.1\n")
+    probe_version = newest_release_inside_cooldown()
+    if probe_version is None:
+        sys.stdout.write("exclude-newer probe skipped: no httpx2 release is inside the cooldown\n")
     else:
+        probe = run_probe(
+            [
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                str(VENV / "bin" / "python"),
+                "--resolution",
+                "lowest-direct",
+                "--dry-run",
+                f"httpx2=={probe_version}",
+            ],
+            env=env,
+        )
+        if probe.returncode == 0:
+            sys.stderr.write(
+                f"exclude-newer failed: uv installed httpx2 {probe_version} inside the cooldown\n"
+            )
+            return 1
         sys.stdout.write(
-            "exclude-newer held: uv pip install filtered httpx2 2.18.1 inside the 7-day cooldown\n"
+            f"exclude-newer held: uv pip install filtered httpx2 {probe_version} "
+            "inside the 7-day cooldown\n"
         )
     run(
         [str(VENV / "bin" / "python"), "-m", "pytest", "-q", "-p", "no:cacheprovider"],

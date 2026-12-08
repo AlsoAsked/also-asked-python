@@ -1324,6 +1324,7 @@ def _fill_placeholder(text: str, scenario: dict[str, Any]) -> str:
     values["call.performSearchWithKey"] = f'perform_search(terms, idempotency_key="{key}")'
     return MESSAGES.fill(text, values)
 
+
 def _parse_time(value: str) -> float:
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 

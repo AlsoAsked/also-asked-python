@@ -9,8 +9,6 @@ Usage:
     uv run --locked python release/sign_attestations.py dist/ --repository OWNER/REPO
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os
@@ -44,8 +42,12 @@ def github_oidc_token() -> str:
     return token
 
 
-def sign(directory: Path, *, repository: str, environment: str | None) -> int:
-    """Sign every wheel and sdist in directory; return the number signed."""
+def sign(directory: Path) -> int:
+    """Sign every wheel and sdist in directory; return the number signed.
+
+    Args:
+        directory: The directory holding the built distributions.
+    """
     files = sorted([*directory.glob("*.whl"), *directory.glob("*.tar.gz")])
     if not files:
         msg = f"{directory} holds no distributions"
@@ -63,7 +65,6 @@ def sign(directory: Path, *, repository: str, environment: str | None) -> int:
             output.write_text(attestation.model_dump_json(), encoding="utf-8")
             sys.stdout.write(f"signed {path.name}\n")
             count += 1
-    _ = (repository, environment)
     return count
 
 
@@ -71,10 +72,8 @@ def main(argv: list[str] | None = None) -> int:
     """Run the command line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--repository", default="AlsoAsked/also-asked-python")
-    parser.add_argument("--environment", default=None)
     args = parser.parse_args(argv)
-    count = sign(args.directory, repository=args.repository, environment=args.environment)
+    count = sign(args.directory)
     sys.stdout.write(f"{count} attestation(s) written\n")
     return 0
 
