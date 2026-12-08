@@ -29,7 +29,7 @@ from alsoasked._models import (
     SearchInputs,
     SearchPage,
 )
-from alsoasked._transport import Response
+from alsoasked._response import Response
 
 DECODE_ERRORS = (DecodeError, UnicodeDecodeError, json.JSONDecodeError)
 
