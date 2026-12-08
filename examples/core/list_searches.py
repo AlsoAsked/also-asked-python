@@ -1,5 +1,5 @@
 # snippet:start list_searches op.listSearches helper.SearchSummary.isDeleted
-"""List one page of search history, paced by the response's rate limit."""
+"""List one page of search history and read the rate limit from its response."""
 
 from alsoasked import AlsoAskedClient
 

@@ -1,5 +1,5 @@
 # snippet:start bulk_search op.performSearch helper.waitForSearch
-"""Perform about 1,000 terms in batches, paced by the rate-limit headers."""
+"""Perform about 1,000 terms in batches, and stop at the first rate limit."""
 
 import alsoasked
 from alsoasked import AlsoAskedClient
