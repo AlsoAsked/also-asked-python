@@ -6,7 +6,7 @@ Runs in the publish job, which has `id-token: write`. It uses the stable
 `<dist>.publish.attestation` next to each file; `uv publish` uploads those.
 
 Usage:
-    uv run --locked python release/sign_attestations.py dist/ --repository OWNER/REPO
+    uv run --locked python release/sign_attestations.py dist/
 """
 
 import argparse
