@@ -25,6 +25,7 @@ from conformance_support import runner
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+from contract_tag import contract_tag  # noqa: E402
 from merge_results import merge  # noqa: E402
 
 
@@ -39,7 +40,7 @@ def _contract_commit() -> str:
 
 
 def _contract_tag() -> str:
-    return _git_in_contract("describe", "--tags", "--exact-match")
+    return contract_tag()
 
 
 def expected_results() -> list[tuple[str, dict[str, Any], dict[str, Any] | None, str]]:
