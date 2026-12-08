@@ -5,6 +5,7 @@ This is the only module, apart from the clients that declare ``http_client``, al
 no httpx2 exception escapes the public API (plan sections 2.2, 2.3 and 3).
 """
 
+import dataclasses
 import datetime as dt
 import email.utils
 import ipaddress
@@ -33,9 +34,9 @@ from alsoasked._call import (
 from alsoasked._codec import DecodeError, decode_field_errors, decode_json_body
 from alsoasked._defaults import (
     BODY_INACTIVITY_LIMIT,
-    IDEMPOTENCY_KEY_RETENTION,
     POLL_GAPS,
     POLL_INTERVAL,
+    REQUEST_TIMEOUT_OTHER,
     SERVER_SYNCHRONOUS_WAIT,
     START_SEARCH_CONFLICT_BUDGET,
     defaults_dump,
@@ -47,7 +48,6 @@ from alsoasked._engine import (
     Sent,
     Sleep,
     Slept,
-    outcome_unknown_message,
 )
 from alsoasked._enums import Environment
 from alsoasked._errors import (
@@ -63,13 +63,13 @@ from alsoasked._errors import (
     MethodNotAllowedError,
     NotFoundError,
     RateLimitError,
-    SearchOutcomeUnknownError,
     ServerError,
     UnexpectedResponseError,
     UnknownEndpointError,
     ValidationError,
 )
-from alsoasked._messages import body_excerpt, call_perform_with_key, request_suffix
+from alsoasked._failures import outcome_unknown_error, unexpected_response_error
+from alsoasked._messages import RequestIdentity, body_excerpt, decode_failure_message
 from alsoasked._models import Coordinates, FieldError, RateLimit, ResponseMeta
 from alsoasked._version import __version__
 
@@ -639,6 +639,7 @@ class Transport:
         idempotency_key: str | None,
         search_state: _SearchState | None = None,
         search_id: str | None = None,
+        identity: RequestIdentity | None = None,
     ) -> NoReturn:
         """Classify a response and raise the contract's error, with the message suffix.
 
@@ -652,10 +653,14 @@ class Transport:
             idempotency_key: The idempotency key.
             search_state: The search state.
             search_id: The search id.
+            identity: The request the error belongs to; built from the other arguments when
+                omitted.
 
         Raises:
             error: When the operation raises ``error``.
         """
+        if identity is None:
+            identity = self._identity_for(response, method, path, request_ids, ray_ids)
         body_type, body = self._typed_body(response)
         status = response.status
         if 300 <= status < 400:
@@ -664,10 +669,11 @@ class Transport:
                 method=method,
                 path=path,
                 attempts=attempts,
-                request_ids=request_ids,
-                ray_ids=ray_ids,
+                request_ids=identity.request_ids,
+                ray_ids=identity.ray_ids,
                 idempotency_key=idempotency_key,
                 search_state=search_state,
+                identity=identity,
             )
         retry_after = parse_retry_after(response, now=self.clock.now())
         meta = self._decode_response(response, idempotency_key=idempotency_key)
@@ -680,8 +686,8 @@ class Transport:
                 idempotency_key=meta.idempotency_key,
                 replayed=meta.replayed,
             )
-            if not ray_ids:
-                ray_ids = [*ray_ids, cast("str", body["ray_id"])]
+            if not identity.ray_ids:
+                identity = dataclasses.replace(identity, ray_ids=(cast("str", body["ray_id"]),))
         retryable = status >= 500 and status not in {525, 526}
         cls: type[APIError]
         allow: str | None = None
@@ -729,24 +735,16 @@ class Transport:
                 message += " The response had no Retry-After; wait before retrying."
             else:
                 message += f" Retry after {math.ceil(retry_after)} seconds."
-        message += request_suffix(
-            request_ids,
-            ray_ids,
-            method=method,
-            path=path,
-            last_response_at=response.arrived_at,
-            last_attempt_at=None,
-        )
+        message += identity.suffix
         if search_state is not None:
             search_state.last_meta = meta
-            search_state.last_request_ids = tuple(request_ids)
-            search_state.last_ray_ids = tuple(ray_ids)
+            search_state.last_identity = identity
         error = cls(
             message,
             status_code=status,
             type=body_type,
-            request_ids=tuple(request_ids),
-            ray_ids=tuple(ray_ids),
+            request_ids=identity.request_ids,
+            ray_ids=identity.ray_ids,
             attempts=attempts,
             idempotency_key=idempotency_key,
             content_type=None if body_type is not None else self._content_type(response),
@@ -775,10 +773,11 @@ class Transport:
                     error,
                     method=method,
                     path=path,
-                    request_ids=request_ids,
-                    ray_ids=ray_ids,
+                    request_ids=identity.request_ids,
+                    ray_ids=identity.ray_ids,
                     response=response,
                     attempts=attempts,
+                    identity=identity,
                 )
         raise error
 
@@ -814,6 +813,64 @@ class Transport:
             return f"The AlsoAsked API returned {status} with an empty body."
         return f"The AlsoAsked API returned {status} with a {content_type} body."
 
+    @staticmethod
+    def _identity_for(
+        response: Response,
+        method: str,
+        path: str,
+        request_ids: Sequence[str],
+        ray_ids: Sequence[str],
+    ) -> RequestIdentity:
+        return RequestIdentity(
+            tuple(request_ids),
+            tuple(ray_ids),
+            method,
+            path,
+            last_response_at=response.arrived_at,
+        )
+
+    def _unexpected_error(
+        self,
+        response: Response,
+        *,
+        method: str,
+        path: str,
+        attempts: int,
+        request_ids: Sequence[str],
+        ray_ids: Sequence[str],
+        idempotency_key: str | None,
+        search_state: _SearchState | None = None,
+        cause: BaseException | None = None,
+        identity: RequestIdentity | None = None,
+    ) -> UnexpectedResponseError:
+        if identity is None:
+            identity = self._identity_for(response, method, path, request_ids, ray_ids)
+        if 300 <= response.status < 400:
+            location = response.header("Location")
+            message = f"The API redirected to {location}; redirects are never followed."
+            message += identity.suffix
+        else:
+            resend_key = (
+                (search_state.idempotency_key or "")
+                if search_state is not None and search_state.ambiguous
+                else None
+            )
+            message = decode_failure_message(response.status, identity, resend_key=resend_key)
+        return unexpected_response_error(
+            message,
+            status=response.status,
+            identity=identity,
+            meta=self._decode_response(response, idempotency_key=idempotency_key),
+            attempts=attempts,
+            key=idempotency_key,
+            content_type=self._content_type(response),
+            excerpt=self._body_excerpt(response.body),
+            location=response.header("Location"),
+            retry_after=parse_retry_after(response, now=self.clock.now()),
+            search_id=search_state.search_id if search_state else None,
+            cause=cause,
+        )
+
     def _raise_unexpected(
         self,
         response: Response,
@@ -826,52 +883,38 @@ class Transport:
         idempotency_key: str | None,
         search_state: _SearchState | None = None,
         cause: BaseException | None = None,
+        identity: RequestIdentity | None = None,
     ) -> NoReturn:
-        meta = self._decode_response(response, idempotency_key=idempotency_key)
-        retry_after = parse_retry_after(response, now=self.clock.now())
-        if 300 <= response.status < 400:
-            message = (
-                f"The API redirected to {response.header('Location')}; "
-                "redirects are never followed."
-            )
-        else:
-            message = (
-                f"The AlsoAsked API returned HTTP {response.status} with a body "
-                "that doesn't decode."
-            )
-            if search_state is not None and search_state.ambiguous:
-                message = (
-                    f"POST /search returned {response.status} with a body that doesn't decode, "
-                    "after an attempt whose outcome was unknown. The search may have been created "
-                    "and charged. To get it without paying twice, call "
-                )
-                message += call_perform_with_key(search_state.idempotency_key or "")
-        message += request_suffix(
-            request_ids,
-            ray_ids,
+        error = self._unexpected_error(
+            response,
             method=method,
             path=path,
-            last_response_at=response.arrived_at,
-            last_attempt_at=None,
-        )
-        raise UnexpectedResponseError(
-            message,
-            status_code=response.status,
-            request_ids=tuple(request_ids),
-            ray_ids=tuple(ray_ids),
             attempts=attempts,
+            request_ids=request_ids,
+            ray_ids=ray_ids,
             idempotency_key=idempotency_key,
-            content_type=self._content_type(response),
-            body_excerpt=self._body_excerpt(response.body),
-            location=response.header("Location"),
-            request_id=meta.request_id,
-            ray_id=meta.ray_id,
-            credits=meta.credits,
-            rate_limit=meta.rate_limit,
-            retry_after=retry_after,
-            search_id=search_state.search_id if search_state else None,
+            search_state=search_state,
             cause=cause,
+            identity=identity,
         )
+        if (
+            300 <= response.status < 400
+            and search_state is not None
+            and search_state.ambiguous
+            and idempotency_key is not None
+        ):
+            self._raise_outcome_unknown(
+                search_state,
+                error,
+                method=method,
+                path=path,
+                request_ids=request_ids,
+                ray_ids=ray_ids,
+                response=response,
+                attempts=attempts,
+                identity=identity,
+            )
+        raise error
 
     def _raise_outcome_unknown(
         self,
@@ -884,40 +927,28 @@ class Transport:
         ray_ids: Sequence[str],
         response: Response | None,
         attempts: int | None = None,
+        identity: RequestIdentity | None = None,
     ) -> NoReturn:
-        retry_before = state.first_sent_at + dt.timedelta(seconds=IDEMPOTENCY_KEY_RETENTION)
-        attempt_count = attempts if attempts is not None else max(1, len(request_ids))
-        message = outcome_unknown_message(
-            state=state,
-            attempt_number=attempt_count,
-            request_ids=tuple(request_ids),
-            ray_ids=tuple(ray_ids),
-            method=method,
-            path=path,
-            response=response,
-            last_attempt_at=state.first_sent_at.timestamp() if response is None else None,
-        )
-        meta = (
-            self._decode_response(response, idempotency_key=state.idempotency_key)
-            if response is not None
-            else None
-        )
-        raise SearchOutcomeUnknownError(
-            message,
-            idempotency_key=state.idempotency_key or "",
-            search_inputs=state.search_inputs,
-            first_sent_at=state.first_sent_at,
-            retry_before=retry_before,
-            attempts=attempt_count,
-            request_ids=tuple(request_ids),
-            ray_ids=tuple(ray_ids),
-            cause=last_error,
-            request_id=meta.request_id if meta else None,
-            ray_id=meta.ray_id if meta else None,
-            credits=meta.credits if meta else None,
-            rate_limit=meta.rate_limit if meta else None,
+        if identity is None:
+            identity = RequestIdentity(
+                tuple(request_ids),
+                tuple(ray_ids),
+                method,
+                path,
+                last_response_at=response.arrived_at if response is not None else None,
+                last_attempt_at=state.first_sent_at.timestamp() if response is None else None,
+            )
+        raise outcome_unknown_error(
+            state,
+            attempts=attempts if attempts is not None else max(1, len(request_ids)),
+            identity=identity,
+            meta=(
+                self._decode_response(response, idempotency_key=state.idempotency_key)
+                if response is not None
+                else None
+            ),
             retry_after=parse_retry_after(response, now=self.clock.now()) if response else None,
-            search_id=state.search_id,
+            cause=last_error,
         )
 
     # -- request loops --------------------------------------------------------
@@ -964,7 +995,7 @@ class Transport:
             poll=poll,
             body=body,
             idempotency_key=idempotency_key,
-            request_timeout=30.0 if request_timeout is None else request_timeout,
+            request_timeout=REQUEST_TIMEOUT_OTHER if request_timeout is None else request_timeout,
             timeout_is_default=self.config.request_timeout is None,
             max_retries=self.config.max_retries if max_retries is None else max_retries,
             max_retry_wait=self.config.max_retry_wait,
@@ -999,6 +1030,7 @@ class Transport:
                 idempotency_key=call.idempotency_key,
                 search_state=call.search_state,
                 search_id=call.search_id,
+                identity=call.identity(),
             ),
         )
 

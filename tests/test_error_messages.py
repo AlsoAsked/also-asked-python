@@ -1,0 +1,235 @@
+"""Error messages and classes that more than one code path raises, on the sync and async clients.
+
+They run a client against ``httpx2.MockTransport`` with a fake clock, so the request-ID sentence,
+the attempt count and the attempt times are exact.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from typing import TYPE_CHECKING, final
+
+import httpx2
+import pytest
+
+from alsoasked import (
+    AlsoAskedClient,
+    AsyncAlsoAskedClient,
+    Environment,
+    SearchDeletedError,
+    SearchOutcomeUnknownError,
+    SearchWaitTimeoutError,
+    UnexpectedResponseError,
+)
+from alsoasked._errors import APIConnectionError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from alsoasked._transport import Transport
+
+KEY = "aa-sandbox-" + "0" * 32
+START = 1_796_126_400.0
+RUNNING = {"id": "abc", "status": "running", "deleted": False}
+
+
+@final
+class Clock:
+    """A fake clock whose sleeps advance it."""
+
+    def __init__(self) -> None:
+        self.elapsed: float = 0.0
+
+    def now(self) -> float:
+        return START + self.elapsed
+
+    def monotonic(self) -> float:
+        return self.elapsed
+
+    def sleep(self, seconds: float) -> None:
+        self.elapsed += seconds
+
+    async def async_sleep(self, seconds: float) -> None:
+        self.sleep(seconds)
+
+
+def stamp(seconds: float) -> str:
+    return dt.datetime.fromtimestamp(START + seconds, tz=dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def prepare(transport: Transport, clock: Clock) -> None:
+    transport.clock.now = clock.now
+    transport.clock.monotonic = clock.monotonic
+    transport.clock.sleep = clock.sleep
+    transport.random = lambda: 0.0
+    transport._async_sleep_seam = clock.async_sleep
+
+
+def sync_client(
+    handler: Callable[[httpx2.Request], httpx2.Response], clock: Clock, *, max_retries: int = 2
+) -> AlsoAskedClient:
+    http = httpx2.Client(transport=httpx2.MockTransport(handler))
+    client = AlsoAskedClient(
+        KEY, environment=Environment.SANDBOX, http_client=http, max_retries=max_retries
+    )
+    prepare(client._transport, clock)
+    return client
+
+
+def async_client(
+    handler: Callable[[httpx2.Request], httpx2.Response], clock: Clock, *, max_retries: int = 2
+) -> AsyncAlsoAskedClient:
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    client = AsyncAlsoAskedClient(
+        KEY, environment=Environment.SANDBOX, http_client=http, max_retries=max_retries
+    )
+    prepare(client._transport, clock)
+    return client
+
+
+def reset_then(reply: httpx2.Response) -> Callable[[httpx2.Request], httpx2.Response]:
+    calls: list[int] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx2.ReadError("reset", request=request)
+        return reply
+
+    return handler
+
+
+FORMS: list[tuple[dict[str, str], str]] = [
+    ({"X-Request-Id": "req_1"}, " Request IDs: req_1."),
+    ({"CF-Ray": "8f1"}, " No request ID; Ray ID 8f1, last response at {at}, {line}."),
+    ({}, " No request ID; last response at {at}, {line}."),
+]
+
+
+def test_a_redirect_on_the_first_attempt_is_an_unexpected_response() -> None:
+    reply = httpx2.Response(302, headers={"Location": "https://elsewhere.invalid/"})
+    client = sync_client(lambda _request: reply, Clock())
+    with pytest.raises(UnexpectedResponseError) as caught:
+        client.start_search("beans")
+    assert "redirects are never followed" in str(caught.value)
+
+
+def test_a_redirect_after_a_reset_is_an_outcome_unknown_error() -> None:
+    reply = httpx2.Response(
+        302, headers={"Location": "https://elsewhere.invalid/", "X-Request-Id": "req_9"}
+    )
+    client = sync_client(reset_then(reply), Clock())
+    with pytest.raises(SearchOutcomeUnknownError) as caught:
+        client.start_search("beans")
+    assert caught.value.attempts == 2
+    assert "after 2 attempts" in str(caught.value)
+    assert str(caught.value).endswith("Request IDs: req_9.")
+    assert isinstance(caught.value.__cause__, UnexpectedResponseError)
+
+
+@pytest.mark.anyio
+async def test_the_async_client_prefers_outcome_unknown_after_a_reset_redirect() -> None:
+    reply = httpx2.Response(302, headers={"Location": "https://elsewhere.invalid/"})
+    client = async_client(reset_then(reply), Clock())
+    with pytest.raises(SearchOutcomeUnknownError):
+        await client.start_search("beans")
+
+
+def test_one_attempt_is_singular_and_the_last_attempt_time_is_the_last_attempt() -> None:
+    clock = Clock()
+
+    def reset(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadError("reset", request=request)
+
+    with pytest.raises(SearchOutcomeUnknownError) as once:
+        sync_client(reset, clock, max_retries=0).start_search("beans")
+    assert "after 1 attempt." in str(once.value)
+    assert "1 attempts" not in str(once.value)
+
+    clock = Clock()
+    with pytest.raises(SearchOutcomeUnknownError) as thrice:
+        sync_client(reset, clock).start_search("beans")
+    assert "after 3 attempts" in str(thrice.value)
+    assert clock.elapsed > 0
+    assert f"No response; last attempt sent at {stamp(clock.elapsed)}, POST /search." in str(
+        thrice.value
+    )
+
+
+@pytest.mark.parametrize(("headers", "form"), FORMS)
+def test_a_wait_timeout_carries_the_request_id_sentence(headers: dict[str, str], form: str) -> None:
+    clock = Clock()
+    client = sync_client(
+        lambda _request: httpx2.Response(200, json=RUNNING, headers=headers), clock
+    )
+    with pytest.raises(SearchWaitTimeoutError) as caught:
+        client.wait_for_search("abc", wait_timeout=1.0)
+    assert str(caught.value).endswith(form.format(at=stamp(0), line="GET /search/abc"))
+
+
+@pytest.mark.parametrize(("headers", "form"), FORMS)
+@pytest.mark.anyio
+async def test_the_async_wait_timeout_carries_the_request_id_sentence(
+    headers: dict[str, str], form: str
+) -> None:
+    clock = Clock()
+    client = async_client(
+        lambda _request: httpx2.Response(200, json=RUNNING, headers=headers), clock
+    )
+    with pytest.raises(SearchWaitTimeoutError) as caught:
+        await client.wait_for_search("abc", wait_timeout=1.0)
+    assert str(caught.value).endswith(form.format(at=stamp(0), line="GET /search/abc"))
+
+
+@pytest.mark.parametrize(("headers", "form"), FORMS)
+def test_a_wait_timeout_after_the_post_names_the_post(headers: dict[str, str], form: str) -> None:
+    clock = Clock()
+    client = sync_client(
+        lambda _request: httpx2.Response(200, json=RUNNING, headers=headers), clock
+    )
+    with pytest.raises(SearchWaitTimeoutError) as caught:
+        client.perform_search("beans", wait_timeout=1.0)
+    assert str(caught.value).endswith(form.format(at=stamp(0), line="POST /search"))
+
+
+def test_a_deleted_search_names_the_search_in_the_request_line() -> None:
+    clock = Clock()
+    deleted = {"id": "abc", "status": "success", "deleted": True}
+    client = sync_client(
+        lambda _request: httpx2.Response(200, json=deleted, headers={"CF-Ray": "8f1"}), clock
+    )
+    with pytest.raises(SearchDeletedError) as caught:
+        client.wait_for_search("abc")
+    assert str(caught.value).endswith(
+        f"No request ID; Ray ID 8f1, last response at {stamp(0)}, GET /search/abc."
+    )
+
+
+def test_a_body_that_does_not_decode_keeps_the_ray_id_form() -> None:
+    clock = Clock()
+    client = sync_client(
+        lambda _request: httpx2.Response(200, content=b"<html>", headers={"CF-Ray": "8f1"}), clock
+    )
+    with pytest.raises(UnexpectedResponseError) as caught:
+        client.get_search("abc")
+    assert str(caught.value).endswith(
+        f"No request ID; Ray ID 8f1, last response at {stamp(0)}, GET /search/abc."
+    )
+
+
+def test_a_request_with_no_response_ends_with_the_no_response_sentence() -> None:
+    clock = Clock()
+
+    def reset(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused", request=request)
+
+    with pytest.raises(APIConnectionError) as search:
+        _ = sync_client(reset, clock, max_retries=0).get_search("abc")
+    assert str(search.value).endswith(
+        f"No response; last attempt sent at {stamp(0)}, GET /search/abc."
+    )
+    with pytest.raises(APIConnectionError) as account:
+        _ = sync_client(reset, clock, max_retries=0).get_account()
+    assert str(account.value).endswith(
+        f"No response; last attempt sent at {stamp(0)}, GET /account."
+    )

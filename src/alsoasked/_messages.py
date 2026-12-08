@@ -2,8 +2,9 @@
 
 import datetime as dt
 from collections.abc import Sequence
+from dataclasses import dataclass
 
-from alsoasked._defaults import BODY_EXCERPT_LIMIT
+from alsoasked._defaults import BODY_EXCERPT_LIMIT, IDEMPOTENCY_KEY_RETENTION
 
 
 def rfc3339(moment: dt.datetime) -> str:
@@ -45,6 +46,15 @@ def body_excerpt(body: bytes) -> str:
     return body.decode("utf-8", errors="replace")[:BODY_EXCERPT_LIMIT]
 
 
+def _moment(timestamp: float | None) -> str:
+    when = (
+        dt.datetime.now(dt.UTC)
+        if timestamp is None
+        else dt.datetime.fromtimestamp(timestamp, tz=dt.UTC)
+    )
+    return rfc3339(when)
+
+
 def request_suffix(
     request_ids: Sequence[str],
     ray_ids: Sequence[str],
@@ -70,11 +80,171 @@ def request_suffix(
     if request_ids:
         return f" Request IDs: {', '.join(request_ids)}."
     if ray_ids:
-        ray = ray_ids[-1]
-        when = rfc3339(dt.datetime.fromtimestamp(last_response_at or 0.0, tz=dt.UTC))
-        return f" No request ID; Ray ID {ray}, last response at {when}, {method} {path}."
+        when = _moment(last_response_at if last_response_at is not None else last_attempt_at)
+        return f" No request ID; Ray ID {ray_ids[-1]}, last response at {when}, {method} {path}."
     if last_response_at is not None:
-        when = rfc3339(dt.datetime.fromtimestamp(last_response_at, tz=dt.UTC))
-        return f" No request ID; last response at {when}, {method} {path}."
-    when = rfc3339(dt.datetime.fromtimestamp(last_attempt_at or 0.0, tz=dt.UTC))
-    return f" No response; last attempt sent at {when}, {method} {path}."
+        return f" No request ID; last response at {_moment(last_response_at)}, {method} {path}."
+    return f" No response; last attempt sent at {_moment(last_attempt_at)}, {method} {path}."
+
+
+@dataclass(frozen=True, slots=True)
+class RequestIdentity:
+    """The request an error belongs to: the facts its request-ID sentence reports.
+
+    Attributes:
+        request_ids: Every request ID the request's attempts saw, in order.
+        ray_ids: Every Ray ID the request's attempts saw, in order.
+        method: The HTTP method.
+        path: The request path.
+        last_response_at: When the last response arrived, if any.
+        last_attempt_at: When the last attempt was sent, if any.
+    """
+
+    request_ids: tuple[str, ...]
+    ray_ids: tuple[str, ...]
+    method: str
+    path: str
+    last_response_at: float | None = None
+    last_attempt_at: float | None = None
+
+    @property
+    def suffix(self) -> str:
+        """The request-ID sentence, beginning with a space."""
+        return request_suffix(
+            self.request_ids,
+            self.ray_ids,
+            method=self.method,
+            path=self.path,
+            last_response_at=self.last_response_at,
+            last_attempt_at=self.last_attempt_at,
+        )
+
+
+def attempts_phrase(attempts: int) -> str:
+    """Return ``1 attempt`` or ``N attempts``.
+
+    Args:
+        attempts: The attempts sent.
+
+    Returns:
+        The phrase.
+    """
+    return f"{attempts} attempt" if attempts == 1 else f"{attempts} attempts"
+
+
+def outcome_unknown_message(
+    *,
+    key: str | None,
+    first_sent_at: dt.datetime,
+    conflict: bool,
+    attempts: int,
+    identity: RequestIdentity,
+) -> str:
+    """Build the outcome-unknown message with the safe-resend instruction.
+
+    Args:
+        key: The idempotency key to resend with.
+        first_sent_at: When the first attempt was sent.
+        conflict: Whether the 409 budget ended the call.
+        attempts: The attempts sent.
+        identity: The request the error belongs to.
+
+    Returns:
+        The message, ending with the request-ID sentence.
+    """
+    retry_before = first_sent_at + dt.timedelta(seconds=IDEMPOTENCY_KEY_RETENTION)
+    if conflict:
+        detail = (
+            ": another request is still using the idempotency key. The search may have been "
+            "created and charged. The key becomes usable again within 6 minutes."
+        )
+    else:
+        detail = ". The search may have been created and charged."
+    same_inputs = "with the same terms in the same order and the same options."
+    resend = (
+        f'perform_search(terms, idempotency_key="{key}") again before '
+        f"{rfc3339(retry_before)}, {same_inputs}"
+    )
+    return (
+        " ".join(
+            [
+                f"No usable response from POST /search after {attempts_phrase(attempts)}{detail}",
+                "To get the search without paying twice, call",
+                resend,
+            ]
+        )
+        + identity.suffix
+    )
+
+
+def wait_timeout_message(search_id: str, identity: RequestIdentity | None) -> str:
+    """Build the message of a wait that outlived its bound.
+
+    Args:
+        search_id: The search that is still running.
+        identity: The request the error belongs to, or ``None`` when no request was sent.
+
+    Returns:
+        The message.
+    """
+    still_running = f'Search {search_id} is still running. Call wait_for_search("{search_id}")'
+    return (
+        still_running
+        + " to keep waiting; don't perform it again."
+        + ("" if identity is None else identity.suffix)
+    )
+
+
+def deleted_message(search_id: str, identity: RequestIdentity, *, while_waiting: bool) -> str:
+    """Build the message of a search that is deleted.
+
+    Args:
+        search_id: The deleted search.
+        identity: The request the error belongs to.
+        while_waiting: Whether the search was deleted during a wait, not replayed deleted.
+
+    Returns:
+        The message.
+    """
+    if while_waiting:
+        text = (
+            f"Search {search_id} was deleted while waiting for it. "
+            "Perform a new search to get results."
+        )
+    else:
+        text = f"Search {search_id} was deleted. Perform a new search with a new idempotency_key."
+    return text + identity.suffix
+
+
+def decode_failure_message(
+    status: int, identity: RequestIdentity, *, resend_key: str | None = None
+) -> str:
+    """Build the message of a response whose body doesn't decode.
+
+    Args:
+        status: The HTTP status.
+        identity: The request the error belongs to.
+        resend_key: The idempotency key of a POST whose earlier attempt had an unknown outcome;
+            ``None`` for any other response.
+
+    Returns:
+        The message.
+    """
+    if resend_key is not None:
+        lead = f"POST /search returned {status} with a body that doesn't decode,"
+        return (
+            " ".join(
+                [
+                    lead,
+                    "after an attempt whose outcome was unknown.",
+                    "The search may have been created and charged.",
+                    "To get it without paying twice, call",
+                    call_perform_with_key(resend_key),
+                ]
+            )
+            + identity.suffix
+        )
+    return (
+        f"The AlsoAsked API returned HTTP {status} with a body that doesn't decode."
+        + identity.suffix
+    )

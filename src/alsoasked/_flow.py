@@ -1,0 +1,403 @@
+"""The client steps the sync and asyncio clients share: building bodies and reading responses.
+
+Nothing here performs I/O, so the two clients differ only in how they send and sleep.
+"""
+
+import dataclasses
+import json
+from collections.abc import Callable
+from typing import Literal, overload
+
+from alsoasked._call import _Deadline, _SearchState  # pyright: ignore[reportPrivateUsage]
+from alsoasked._codec import (
+    DecodeError,
+    decode_account,
+    decode_json_body,
+    decode_page,
+    decode_search,
+)
+from alsoasked._defaults import ASYNC_FIRST_MARGIN, SERVER_SYNCHRONOUS_WAIT
+from alsoasked._errors import InvalidArgumentError, SearchWaitTimeoutError, UnexpectedResponseError
+from alsoasked._failures import deleted_error, unexpected_response_error, wait_timeout_error
+from alsoasked._locales import Language, Region
+from alsoasked._messages import RequestIdentity, body_excerpt, decode_failure_message
+from alsoasked._models import (
+    Account,
+    Coordinates,
+    ResponseMeta,
+    Search,
+    SearchInputs,
+    SearchPage,
+)
+from alsoasked._transport import Response
+
+DECODE_ERRORS = (DecodeError, UnicodeDecodeError, json.JSONDecodeError)
+
+
+def response_json(response: Response) -> object:
+    """Decode a response body as JSON.
+
+    Args:
+        response: The response.
+
+    Returns:
+        The decoded value.
+    """
+    return decode_json_body(response.body)
+
+
+def response_identity(response: Response, method: str, path: str) -> RequestIdentity:
+    """Identify the request a received response answered.
+
+    Args:
+        response: The response, with the IDs of its call's attempts.
+        method: The HTTP method.
+        path: The request path without its query.
+
+    Returns:
+        The identity for the request-ID sentence.
+    """
+    return RequestIdentity(
+        response.request_ids,
+        response.ray_ids,
+        method,
+        path,
+        last_response_at=response.arrived_at,
+    )
+
+
+def unexpected_decode(
+    response: Response,
+    meta: ResponseMeta,
+    *,
+    method: str,
+    path: str,
+    cause: BaseException,
+    key: str | None = None,
+    resend_key: str | None = None,
+) -> UnexpectedResponseError:
+    """Build the error for a 2xx body that doesn't decode.
+
+    Args:
+        response: The response.
+        meta: The response's metadata.
+        method: The HTTP method.
+        path: The request path without its query.
+        cause: The decoding error.
+        key: The idempotency key of the call, if any.
+        resend_key: The key of a POST whose earlier attempt had an unknown outcome, if so.
+
+    Returns:
+        The error.
+    """
+    identity = response_identity(response, method, path)
+    return unexpected_response_error(
+        decode_failure_message(response.status, identity, resend_key=resend_key),
+        status=response.status,
+        identity=identity,
+        meta=meta,
+        attempts=response.attempts,
+        key=key,
+        content_type=response.header("Content-Type"),
+        excerpt=body_excerpt(response.body),
+        cause=cause,
+    )
+
+
+@overload
+def decode_or_unexpected(
+    response: Response, meta: ResponseMeta, kind: Literal["account"], *, method: str, path: str
+) -> Account: ...
+@overload
+def decode_or_unexpected(
+    response: Response, meta: ResponseMeta, kind: Literal["page"], *, method: str, path: str
+) -> SearchPage: ...
+@overload
+def decode_or_unexpected(
+    response: Response, meta: ResponseMeta, kind: Literal["search"], *, method: str, path: str
+) -> Search: ...
+def decode_or_unexpected(
+    response: Response, meta: ResponseMeta, kind: str, *, method: str, path: str
+) -> Account | SearchPage | Search:
+    """Decode a successful body, turning any malformed 2xx into ``UnexpectedResponseError``.
+
+    Args:
+        response: The response.
+        meta: The response's metadata.
+        kind: ``account``, ``page`` or ``search``.
+        method: The HTTP method.
+        path: The request path without its query.
+
+    Returns:
+        The decoded model.
+
+    Raises:
+        UnexpectedResponseError: If the body doesn't decode.
+    """  # noqa: DOC503 - ``unexpected_decode`` builds the error
+    try:
+        wire = response_json(response)
+        if kind == "account":
+            return decode_account(wire, meta=meta)
+        if kind == "page":
+            return decode_page(wire, meta=meta)
+        return decode_search(wire, meta=meta)
+    except DECODE_ERRORS as exc:
+        raise unexpected_decode(response, meta, method=method, path=path, cause=exc) from exc
+
+
+def search_meta(meta: ResponseMeta, key: str, response: Response) -> ResponseMeta:
+    """Return the metadata of a search call, with the key and the replay flag.
+
+    Args:
+        meta: The response's metadata.
+        key: The idempotency key.
+        response: The response.
+
+    Returns:
+        The metadata.
+    """
+    return ResponseMeta(
+        request_id=meta.request_id,
+        ray_id=meta.ray_id,
+        credits=meta.credits,
+        rate_limit=meta.rate_limit,
+        idempotency_key=key,
+        replayed=response.header("Idempotent-Replayed") == "true",
+    )
+
+
+def started_search(
+    response: Response,
+    meta: ResponseMeta,
+    state: _SearchState,
+    key: str,
+    *,
+    wait: bool,
+) -> tuple[Search, bool]:
+    """Read the response of ``POST /search`` and update the search state.
+
+    Args:
+        response: The response.
+        meta: The response's metadata.
+        state: The search state.
+        key: The idempotency key the POST sent.
+        wait: Whether the caller waits for the search to complete.
+
+    Returns:
+        The search, and whether the call is finished (so no wait follows).
+
+    Raises:
+        UnexpectedResponseError: If the body doesn't decode.
+        SearchDeletedError: If the search was replayed deleted and the caller waits.
+    """  # noqa: DOC503 - the error builders build the errors
+    try:
+        search = decode_search(response_json(response), meta=search_meta(meta, key, response))
+    except DECODE_ERRORS as exc:
+        raise unexpected_decode(
+            response,
+            meta,
+            method="POST",
+            path="/search",
+            cause=exc,
+            key=key,
+            resend_key=key if state.ambiguous else None,
+        ) from exc
+    if search.is_deleted:
+        if not wait:
+            return search, True
+        raise deleted_error(
+            search.id,
+            key=key,
+            identity=response_identity(response, "POST", "/search"),
+            meta=meta,
+            while_waiting=False,
+        )
+    state.search_id = search.id
+    state.last_search = search
+    state.replayed = search.meta.replayed if search.meta is not None else False
+    return search, not wait or search.is_complete
+
+
+def polled_search(
+    response: Response, meta: ResponseMeta, state: _SearchState, search_id: str
+) -> Search | None:
+    """Read a poll's response and update the search state.
+
+    Args:
+        response: The poll's response.
+        meta: The response's metadata.
+        state: The search state.
+        search_id: The search being waited on.
+
+    Returns:
+        The complete search, or ``None`` while it is still running.
+
+    Raises:
+        SearchDeletedError: If the search was deleted.
+    """  # noqa: DOC503 - ``deleted_error`` builds the error
+    path = f"/search/{search_id}"
+    search = decode_or_unexpected(response, meta, "search", method="GET", path=path)
+    state.last_search = search
+    state.last_meta = meta
+    key = state.idempotency_key or None
+    if search.is_deleted:
+        raise deleted_error(
+            search.id,
+            key=key,
+            identity=response_identity(response, "GET", path),
+            meta=meta,
+            while_waiting=True,
+        )
+    if not search.is_complete:
+        return None
+    completed = dataclasses.replace(
+        search, meta=search_meta(meta, key, response) if key is not None else meta
+    )
+    if state.replayed and completed.meta is not None:
+        completed = dataclasses.replace(
+            completed, meta=dataclasses.replace(completed.meta, replayed=True)
+        )
+    return completed
+
+
+def wait_timed_out(state: _SearchState, search_id: str) -> SearchWaitTimeoutError:
+    """Build the error for a wait that outlived its bound.
+
+    Args:
+        state: The search state, holding the last request the call sent.
+        search_id: The search that is still running.
+
+    Returns:
+        The error.
+    """
+    return wait_timeout_error(
+        search_id,
+        key=state.idempotency_key or None,
+        last_search=state.last_search,
+        identity=state.last_identity,
+        meta=state.last_meta,
+    )
+
+
+def check_depth(depth: int | None) -> None:
+    """Reject a depth that isn't an integer.
+
+    Args:
+        depth: The depth, if any.
+
+    Raises:
+        InvalidArgumentError: If it isn't an integer.
+    """
+    if depth is not None and (isinstance(depth, bool) or not isinstance(depth, int)):  # pyright: ignore[reportUnnecessaryIsInstance]
+        msg = "depth must be an integer from 1 to 3."
+        raise InvalidArgumentError("depth", msg)
+
+
+def check_page_count(page: int | None, count: int | None) -> None:
+    """Reject a page or count that isn't an integer.
+
+    Args:
+        page: The page, if any.
+        count: The count, if any.
+
+    Raises:
+        InvalidArgumentError: If either isn't an integer.
+    """
+    if page is not None and (
+        isinstance(page, bool) or not isinstance(page, int)  # pyright: ignore[reportUnnecessaryIsInstance]
+    ):
+        msg = "page must be an integer."
+        raise InvalidArgumentError("page", msg)
+    if count is not None and (
+        isinstance(count, bool) or not isinstance(count, int)  # pyright: ignore[reportUnnecessaryIsInstance]
+    ):
+        msg = "count must be an integer."
+        raise InvalidArgumentError("count", msg)
+
+
+def async_decider(deadline: _Deadline, wait_deadline: _Deadline) -> Callable[[float], bool]:
+    """Return the function that decides whether a POST asks for an asynchronous search.
+
+    Args:
+        deadline: The call's overall bound.
+        wait_deadline: The wait-timeout bound.
+
+    Returns:
+        The decider, given the attempt's effective timeout.
+    """
+
+    def decide(effective_timeout: float) -> bool:
+        remaining = [effective_timeout, wait_deadline.remaining(), deadline.remaining()]
+        return any(
+            value is not None and value < SERVER_SYNCHRONOUS_WAIT + ASYNC_FIRST_MARGIN
+            for value in remaining
+        )
+
+    return decide
+
+
+def bounded_sleep(gap: float, deadline: _Deadline, wait_deadline: _Deadline) -> float:
+    """Shorten a poll gap to the time left before a bound.
+
+    Args:
+        gap: The poll gap.
+        deadline: The call's overall bound.
+        wait_deadline: The wait-timeout bound.
+
+    Returns:
+        The gap, or the shortest remaining time.
+    """
+    remaining = [
+        value for value in (deadline.remaining(), wait_deadline.remaining()) if value is not None
+    ]
+    return min(gap, *remaining) if remaining else gap
+
+
+def search_body(
+    terms: tuple[str, ...],
+    *,
+    language: Language | str | None,
+    region: Region | str | None,
+    depth: int | None,
+    fresh: bool | None,
+    notify_webhooks: bool | None,
+    coordinates: Coordinates | None,
+) -> tuple[dict[str, object], SearchInputs]:
+    """Build the ``POST /search`` body and the inputs as sent.
+
+    Args:
+        terms: The validated terms.
+        language: The language, if any.
+        region: The region, if any.
+        depth: The depth, if any.
+        fresh: Whether to skip the cache, if set.
+        notify_webhooks: Whether to notify webhooks, if set.
+        coordinates: The coordinates, if any.
+
+    Returns:
+        The JSON body and the ``SearchInputs``.
+    """
+    body: dict[str, object] = {"terms": list(terms)}
+    if language is not None:
+        body["language"] = str(language)
+    if region is not None:
+        body["region"] = str(region)
+    if depth is not None:
+        body["depth"] = depth
+    if fresh is not None:
+        body["fresh"] = fresh
+    if notify_webhooks is not None:
+        body["notify_webhooks"] = notify_webhooks
+    if coordinates is not None:
+        body["latitude"] = coordinates.latitude
+        body["longitude"] = coordinates.longitude
+    inputs = SearchInputs(
+        terms=terms,
+        language=None if language is None else str(language),
+        region=None if region is None else str(region),
+        depth=depth,
+        fresh=fresh,
+        notify_webhooks=notify_webhooks,
+        coordinates=coordinates,
+    )
+    return body, inputs
