@@ -59,7 +59,7 @@ All notable changes to this project are documented in this file. The format is b
   being handed to the JSON decoder as compressed bytes.
 - The sandbox smoke job and the newest-runtime socket pass now use the Python their jobs
   installed; the smoke suite's `[rate_limit]` case accepts the 2-or-3 requests the sandbox's
-  one-second Retry-After rounding can produce.
+  one-second Retry-After rounding can produce, and `[timeout]` waits past the sandbox's 120 s.
 - Release signing no longer receives the removed `--repository`/`--environment` flags, the release
   verify job installs runtime dependencies before the memory probe, and API-break can read the
   built wheel. CI now runs only the in-process results pass on the floor runtime and merges the
