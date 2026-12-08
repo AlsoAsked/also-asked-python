@@ -253,9 +253,9 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
             actual = headers.get(name.lower())
             if name == "X-Api-Key":
                 value = _api_key(self.scenario)
-            if name == "Idempotency-Key" and isinstance(value, str):
+            if name == "Idempotency-Key" and isinstance(value, str) and value.startswith("$"):
                 if actual is None or re.fullmatch(r"[0-9a-f-]{36}", actual) is None:
-                    problems.append(f"header {name} {actual!r} != {value!r}")
+                    problems.append(f"header {name} {actual!r} is no UUID")
                 continue
             if isinstance(value, dict) and "$ref" in value:
                 continue
@@ -280,6 +280,17 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         for name in expected.get("headers", {}).get("forbidden", []):
             if name.lower() in headers:
                 problems.append(f"forbidden header {name}")
+        for name in expected.get("headers", {}).get("exactlyOnce", []):
+            count = len(request.headers.get_list(name))
+            if count != 1:
+                problems.append(f"header {name} was sent {count} times, expected exactly once")
+        key = headers.get("idempotency-key")
+        exchange["key"] = key
+        same = expected.get("sameIdempotencyKeyAs")
+        if same is not None:
+            earlier = next((item for item in self.exchanges if item["id"] == same), None)
+            if earlier is None or earlier.get("key") != key:
+                problems.append(f"Idempotency-Key differs from exchange {same}'s")
         exchange.setdefault("failures", []).extend(problems)
         reply = exchange["reply"]
         fault = reply.get("fault")
@@ -932,7 +943,7 @@ def _build_client(
         async def virtual_sleep(seconds: float) -> None:
             clock.sleep(seconds)
 
-        client._transport._async_sleep_seam = virtual_sleep  # noqa: SLF001
+        client._transport._async_sleep_seam = virtual_sleep
     keys = scenario.get("keys")
     client._transport.key_factory = KeySeam(keys)
     if "bodyInactivityLimit" in seam:
@@ -987,6 +998,17 @@ class KeySeam:
         return []
 
 
+def distinct_key_failures(scenario: dict[str, Any], inprocess: Any) -> list[str]:
+    """Return the failure for exchanges that must carry different Idempotency-Key values."""
+    names = scenario.get("expect", {}).get("distinctIdempotencyKeys", [])
+    if not names or inprocess is None:
+        return []
+    keys = [item.get("key") for item in inprocess.exchanges if item["id"] in names]
+    if len(keys) != len(set(keys)):
+        return [f"Idempotency-Key values of {', '.join(names)} must all differ"]
+    return []
+
+
 def real_time_failures(expected: dict[str, Any], seconds: float) -> list[str]:
     """Return the failure for a wire-only call that outlived ``expect.realTime.max``."""
     ceiling = expected.get("realTime", {}).get("max")
@@ -1015,7 +1037,7 @@ def _run_construct(
     failures: list[str] = []
     try:
         client, _ = _build_client(scenario, clock, transport)
-    except BaseException as error:  # noqa: BLE001
+    except BaseException as error:
         if "error" not in expected:
             return [f"unexpected construction error {error}"]
         actual = _normalise_error(error)
@@ -1031,11 +1053,11 @@ def _run_construct(
             forms = [str(error), repr(error)]
             try:
                 forms.append(__import__("traceback").format_exception(error))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 failures.append(f"construct secret forms failed: {exc}")
             try:
                 forms.append(repr(__import__("pickle").loads(__import__("pickle").dumps(error))))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 failures.append(f"pickle form failed: {exc}")
             if secret and any(secret in str(form) for form in forms):
                 failures.append("API key appears in construction error")
@@ -1050,7 +1072,7 @@ def _run_construct(
     failures = _missing(value, expected["value"], "construct")
     if expected.get("secretsAbsent"):
         secret = _api_key(scenario)
-        forms = [repr(client), repr(client._transport)]  # noqa: SLF001
+        forms = [repr(client), repr(client._transport)]
         if secret and any(secret in form for form in forms):
             failures.append("API key appears in client")
     client.close()
@@ -1111,8 +1133,8 @@ def run_scenario(
     own_http = socket_pass and "realTime" in expected
     if socket_pass and http_client is not None and not own_http:
         client, inprocess = _build_client(scenario, clock, transport, async_client=False)
-        client._http = http_client  # noqa: SLF001
-        client._owns_http = False  # noqa: SLF001
+        client._http = http_client
+        client._owns_http = False
     else:
         client, inprocess = _build_client(
             scenario, clock, transport, async_client=False, own_http=own_http
@@ -1147,7 +1169,7 @@ def run_scenario(
             threads = []
             for call in calls:
                 thread = threading.Thread(
-                    target=lambda call=call: results.setdefault(
+                    target=lambda call=call, results=results: results.setdefault(
                         call["id"], _invoke(call, client, steps)
                     )
                 )
@@ -1164,6 +1186,7 @@ def run_scenario(
     failures: list[str] = list(construct_failures)
     failures.extend(key_failures(client))
     failures.extend(real_time_failures(expected, time.monotonic() - real_started))
+    failures.extend(distinct_key_failures(scenario, inprocess))
     for step_id, outcome in expected.get("steps", {}).items():
         actual = steps.get(step_id)
         failures.extend(_check_outcome(step_id, actual, outcome, scenario))
@@ -1206,7 +1229,7 @@ async def _invoke_async(call: dict[str, Any], client: Any, steps: dict[str, Any]
         return None
     try:
         return await _call_async(client, call["call"], call.get("args", {}), steps)
-    except BaseException as error:  # noqa: BLE001 - outcomes include errors
+    except BaseException as error:
         return error
 
 
@@ -1215,7 +1238,7 @@ def _invoke(call: dict[str, Any], client: Any, steps: dict[str, Any]) -> Any:
         return None
     try:
         return _call(client, call["call"], call.get("args", {}), steps)
-    except BaseException as error:  # noqa: BLE001 - outcomes include errors
+    except BaseException as error:
         return error
 
 
@@ -1275,7 +1298,7 @@ def _check_outcome(
             forms = [str(actual), repr(actual)]
             try:
                 forms.append(__import__("traceback").format_exception(actual))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 failures.append(f"{step_id}: secret forms failed: {exc}")
             try:
                 forms.append(repr(__import__("pickle").loads(__import__("pickle").dumps(actual))))
@@ -1492,8 +1515,8 @@ def run_async_scenario(
             async_client=True,
         )
         if http_client is not None:
-            client._http = http_client  # noqa: SLF001
-            client._owns_http = False  # noqa: SLF001
+            client._http = http_client
+            client._owns_http = False
         steps: dict[str, Any] = {}
         started_at = clock.mono
         real_started = time.monotonic()
@@ -1521,6 +1544,7 @@ def run_async_scenario(
         failures: list[str] = list(construct_failures)
         failures.extend(key_failures(client))
         failures.extend(real_time_failures(expected, time.monotonic() - real_started))
+        failures.extend(distinct_key_failures(scenario, inprocess))
         for step_id, outcome in expected.get("steps", {}).items():
             actual = steps.get(step_id)
             failures.extend(_check_outcome(step_id, actual, outcome, scenario))
