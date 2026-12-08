@@ -121,6 +121,9 @@ jobs:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
         run: mise install --locked
       # END template: install-tools
+      - name: Leave brotli out of the free-threaded cells
+        if: ${{ endsWith(matrix.python, 't') }}
+        run: echo "UV_NO_GROUP=brotli" >> "$GITHUB_ENV"
       - name: Test
         env:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-01T00:27:03.826014406Z"
+exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -28,6 +28,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+brotli = [{ name = "brotli", specifier = "==1.2.1" }]
 dev = [
     { name = "anyio", specifier = "==4.16.0" },
     { name = "basedpyright", specifier = "==1.40.2" },
