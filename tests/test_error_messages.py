@@ -16,6 +16,7 @@ from alsoasked import (
     AlsoAskedClient,
     AsyncAlsoAskedClient,
     Environment,
+    RateLimitError,
     SearchDeletedError,
     SearchOutcomeUnknownError,
     SearchWaitTimeoutError,
@@ -233,3 +234,21 @@ def test_a_request_with_no_response_ends_with_the_no_response_sentence() -> None
     assert str(account.value).endswith(
         f"No response; last attempt sent at {stamp(0)}, GET /account."
     )
+
+
+def test_start_search_429_sleeps_are_not_cut_by_the_409_budget() -> None:
+    clock = Clock()
+    requests: list[int] = []
+
+    def limited(_request: httpx2.Request) -> httpx2.Response:
+        requests.append(1)
+        return httpx2.Response(
+            429,
+            json={"status": "rate_limit_exceeded", "message": "slow down"},
+            headers={"Retry-After": "10"},
+        )
+
+    with pytest.raises(RateLimitError):
+        sync_client(limited, clock).start_search("beans")
+    assert len(requests) == 3
+    assert clock.elapsed > 15
