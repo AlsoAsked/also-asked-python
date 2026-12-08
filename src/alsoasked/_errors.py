@@ -496,6 +496,14 @@ class RateLimitError(APIError):
         super().__init__(message, **kwargs)  # pyright: ignore[reportArgumentType]
         self._page = page
 
+    def _set_resume_page(self, page: int) -> None:
+        """Record the page to resume ``iterate_searches`` from.
+
+        Args:
+            page: The page that was rate limited.
+        """
+        self._page = page
+
     @property
     def page(self) -> int | None:
         """The page to resume ``iterate_searches`` from, or ``None`` outside it."""

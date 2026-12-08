@@ -375,7 +375,9 @@ class AlsoAskedClient:
         while True:
             try:
                 result = self.list_searches(page=current, count=count, deadline=deadline)
-            except RateLimitError:
+            except RateLimitError as error:
+                if error.page is None:
+                    error._set_resume_page(current)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
                 raise
             for item in result.results:
                 if item.id not in seen:

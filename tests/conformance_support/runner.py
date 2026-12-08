@@ -37,6 +37,10 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFORMANCE = ROOT / "conformance"
 MANIFEST = json.loads((CONFORMANCE / "scenarios/manifest.json").read_text(encoding="utf-8"))
 DEFAULT_CLOCK_START = 1796126400.0
+sys.path.insert(0, str(CONFORMANCE))
+from tools.messages import Messages  # noqa: E402
+
+MESSAGES = Messages("python")
 
 
 def load_scenario(scenario_id: str, case: str | None = None) -> dict[str, Any]:
@@ -1296,36 +1300,29 @@ def _check_outcome(
 
 
 def _fill_placeholder(text: str, scenario: dict[str, Any]) -> str:
-    if text == "{arg.searchId}":
-        return "search_id"
-    if text == "{input.coordinates}":
-        return "coordinates"
-    if text == "{op.performSearch}":
-        return "perform_search"
-    if text == "{helper.waitForSearch}":
-        return "wait_for_search"
-    if text == "{input.terms}":
-        return "terms"
-    if text == "{input.idempotencyKey}":
-        return "idempotency_key"
-    if text == "{call.waitForSearch}":
-        return 'wait_for_search("9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba")'
-    if text == "{call.performSearchWithKey}":
-        key = "00000000-0000-4000-8000-000000000001"
-        for exchange in scenario.get("exchanges", []):
-            required = exchange.get("request", {}).get("headers", {}).get("required", {})
-            candidate = required.get("Idempotency-Key")
-            if isinstance(candidate, str) and re.fullmatch(r"[0-9a-f-]{36}", candidate):
-                key = candidate
-                break
-        for step in scenario.get("steps", []):
-            candidate = step.get("args", {}).get("idempotencyKey")
-            if isinstance(candidate, str):
-                key = candidate
-                break
-        return f'perform_search(terms, idempotency_key="{key}")'
-    return text
-
+    values: dict[str, Any] = {
+        "arg.searchId": "search_id",
+        "input.coordinates": "coordinates",
+        "op.performSearch": "perform_search",
+        "helper.waitForSearch": "wait_for_search",
+        "input.terms": "terms",
+        "input.idempotencyKey": "idempotency_key",
+        "call.waitForSearch": 'wait_for_search("9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba")',
+    }
+    key = "00000000-0000-4000-8000-000000000001"
+    for exchange in scenario.get("exchanges", []):
+        required = exchange.get("request", {}).get("headers", {}).get("required", {})
+        candidate = required.get("Idempotency-Key")
+        if isinstance(candidate, str) and re.fullmatch(r"[0-9a-f-]{36}", candidate):
+            key = candidate
+            break
+    for step in scenario.get("steps", []):
+        candidate = step.get("args", {}).get("idempotencyKey")
+        if isinstance(candidate, str):
+            key = candidate
+            break
+    values["call.performSearchWithKey"] = f'perform_search(terms, idempotency_key="{key}")'
+    return MESSAGES.fill(text, values)
 
 def _parse_time(value: str) -> float:
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()

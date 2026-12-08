@@ -1,6 +1,7 @@
 """The asyncio client (plan sections 2.1 to 2.10). asyncio only in v1; trio isn't supported."""
 
 import datetime as dt
+import json
 import types
 from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Self, cast, final
@@ -15,10 +16,11 @@ from alsoasked._client import (
     _json,  # pyright: ignore[reportPrivateUsage]
     _search_body,  # pyright: ignore[reportPrivateUsage]
     _search_meta,  # pyright: ignore[reportPrivateUsage]
+    _unexpected_decode,  # pyright: ignore[reportPrivateUsage]
     _wait_timeout,  # pyright: ignore[reportPrivateUsage]
     _with_search_meta,  # pyright: ignore[reportPrivateUsage]
 )
-from alsoasked._codec import decode_search
+from alsoasked._codec import DecodeError, decode_search
 from alsoasked._enums import Environment
 from alsoasked._errors import (
     RateLimitError,
@@ -370,7 +372,9 @@ class AsyncAlsoAskedClient:
         while True:
             try:
                 result = await self.list_searches(page=current, count=count)
-            except RateLimitError:
+            except RateLimitError as error:
+                if error.page is None:
+                    error._set_resume_page(current)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
                 raise
             for item in result.results:
                 if item.id not in seen:
