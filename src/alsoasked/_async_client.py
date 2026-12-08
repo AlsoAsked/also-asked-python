@@ -282,6 +282,9 @@ class AsyncAlsoAskedClient:
     async def get_account(self) -> Account:
         """Get the account the API key belongs to, with its credits.
 
+        Under the defaults it can block for about 2.5 minutes before its last response
+        headers; bound it with ``asyncio.timeout``.
+
         Returns:
             The account, with the response's ``meta``.
 
@@ -303,6 +306,9 @@ class AsyncAlsoAskedClient:
 
         Only the inputs you set are sent. Its ``meta.rate_limit`` shows the budget left; for every
         page, use ``iterate_searches``, which doesn't pace itself.
+
+        Under the defaults it can block for about 2.5 minutes before its last response
+        headers; bound it with ``asyncio.timeout``.
 
         Args:
             page: The page number. The server's default is 1.
@@ -375,6 +381,9 @@ class AsyncAlsoAskedClient:
 
         A search that isn't in the search history raises ``NotFoundError``.
 
+        Under the defaults it can block for about 2.5 minutes before its last response
+        headers; bound it with ``asyncio.timeout``.
+
         Args:
             search_id: The search ID, ASCII letters and digits.
 
@@ -392,6 +401,9 @@ class AsyncAlsoAskedClient:
 
     async def delete_search(self, search_id: str) -> ResponseMeta:
         """Delete a search from the search history.
+
+        Under the defaults it can block for about 2.5 minutes before its last response
+        headers; bound it with ``asyncio.timeout``.
 
         Args:
             search_id: The search ID, ASCII letters and digits.
@@ -576,19 +588,29 @@ class AsyncAlsoAskedClient:
 
         Get the results from a webhook event or ``wait_for_search``. If it raises
         ``SearchOutcomeUnknownError``, the search may have been created and charged. To get it
-        without paying twice, call ``start_search`` again with the same terms in the same order,
-        the same options and ``idempotency_key=error.idempotency_key`` before
-        ``error.retry_before``.
+        without paying twice, call ``perform_search`` again with the same terms in the same
+        order, the same options and ``idempotency_key=error.idempotency_key`` before
+        ``error.retry_before``; it replays the search and waits for it.
+
+        Under the defaults a call can block for about 2.5 minutes before its last response
+        headers; bound it with ``asyncio.timeout``.
 
         Args:
-            terms: One term, or an ordered sequence of terms; a ``set`` is rejected.
+            terms: One term, or an ordered sequence of terms; a ``set`` is rejected, because its
+                order changes between processes. The SDK sends them as given; the server trims
+                them and merges terms that are equal after trimming.
             language: A ``Language`` constant or a raw code. The server's default is ``en``.
             region: A ``Region`` constant or a raw code. The server's default is ``us``.
-            depth: The depth of the results tree, 1 to 3. The server's default is 2.
-            fresh: Fetch new results instead of stored ones. The server's default is false.
+            depth: The depth of the results tree, 1 to 3. The server's default is 2. Depth 3
+                costs four credits per term.
+            fresh: Fetch new results instead of stored ones, charging every term. The server's
+                default is false.
             notify_webhooks: Send webhook events for this search. The server's default is true.
             coordinates: A point that localises the search.
-            idempotency_key: A key you stored; by default the SDK generates one.
+            idempotency_key: A key you stored, for your own retries, a queue redelivery or a cron
+                re-run; by default the SDK generates one. A resend must keep the same terms in
+                the same order. A key reused for a different search raises
+                ``IdempotencyKeyMismatchError``.
 
         Returns:
             The search as created, usually still running.

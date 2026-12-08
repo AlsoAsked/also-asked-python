@@ -1,5 +1,5 @@
 # snippet:start rate_limits op.getAccount
-"""Let the client wait out a short 429, then pace from the response headers."""
+"""Let the client wait out a short 429, then read the budget from the response headers."""
 
 import alsoasked
 from alsoasked import AlsoAskedClient

@@ -91,7 +91,7 @@ jobs:
       - name: Check package contents
         env:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-        run: mise exec -- uv run --frozen python tools/check_package.py dist
+        run: mise exec -- uv run --locked python tools/check_package.py dist
       - name: Check the built version against the tag
         env:
           TAG: ${{ github.ref_name }}
@@ -148,10 +148,9 @@ jobs:
     needs: [build]
     if: ${{ github.event_name == 'push' }}
     environment: sandbox
-    # BEGIN template: release-runner
+    # The memory budget job: 30 minutes, not the template's 15 (plan section 4.1).
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i/spot=false/retry=false
-    timeout-minutes: 15
-    # END template: release-runner
+    timeout-minutes: 30
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
     steps:
@@ -572,10 +571,9 @@ jobs:
     needs: [rehearse-build]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
     environment: sandbox
-    # BEGIN template: release-runner
+    # The memory budget job: 30 minutes, not the template's 15 (plan section 4.1).
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i/spot=false/retry=false
-    timeout-minutes: 15
-    # END template: release-runner
+    timeout-minutes: 30
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
     steps:

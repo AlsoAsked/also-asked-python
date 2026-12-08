@@ -25,7 +25,7 @@ import time
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 from typing_extensions import override
@@ -33,6 +33,9 @@ from typing_extensions import override
 import alsoasked
 from alsoasked import AlsoAskedClient
 from alsoasked._errors import AlsoAskedError
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Iterator
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFORMANCE = ROOT / "conformance"
@@ -326,6 +329,12 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
             headers_list.append(("Content-Length", str(full_length)))
             if 200 <= int(reply.get("status", 200)) < 300:
                 raise httpx2.ReadError("scripted truncated body", request=request)
+            return httpx2.Response(
+                int(reply.get("status", 200)),
+                headers=headers_list,
+                stream=_CutStream(body_bytes),
+                request=request,
+            )
         if fault == "bad-encoding":
             headers_list.append(("Content-Encoding", "gzip"))
             body_bytes = body_bytes[: len(body_bytes) // 2] + b"\x00not-gzip-data" * 8
@@ -339,6 +348,23 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
             content=body_bytes,
             request=request,
         )
+
+
+class _CutStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+    """A body that stops early: the headers arrived, then the connection broke mid-body."""
+
+    def __init__(self, part: bytes) -> None:
+        self._part = part
+
+    @override
+    def __iter__(self) -> Iterator[bytes]:
+        yield self._part
+        raise httpx2.ReadError("scripted truncated body")
+
+    @override
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self._part
+        raise httpx2.ReadError("scripted truncated body")
 
 
 def _http_date(epoch: float) -> str:

@@ -128,7 +128,9 @@ All notable changes to this project are documented in this file. The format is b
   HTTP client. The memory budget on the 244 MB body that contract-v1.1.0 generates (it was 541 MB) is
   293 MiB of decode-only growth, 792 MiB peak, 1.5 s on CPython 3.11.
 - The independent review's fixes. A response body that stalls is now bound by `deadline` and
-  `wait_timeout` on both clients, so a sync call can't hang on a slow body. A 3xx whose body is cut
+  `wait_timeout` on the client the SDK creates and on the async client (an injected sync client
+  limits each socket read, in the body as in the headers), so a sync call can't hang on a slow
+  body. A 3xx whose body is cut
   off is an `UnexpectedResponseError` that is not retried, and `SearchOutcomeUnknownError` after an
   ambiguous POST. The package check runs with `--frozen` in the rehearsal, whose version rewrite broke
   `--locked`, and the runtime requirements exclude `brotli`. A Cloudflare 1015 message has one
@@ -148,6 +150,12 @@ All notable changes to this project are documented in this file. The format is b
   resends with its key, `verify_webhook` is a handler that rejects, ignores another environment and
   accepts, the Flask, FastAPI and Django handlers ignore a v1 body unless `is_our_search` says the app made the search,
   the examples no longer claim to pace or retry, the async class and `results_depth_first` carry their missing
-  doc-comment text, and the README no longer tells you to pass `--deny-self-hosted-runners`.
+  doc-comment text, and the README puts the proxy and injected-client material under "Network".
 - Ruff's `RUF100` and `B023` apply to the tests, the API-break step gates CI, and the sdist check
   rejects hidden files and key files under `tests/` and `examples/`.
+- The fix check's follow-ups: a 429 whose own message mentions retrying keeps the SDK's wait sentence
+  (only Cloudflare's untyped 1015 message skips it); `start_search` sends a resend to `perform_search`
+  again, as the error does; every request method says how long it can block; `verify_webhook` lists
+  `ConfigurationError`; the in-process fault for a cut-off non-2xx body now breaks the stream after the
+  headers, so a cut-off redirect is exercised in process; the two verify jobs keep the plan's 30-minute
+  timeout; and the sanitised cause keeps its traceback.

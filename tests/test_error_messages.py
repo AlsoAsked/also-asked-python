@@ -266,6 +266,16 @@ def test_a_cloudflare_1015_message_states_the_wait_once() -> None:
     assert str(caught.value).count("Retry after 120 seconds.") == 1
 
 
+def test_an_untyped_429_whose_own_message_mentions_retrying_still_gets_the_wait_sentence() -> None:
+    def limited(_request: httpx2.Request) -> httpx2.Response:
+        message = {"message": "Too many requests. Retry after the window resets."}
+        return httpx2.Response(429, json=message, headers={"Retry-After": "120"})
+
+    with pytest.raises(RateLimitError) as caught:
+        sync_client(limited, Clock(), max_retries=0).get_account()
+    assert " Retry after 120 seconds." in str(caught.value)
+
+
 def test_the_cause_of_an_outcome_unknown_error_ends_with_the_request_id_sentence() -> None:
     def reset(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ReadError("reset", request=request)
