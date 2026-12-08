@@ -74,6 +74,12 @@ All notable changes to this project are documented in this file. The format is b
   results merge no longer hides a skip in one pass behind a pass in the other.
 - The memory budget reports the decode-only RSS delta (616 MiB on CPython 3.11) rather than a peak
   that included generating the body.
+- The release workflow checks the signing requirements against hashes the build job outputs before the
+  OIDC jobs use them, runs the TestPyPI install check in a job without `id-token` that installs the
+  rehearsal wheel by hash and its dependencies from PyPI by hash, and adds a rehearsal verify job
+  with the release verify's steps. The verify jobs run the packaging test, the sandbox smoke and
+  the memory budget from one clean venv holding the built wheel (asserting that `alsoasked` comes
+  from it) and keep the runtime requirements out of `dist/`. Guard tests cover these rules.
 - The API-break check compares a release tag with the previous tag instead of with itself, loads the
   built wheel and the baseline through griffe's Python API, and exits 0 before 1.0.0, including when
   no earlier tag exists.

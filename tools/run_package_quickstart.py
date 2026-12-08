@@ -23,16 +23,19 @@ DEFAULT_DIST = ROOT / ".cache" / "dist"
 def main() -> int:
     """Start the mock, create a session and run examples/core/quickstart.py.
 
-    Set ``ALSOASKED_DIST_DIR`` to the built distribution directory, and
-    ``ALSOASKED_REQUIREMENT`` to install the registry package instead of the wheel.
+    Set ``ALSOASKED_DIST_DIR`` to the built distribution directory,
+    ``ALSOASKED_REQUIREMENT`` to install the registry package instead of the wheel, and
+    ``ALSOASKED_VENV`` to run in a venv the caller already built from the wheel.
     """
     dist = Path(os.environ.get("ALSOASKED_DIST_DIR", DEFAULT_DIST))
     requirement = os.environ.get("ALSOASKED_REQUIREMENT")
-    wheel = max(dist.glob("alsoasked-*.whl")) if requirement is None else None
+    existing = os.environ.get("ALSOASKED_VENV")
+    wheel = max(dist.glob("alsoasked-*.whl")) if requirement is None and existing is None else None
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        venv = work / "venv"
-        subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+        venv = Path(existing) if existing is not None else work / "venv"
+        if existing is None:
+            subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
         python = venv / "bin" / "python"
         if wheel is not None:
             subprocess.run(

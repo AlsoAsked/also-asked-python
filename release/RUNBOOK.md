@@ -24,10 +24,12 @@ runtime resolution and whether `uv pip install` honours `exclude-newer`.
    publisher exists.
 2. Dispatch `.github/workflows/release.yml` from `main` with `rehearsal=true`.
 3. The rehearsal builds `1.0.0.devN` (N is the run number), creates no tag and no GitHub release,
-   signs the distributions, and uploads only to TestPyPI.
-4. Show the owner the verify results; with their yes, approve the `testpypi` environment.
+   runs the same verify steps as a release (the `sandbox` environment's reviewer approves that
+   job), signs the distributions, and uploads only to TestPyPI. A last job without `id-token`
+   installs the rehearsal wheel from TestPyPI by hash, with its dependencies from PyPI by hash.
+4. Show the owner the rehearsal verify results; with their yes, approve the `testpypi` environment.
 5. Check the run's attestation verification against `refs/heads/main`, the TestPyPI files, and
-   the post-publish install. Re-run the same dispatch once and confirm it is harmless.
+   the install check. Re-run the same dispatch once and confirm it is harmless.
 
 Status: not run yet. In particular, the first `actions/attest` run on RunsOn is still outstanding.
 Record its result here. If RunsOn refuses `actions/attest`, move only the attest job (artifact only,
