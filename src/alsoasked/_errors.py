@@ -223,42 +223,6 @@ class AlsoAskedError(Exception):
         """The search ID when the call was waiting on a known search, or ``None``."""
         return self._search_id
 
-    @property
-    def request_ids(self) -> tuple[str, ...]:
-        """Every request ID seen, in order."""
-        return ()
-
-    @property
-    def ray_ids(self) -> tuple[str, ...]:
-        """Every Ray ID seen, in order."""
-        return ()
-
-    @property
-    def attempts(self) -> int:
-        """The number of attempts sent."""
-        return 0
-
-    @property
-    def idempotency_key(self) -> str | None:
-        """The idempotency key the call sent, or ``None`` when it sent none."""
-        return None
-
-    @property
-    def status_code(self) -> int:
-        """The HTTP status code of the last response, or 0 when there was none."""
-        return 0
-
-    @property
-    def content_type(self) -> str | None:
-        """The last response's ``Content-Type`` for an untyped body, or ``None``."""
-        return None
-
-    @property
-    def body_excerpt(self) -> str | None:
-        """A text excerpt of an untyped body, at most 500 code points, or ``None``."""
-        return None
-
-
 class ConfigurationError(AlsoAskedError):
     """The configuration is invalid, so nothing was sent.
 

@@ -10,12 +10,14 @@ import httpx2
 
 from alsoasked._client import (
     _async_decider,  # pyright: ignore[reportPrivateUsage]
+    _check_depth,  # pyright: ignore[reportPrivateUsage]
     _bounded_sleep,  # pyright: ignore[reportPrivateUsage]
     _check_page_count,  # pyright: ignore[reportPrivateUsage]
     _decode_or_unexpected,  # pyright: ignore[reportPrivateUsage]
     _json,  # pyright: ignore[reportPrivateUsage]
     _search_body,  # pyright: ignore[reportPrivateUsage]
     _search_meta,  # pyright: ignore[reportPrivateUsage]
+    _request_suffix_for,  # pyright: ignore[reportPrivateUsage]
     _unexpected_decode,  # pyright: ignore[reportPrivateUsage]
     _wait_timeout,  # pyright: ignore[reportPrivateUsage]
     _with_search_meta,  # pyright: ignore[reportPrivateUsage]
@@ -439,6 +441,7 @@ class AsyncAlsoAskedClient:
         wait: bool,
     ) -> Search:
         values = validate_terms(terms)
+        _check_depth(depth)
         key = (
             validate_idempotency_key(idempotency_key)
             if idempotency_key is not None
@@ -507,13 +510,16 @@ class AsyncAlsoAskedClient:
                     rate_limit=meta.rate_limit,
                     cause=exc,
                 ) from exc
-            raise _unexpected_decode(response, meta, operation="POST /search", cause=exc) from exc
+            raise _unexpected_decode(
+                response, meta, operation="POST /search", cause=exc, idempotency_key=key
+            ) from exc
         if search.is_deleted:
             if not wait:
                 return search
             raise SearchDeletedError(
                 f"Search {search.id} was deleted. Perform a new search with a new "  # pyright: ignore[reportImplicitStringConcatenation]
-                "idempotency_key.",
+                "idempotency_key."
+                + _request_suffix_for(response, "POST /search"),
                 search_id=search.id,
                 idempotency_key=key,
                 request_ids=response.request_ids,
@@ -767,7 +773,8 @@ class AsyncAlsoAskedClient:
             if search.is_deleted:
                 raise SearchDeletedError(
                     f"Search {search.id} was deleted while waiting for it. "  # pyright: ignore[reportImplicitStringConcatenation]
-                    "Perform a new search to get results.",
+                    "Perform a new search to get results."
+                    + _request_suffix_for(response, "GET /search"),
                     search_id=search.id,
                     idempotency_key=state.idempotency_key or None,
                     request_ids=response.request_ids,

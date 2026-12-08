@@ -13,6 +13,7 @@ import random
 import re
 import threading
 import time
+import unicodedata
 import urllib.parse
 import uuid
 import zlib
@@ -23,6 +24,20 @@ from typing import Final, NoReturn, cast, final
 import httpx2
 
 from alsoasked._codec import DecodeError, decode_field_errors
+from alsoasked._defaults import (
+    BACKOFF_BASE,
+    BACKOFF_CAP,
+    BODY_EXCERPT_LIMIT,
+    BODY_INACTIVITY_LIMIT,
+    CONFLICT_INTERVAL_CAP,
+    CONFLICT_MINIMUM_WAIT,
+    IDEMPOTENCY_KEY_RETENTION,
+    POLL_GAPS,
+    POLL_INTERVAL,
+    SERVER_SYNCHRONOUS_WAIT,
+    START_SEARCH_CONFLICT_BUDGET,
+    defaults_dump,
+)
 from alsoasked._enums import Environment
 from alsoasked._errors import (
     APIConnectionError,
@@ -45,28 +60,20 @@ from alsoasked._errors import (
     UnknownEndpointError,
     ValidationError,
 )
+from alsoasked._messages import body_excerpt, call_perform_with_key, request_suffix, rfc3339
 from alsoasked._models import Coordinates, RateLimit, ResponseMeta, Search, SearchInputs
 from alsoasked._version import __version__
 
 __all__ = ["ClientConfig", "Response", "Transport", "validate_api_key", "validate_search_id"]
 
-SANDBOX_KEY: Final[str] = "aa-sandbox-conformance0000000000000000000000000000"
 LIVE_BASE_URL: Final[str] = "https://alsoaskedapi.com/v1.1"
 SANDBOX_BASE_URL: Final[str] = "https://sandbox.alsoaskedapi.com/v1.1"
-API_VERSION: Final[str] = "v1"
 USER_AGENT_PRODUCT: Final[str] = "also-asked-python"
-MAX_BODY_EXCERPT: Final[int] = 500
-BACKOFF_BASE: Final[float] = 1.0
-BACKOFF_CAP: Final[float] = 8.0
-CONFLICT_MINIMUM_WAIT: Final[float] = 1.0
-CONFLICT_INTERVAL_CAP: Final[float] = 30.0
-START_SEARCH_CONFLICT_BUDGET: Final[float] = 15.0
-SERVER_SYNCHRONOUS_WAIT: Final[float] = 90.0
+# Local request building and mock transports take some time; only a server that keeps sending
+# headers beyond the limit counts as late.
+LOCAL_OVERHEAD_GRACE: Final[float] = 0.05
+MAX_BODY_EXCERPT: Final[int] = BODY_EXCERPT_LIMIT
 ASYNC_FIRST_MARGIN: Final[float] = 10.0
-BODY_INACTIVITY_LIMIT: Final[float] = 30.0
-POLL_GAPS: Final[tuple[float, ...]] = (5.0, 10.0, 20.0, 40.0)
-POLL_INTERVAL: Final[float] = 60.0
-IDEMPOTENCY_KEY_RETENTION: Final[float] = 86400.0
 IDEMPOTENCY_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^[\x21\x23-\x2B\x2D-\x5B\x5D-\x7E]{1,255}$"
 )
@@ -264,10 +271,12 @@ def _runtime_user_agent() -> str:
     return f"{USER_AGENT_PRODUCT}/{__version__} ({runtime}/{platform.python_version()})"
 
 
+def _is_control(character: str) -> bool:
+    return unicodedata.category(character) == "Cc"
+
+
 def _has_bad_key_characters(value: str) -> bool:
-    return any(
-        character.isspace() or ord(character) < 32 or ord(character) == 127 for character in value
-    )
+    return any(character.isspace() or _is_control(character) for character in value)
 
 
 def validate_api_key(api_key: str) -> None:
@@ -388,7 +397,7 @@ def make_config(
         msg = "max_retry_wait must be a finite number of seconds, at least zero."
         raise ConfigurationError(msg)
     if user_agent_suffix is not None and any(
-        ord(character) < 32 or ord(character) == 127 for character in user_agent_suffix
+        _is_control(character) for character in user_agent_suffix
     ):
         msg = "user_agent_suffix must be text without control characters."
         raise ConfigurationError(msg)
@@ -513,10 +522,6 @@ def validate_coordinates(coordinates: Coordinates | None) -> Coordinates | None:
     return coordinates
 
 
-def _rfc3339(moment: dt.datetime) -> str:
-    return moment.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _header_datetime(value: str | None) -> dt.datetime | None:
     if value is None:
         return None
@@ -611,28 +616,6 @@ def response_meta(
     )
 
 
-def _message_suffix(
-    request_ids: Sequence[str],
-    ray_ids: Sequence[str],
-    *,
-    method: str,
-    path: str,
-    last_response_at: float | None,
-    last_attempt_at: float | None,
-) -> str:
-    if request_ids:
-        return f" Request IDs: {', '.join(request_ids)}."
-    if ray_ids:
-        ray = ray_ids[-1]
-        when = _rfc3339(dt.datetime.fromtimestamp(last_response_at or 0.0, tz=dt.UTC))
-        return f" No request ID; Ray ID {ray}, last response at {when}, {method} {path}."
-    if last_response_at is not None:
-        when = _rfc3339(dt.datetime.fromtimestamp(last_response_at, tz=dt.UTC))
-        return f" No request ID; last response at {when}, {method} {path}."
-    when = _rfc3339(dt.datetime.fromtimestamp(last_attempt_at or 0.0, tz=dt.UTC))
-    return f" No response; last attempt sent at {when}, {method} {path}."
-
-
 @final
 class Transport:
     """Shared request execution for the sync and async clients."""
@@ -666,8 +649,6 @@ class Transport:
         self.body_inactivity_limit: float = body_inactivity_limit
         self.webhook_now: Callable[[], float] = webhook_now or self.clock.now
         self._async_sleep_seam: Callable[[float], Awaitable[None]] | None = async_sleep
-        self._used_idempotency_keys: set[str] = set()
-        self._key_lock = threading.Lock()
 
     # -- construction helpers -------------------------------------------------
 
@@ -680,48 +661,20 @@ class Transport:
         return validate_idempotency_key(self.key_factory())
 
     def next_key_for_call(self) -> str:
-        """Return a generated key, drawing another when one was already used in this process.
+        """Return a generated key for a call that didn't supply one.
 
         Returns:
             The result.
         """
-        with self._key_lock:
-            for _ in range(100):
-                key = self.new_idempotency_key()
-                if key not in self._used_idempotency_keys:
-                    self._used_idempotency_keys.add(key)
-                    return key
-            return self.new_idempotency_key()
+        return self.new_idempotency_key()
 
     def defaults_dump(self) -> dict[str, object]:
         """Return the defaults the conformance construction check reads.
 
         Returns:
-            The result.
+            The defaults keyed by their contract names.
         """
-        return {
-            "requestTimeout": {"synchronousPerformSearchPost": 130, "other": 30},
-            "maxRetries": 2,
-            "maxRetryWait": 60,
-            "waitTimeout": 1200,
-            "backoffBase": 1,
-            "backoffCap": 8,
-            "retryAfterJitter": [0, 1],
-            "conflictMinimumWait": 1,
-            "conflictIntervalCap": 30,
-            "startSearchConflictBudget": 15,
-            "bodyInactivityLimit": 30,
-            "serverSynchronousWait": 90,
-            "asyncFirstMargin": 10,
-            "pollGaps": [5, 10, 20, 40],
-            "pollInterval": 60,
-            "bodyExcerptLength": 500,
-            "webhookMaxBodyBytes": 1073741824,
-            "webhookTolerance": 300,
-            "idempotencyKeyRetention": 86400,
-            "idempotencyKeyClaimTimeout": 360,
-            "iterateSearchesCount": 100,
-        }
+        return defaults_dump()
 
     # -- request primitives ---------------------------------------------------
 
@@ -769,7 +722,7 @@ class Transport:
         return cast("object", json.loads(response.body.decode("utf-8")))
 
     def _body_excerpt(self, body: bytes) -> str:
-        return body.decode("utf-8", errors="replace")[:MAX_BODY_EXCERPT]
+        return body_excerpt(body)
 
     def _content_type(self, response: Response) -> str | None:
         return response.header("Content-Type")
@@ -887,7 +840,7 @@ class Transport:
                 message += " The response had no Retry-After; wait before retrying."
             else:
                 message += f" Retry after {math.ceil(retry_after)} seconds."
-        message += _message_suffix(
+        message += request_suffix(
             request_ids,
             ray_ids,
             method=method,
@@ -1005,7 +958,7 @@ class Transport:
                     "again within 24 hours of the first attempt, with the same terms in the same "
                     "order and the same options."
                 )
-        message += _message_suffix(
+        message += request_suffix(
             request_ids,
             ray_ids,
             method=method,
@@ -1059,10 +1012,10 @@ class Transport:
             )
             + " To get the search without paying twice, call "
             + f'perform_search(terms, idempotency_key="{state.idempotency_key}") again before '
-            + f"{_rfc3339(retry_before)}, with the same terms in the same order and the same "
+            + f"{rfc3339(retry_before)}, with the same terms in the same order and the same "
             + "options."
         )
-        message += _message_suffix(
+        message += request_suffix(
             request_ids,
             ray_ids,
             method=method,
@@ -1115,7 +1068,7 @@ class Transport:
         )
         if meta is not None and meta.ray_id and not ray_ids:
             ray_ids = [*ray_ids, meta.ray_id]
-        message += _message_suffix(
+        message += request_suffix(
             request_ids,
             ray_ids,
             method=method,
@@ -1317,6 +1270,7 @@ class Transport:
                 if self.config.request_timeout is not None:
                     effective_timeout = min(effective_timeout, self.config.request_timeout)
             sent_at = self.clock.now()
+            attempt_started = self.clock.monotonic()
             response: Response | None = None
             error: BaseException | None = None
             timed_out = False
@@ -1329,6 +1283,11 @@ class Transport:
                     timeout=self._attempt_headers(effective_timeout),
                 )
                 raw = client.send(http_request, stream=True, follow_redirects=False)
+                headers_elapsed = self.clock.monotonic() - attempt_started
+                if headers_elapsed > effective_timeout + LOCAL_OVERHEAD_GRACE:
+                    raw.close()
+                    msg = "response headers arrived after the request timeout"
+                    raise httpx2.ReadTimeout(msg)
             except httpx2.TimeoutException as exc:
                 error, timed_out = exc, True
             except httpx2.HTTPError as exc:
@@ -1337,7 +1296,13 @@ class Transport:
                 error = exc
             else:
                 try:
-                    response = self._read_response(raw, method=method, path=path)
+                    response = self._read_response(
+                        raw,
+                        method=method,
+                        path=path,
+                        deadline=deadline,
+                        wait_deadline=wait_deadline,
+                    )
                     response.arrived_at = self.clock.now()
                 except _BodyTimeout as exc:
                     response, error, timed_out = exc.response, exc.cause, True
@@ -1466,7 +1431,7 @@ class Transport:
                         ambiguous=ambiguous,
                     )
                 continue
-            if attempt_number > retries:
+            if retry_number >= retries:
                 if is_post and search_state is not None and ambiguous:
                     connection_error = self._connection_error(
                         timed_out=timed_out,
@@ -1742,6 +1707,7 @@ class Transport:
                 if self.config.request_timeout is not None:
                     effective_timeout = min(effective_timeout, self.config.request_timeout)
             sent_at = self.clock.now()
+            attempt_started = self.clock.monotonic()
             response: Response | None = None
             error: BaseException | None = None
             timed_out = False
@@ -1754,6 +1720,11 @@ class Transport:
                     timeout=self._attempt_headers(effective_timeout),
                 )
                 raw = await client.send(http_request, stream=True, follow_redirects=False)
+                headers_elapsed = self.clock.monotonic() - attempt_started
+                if headers_elapsed > effective_timeout + LOCAL_OVERHEAD_GRACE:
+                    await raw.aclose()
+                    msg = "response headers arrived after the request timeout"
+                    raise httpx2.ReadTimeout(msg)
             except httpx2.TimeoutException as exc:
                 error, timed_out = exc, True
             except httpx2.HTTPError as exc:
@@ -1762,7 +1733,12 @@ class Transport:
                 error = exc
             else:
                 try:
-                    response = await self._read_response_async(raw, method=method, path=path)
+                    response = await self._read_response_async(
+                        raw,
+                        method=method,
+                        path=path,
+                        wait_deadline=wait_deadline,
+                    )
                     response.arrived_at = self.clock.now()
                 except _BodyTimeout as exc:
                     response, error, timed_out = exc.response, exc.cause, True
@@ -1872,11 +1848,30 @@ class Transport:
                         search_state=search_state,
                         search_id=search_id,
                     )
-                await self._async_sleep(delay)
+                sleep, cut = self._bounded_delay(
+                    delay,
+                    deadline=None,
+                    conflict_deadline=conflict_deadline,
+                    wait_deadline=wait_deadline,
+                )
+                await self._async_sleep(sleep)
+                if cut:
+                    self._deadline_expired(
+                        search_state=search_state,
+                        search_id=search_id,
+                        idempotency_key=idempotency_key,
+                        request_ids=request_ids,
+                        ray_ids=ray_ids,
+                        method=method,
+                        path=path,
+                        attempts=attempt_number,
+                        last_response=response,
+                        ambiguous=ambiguous,
+                    )
                 if async_state is not None and ambiguous:
                     async_state["async"] = True
                 continue
-            if attempt_number > retries:
+            if retry_number >= retries:
                 if is_post and search_state is not None and ambiguous:
                     connection_error = self._connection_error(
                         timed_out=timed_out,
@@ -1911,7 +1906,26 @@ class Transport:
                     response=response,
                 )
             retry_number += 1
-            await self._async_sleep(self._backoff(retry_number))
+            sleep, cut = self._bounded_delay(
+                self._backoff(retry_number),
+                deadline=None,
+                conflict_deadline=None,
+                wait_deadline=wait_deadline,
+            )
+            await self._async_sleep(sleep)
+            if cut:
+                self._deadline_expired(
+                    search_state=search_state,
+                    search_id=search_id,
+                    idempotency_key=idempotency_key,
+                    request_ids=request_ids,
+                    ray_ids=ray_ids,
+                    method=method,
+                    path=path,
+                    attempts=attempt_number,
+                    last_response=response,
+                    ambiguous=ambiguous,
+                )
             if async_state is not None and ambiguous:
                 async_state["async"] = True
 
@@ -1924,10 +1938,18 @@ class Transport:
         if seconds > 0:
             await asyncio.sleep(seconds)
 
-    def _read_response(self, raw: httpx2.Response, *, method: str, path: str) -> Response:
-        self._apply_body_timeout(raw)
+    def _read_response(
+        self,
+        raw: httpx2.Response,
+        *,
+        method: str,
+        path: str,
+        deadline: _Deadline | None = None,
+        wait_deadline: _Deadline | None = None,
+    ) -> Response:
+        self._apply_body_timeout(raw, deadline=deadline, wait_deadline=wait_deadline)
         try:
-            body = self._read_body_bytes(raw)
+            body = self._read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
         except httpx2.TimeoutException as exc:
             raise _BodyTimeout(self._response_from_raw(raw, b"", method, path), exc) from exc
         except httpx2.DecodingError as exc:
@@ -1937,11 +1959,16 @@ class Transport:
         return self._response_from_raw(raw, body, method, path)
 
     async def _read_response_async(
-        self, raw: httpx2.Response, *, method: str, path: str
+        self,
+        raw: httpx2.Response,
+        *,
+        method: str,
+        path: str,
+        wait_deadline: _Deadline | None = None,
     ) -> Response:
-        self._apply_body_timeout(raw)
+        self._apply_body_timeout(raw, deadline=None, wait_deadline=wait_deadline)
         try:
-            body = await self._read_body_bytes_async(raw)
+            body = await self._read_body_bytes_async(raw, wait_deadline=wait_deadline)
         except httpx2.TimeoutException as exc:
             raise _BodyTimeout(self._response_from_raw(raw, b"", method, path), exc) from exc
         except httpx2.DecodingError as exc:
@@ -1951,22 +1978,36 @@ class Transport:
         return self._response_from_raw(raw, body, method, path)
 
     @staticmethod
-    def _read_body_bytes(raw: httpx2.Response) -> bytes:
+    def _read_body_bytes(
+        raw: httpx2.Response,
+        *,
+        deadline: _Deadline | None = None,
+        wait_deadline: _Deadline | None = None,
+    ) -> bytes:
         """Read a response body, checking compressed framing for completeness.
 
         Args:
             raw: The raw.
+            deadline: The call's overall bound.
+            wait_deadline: The wait-timeout bound.
 
         Returns:
             The result.
 
         Raises:
             httpx2.DecodingError: When the gzip stream has no end-of-stream marker.
+            httpx2.ReadTimeout: When an overall bound passes while the body arrives.
         """
-        encoding = raw.headers.get("Content-Encoding", "").lower()
-        if encoding != "gzip":
+        if raw.is_stream_consumed:
+            # Mock and in-memory transports hand back an already-decoded response.
             return raw.read()
-        chunks = list(raw.iter_raw())
+        encoding = raw.headers.get("Content-Encoding", "").lower()
+        chunks: list[bytes] = []
+        for chunk in raw.iter_raw():
+            Transport._check_body_bounds(deadline, wait_deadline)
+            chunks.append(chunk)
+        if encoding not in {"gzip", "x-gzip"}:
+            return b"".join(chunks)
         compressed = b"".join(chunks)
         decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
         try:
@@ -1980,22 +2021,31 @@ class Transport:
         return body
 
     @staticmethod
-    async def _read_body_bytes_async(raw: httpx2.Response) -> bytes:
+    async def _read_body_bytes_async(
+        raw: httpx2.Response, *, wait_deadline: _Deadline | None = None
+    ) -> bytes:
         """Async form of ``_read_body_bytes``.
 
         Args:
             raw: The raw.
+            wait_deadline: The wait-timeout bound.
 
         Returns:
             The result.
 
         Raises:
             httpx2.DecodingError: When the gzip stream has no end-of-stream marker.
+            httpx2.ReadTimeout: When an overall bound passes while the body arrives.
         """
-        encoding = raw.headers.get("Content-Encoding", "").lower()
-        if encoding != "gzip":
+        if raw.is_stream_consumed:
             return await raw.aread()
-        chunks = [chunk async for chunk in raw.aiter_raw()]
+        encoding = raw.headers.get("Content-Encoding", "").lower()
+        chunks: list[bytes] = []
+        async for chunk in raw.aiter_raw():
+            Transport._check_body_bounds(None, wait_deadline)
+            chunks.append(chunk)
+        if encoding not in {"gzip", "x-gzip"}:
+            return b"".join(chunks)
         compressed = b"".join(chunks)
         decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
         try:
@@ -2008,11 +2058,37 @@ class Transport:
             raise httpx2.DecodingError(msg)
         return body
 
-    def _apply_body_timeout(self, raw: httpx2.Response) -> None:
-        """Switch the per-request read timeout to the body-inactivity limit after headers.
+    @staticmethod
+    def _check_body_bounds(
+        deadline: _Deadline | None, wait_deadline: _Deadline | None
+    ) -> None:
+        """Raise a timeout when an overall bound passes during a body read.
 
         Args:
-            raw: The raw.
+            deadline: The call's overall bound.
+            wait_deadline: The wait-timeout bound.
+
+        Raises:
+            httpx2.ReadTimeout: When either bound has passed.
+        """
+        for bound in (deadline, wait_deadline):
+            if bound is not None and bound.expired():
+                msg = "the body read passed the call's overall bound"
+                raise httpx2.ReadTimeout(msg)
+
+    def _apply_body_timeout(
+        self,
+        raw: httpx2.Response,
+        *,
+        deadline: _Deadline | None,
+        wait_deadline: _Deadline | None,
+    ) -> None:
+        """Set the read timeout to the earliest of the inactivity and overall bounds.
+
+        Args:
+            raw: The raw response.
+            deadline: The call's overall bound.
+            wait_deadline: The wait-timeout bound.
         """
         request = getattr(raw, "request", None)
         if request is None:
@@ -2020,10 +2096,15 @@ class Transport:
         extensions = cast("dict[str, object]", request.extensions)
         timeouts = cast("dict[str, object] | None", extensions.get("timeout"))
         if isinstance(timeouts, dict):
-            timeouts["read"] = max(0.001, self.body_inactivity_limit)
+            limits = [self.body_inactivity_limit]
+            for bound in (deadline, wait_deadline):
+                if bound is not None:
+                    remaining = bound.remaining()
+                    if remaining is not None:
+                        limits.append(remaining)
+            timeouts["read"] = max(0.001, min(limits))
 
-    @staticmethod
-    def _response_from_raw(raw: httpx2.Response, body: bytes, method: str, path: str) -> Response:
+    def _response_from_raw(self, raw: httpx2.Response, body: bytes, method: str, path: str) -> Response:
         return Response(
             status=raw.status_code,
             headers=[
@@ -2032,7 +2113,7 @@ class Transport:
             body=body,
             request_method=method,
             request_path=path,
-            arrived_at=time.time(),
+            arrived_at=self.clock.now(),
         )
 
     def _confirm_deleted_sync(
@@ -2175,7 +2256,7 @@ class Transport:
                 search_id=search_id,
             )
         message = "The call's deadline passed before a response arrived."
-        message += _message_suffix(
+        message += request_suffix(
             request_ids,
             ray_ids,
             method=method,

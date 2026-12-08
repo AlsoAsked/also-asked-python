@@ -60,22 +60,29 @@ def _public_properties(error: alsoasked.AlsoAskedError) -> list[str]:
         "rate_limit",
         "retry_after",
         "search_id",
-        "request_ids",
-        "ray_ids",
-        "attempts",
-        "idempotency_key",
-        "status_code",
-        "content_type",
-        "body_excerpt",
     ]
+    if isinstance(error, (_errors.APIError, _errors.UnexpectedResponseError)):
+        names += ["status_code", "request_ids", "ray_ids", "attempts", "idempotency_key"]
     if isinstance(error, _errors.APIError):
-        names.append("type")
+        names += ["type", "content_type", "body_excerpt"]
     if isinstance(error, _errors.UnexpectedResponseError):
-        names.append("location")
+        names += ["content_type", "body_excerpt", "location"]
+    if isinstance(error, _errors.APIConnectionError):
+        names += ["request_ids", "ray_ids", "attempts", "idempotency_key"]
     if isinstance(error, _errors.SearchOutcomeUnknownError):
-        names += ["search_inputs", "first_sent_at", "retry_before"]
+        names += [
+            "search_inputs",
+            "first_sent_at",
+            "retry_before",
+            "request_ids",
+            "ray_ids",
+            "attempts",
+            "idempotency_key",
+        ]
     if isinstance(error, _errors.SearchWaitTimeoutError):
-        names.append("last_search")
+        names += ["last_search", "idempotency_key"]
+    if isinstance(error, _errors.SearchDeletedError):
+        names.append("idempotency_key")
     if isinstance(error, _errors.WebhookVerificationError):
         names.append("reason")
     if isinstance(error, _errors.WebhookBodyTooLargeError):

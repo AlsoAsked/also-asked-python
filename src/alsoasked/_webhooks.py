@@ -26,11 +26,16 @@ SIGNATURE_PATTERN: Final = re.compile(r"^[0-9a-fA-F]{96}$")
 def _header(headers: Mapping[str, str | Sequence[str]], name: str) -> str | None:
     lower = name.lower()
     for key, value in headers.items():
-        if key.lower() == lower:
-            if isinstance(value, str):
-                return value.strip(" \t")
-            first = value[0] if value else None
-            return first.strip(" \t") if first is not None else None
+        if key.lower() != lower:
+            continue
+        if isinstance(value, bytes):
+            return value.decode("latin-1").strip(" \t")
+        if isinstance(value, str):
+            return value.strip(" \t")
+        first = value[0] if value else None
+        if isinstance(first, bytes):
+            return first.decode("latin-1").strip(" \t")
+        return first.strip(" \t") if first is not None else None
     return None
 
 
