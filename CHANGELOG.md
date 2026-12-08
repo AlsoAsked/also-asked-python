@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-## [1.0.0b1] - 2026-12-08
+## [1.0.0-beta.1] - 2026-12-08
 
 The first beta of the Python SDK, built against the AlsoAsked API v1.1 and `contract-v1.1.1`. It claims the
 `alsoasked` name on PyPI; until 1.0.0 it is the default install.
