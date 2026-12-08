@@ -8,7 +8,7 @@ app = Celery("searches", broker="redis://localhost:6379/0")
 
 
 def run_search(terms: list[str], idempotency_key: str) -> str:
-    """Run a stored search; Celery retries pass the same key."""
+    """Run a stored search; a redelivered task passes the same key, so it can't charge twice."""
     with AlsoAskedClient.from_env(max_retries=0) as client:
         search = client.perform_search(terms, idempotency_key=idempotency_key)
         return f"{search.id}: {search.status}"

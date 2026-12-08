@@ -52,5 +52,6 @@ for label, signed_body, sent_body, timestamp in [
     except alsoasked.AlsoAskedError as error:
         print(f"{label}: {type(error).__name__}")
     else:
-        print(f"{label}: {event.event_id}")
+        # A handler set up for the sandbox ignores this live event: compare event.environment.
+        print(f"{label}: {event.event_id} from {event.environment}")
 # snippet:end

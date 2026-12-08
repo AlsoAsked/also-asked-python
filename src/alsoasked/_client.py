@@ -106,9 +106,9 @@ class AlsoAskedClient:
                 valid. Serverless handlers set 0.
             http_client: An httpx2 client that supplies the transport (TLS, proxy, connection
                 pool). The SDK sets the URL, headers, timeouts and ``follow_redirects=False`` on
-                every request, and never changes or closes it. Its ``request_timeout`` limits
-                each socket read, not the total time to the headers; the client the SDK creates
-                holds the total. Unit tests pass
+                every request, and never changes or closes it. Its ``request_timeout``, and the
+                ``deadline`` and ``wait_timeout`` of a call, limit each socket read, not the total
+                time to the headers; the client the SDK creates holds the total. Unit tests pass
                 ``httpx2.Client(transport=httpx2.MockTransport(...))``.
             user_agent_suffix: Text appended to the User-Agent after a space.
 
@@ -310,8 +310,8 @@ class AlsoAskedClient:
     ) -> SearchPage:
         """Get one page of the search history, newest first.
 
-        Only the inputs you set are sent. Its ``meta.rate_limit`` paces a long walk; for every
-        page, use ``iterate_searches``.
+        Only the inputs you set are sent. Its ``meta.rate_limit`` shows the budget left; for every
+        page, use ``iterate_searches``, which doesn't pace itself.
 
         Args:
             page: The page number. The server's default is 1.
@@ -595,8 +595,9 @@ class AlsoAskedClient:
         ``fresh`` is, and terms that are equal after the server's trimming count once.
 
         Get the results from a webhook event or ``wait_for_search``. If it raises
-        ``SearchOutcomeUnknownError``, call ``perform_search`` again with the same terms in the
-        same order, the same options and ``idempotency_key=error.idempotency_key`` before
+        ``SearchOutcomeUnknownError``, the search may have been created and charged. To get it
+        without paying twice, call ``start_search`` again with the same terms in the same order,
+        the same options and ``idempotency_key=error.idempotency_key`` before
         ``error.retry_before``.
 
         Args:

@@ -1,5 +1,7 @@
 # snippet:start iterate_searches helper.iterateSearches
-"""Iterate the whole history, resuming after a rate-limit error on a later page."""
+"""Iterate the whole history, sleeping for Retry-After and resuming after a rate-limit error."""
+
+import time
 
 import alsoasked
 from alsoasked import AlsoAskedClient
@@ -18,5 +20,6 @@ with AlsoAskedClient.from_env(max_retry_wait=0) as client:
             print(f"Rate limited; retry after {error.retry_after} seconds")
             if error.page is None:
                 raise
+            time.sleep(error.retry_after or 1)
             page = error.page
 # snippet:end

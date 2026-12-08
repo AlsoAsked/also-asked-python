@@ -1,4 +1,4 @@
 Credits: 110
-valid: SampleEventId0000000000000000000000
+valid: k3N8y7xBDvJMlXgy19pzKr14jGZamoQg from live
 tampered: WebhookVerificationError
 stale: WebhookVerificationError

@@ -215,7 +215,7 @@ app = Celery("searches", broker="redis://localhost:6379/0")
 
 
 def run_search(terms: list[str], idempotency_key: str) -> str:
-    """Run a stored search; Celery retries pass the same key."""
+    """Run a stored search; a redelivered task passes the same key, so it can't charge twice."""
     with AlsoAskedClient.from_env(max_retries=0) as client:
         search = client.perform_search(terms, idempotency_key=idempotency_key)
         return f"{search.id}: {search.status}"
@@ -353,9 +353,11 @@ with AlsoAskedClient.from_env(max_retry_wait=60) as client:
     print(f"Credits: {account.credits}")
 ```
 
-The `iterate_searches` helper paces a long walk with `meta.rate_limit`; see
-[examples/core/iterate_searches.py](examples/core/iterate_searches.py) and
-[examples/core/bulk_search.py](examples/core/bulk_search.py) for large bodies.
+The `iterate_searches` helper pages through the whole history and doesn't pace itself: after a
+`RateLimitError`, sleep for `error.retry_after` and resume at `error.page`, as
+[examples/core/iterate_searches.py](examples/core/iterate_searches.py) does; see
+[examples/core/bulk_search.py](examples/core/bulk_search.py) for large bodies. `list_searches` returns
+`meta.rate_limit` for one page.
 
 ## Large bodies
 
@@ -383,26 +385,29 @@ timeout does the same for the async client. Pass `deadline=` in seconds on the s
 The sync client the SDK creates holds `request_timeout`, `wait_timeout` and `deadline` in total, even against a
 server that sends response headers a few bytes at a time. A sync client you inject as `http_client` is never
 changed, so its `request_timeout` limits each socket read: headers that trickle in can take longer, and the SDK
-raises the timeout once they arrive. Use the client the SDK creates, or the async client, when you need the
-total bound.
+raises the timeout once they arrive. That holds for `deadline` and `wait_timeout` too, which an injected sync
+client checks between socket reads and not within one. Use the client the SDK creates, or the async client, when
+you need the total bound.
 
 <!-- snippet: timeouts_and_cancellation -->
 ```python
-"""Bound a call with a request timeout, and keep the generated key after a cancel."""
+"""Bound a call with a request timeout, and resend with the key you generated before it."""
 
 import alsoasked
 from alsoasked import AlsoAskedClient
 
-# request_timeout 1 s against headers at 2 s would time out (production: the default).
-with AlsoAskedClient.from_env(request_timeout=1, max_retries=0) as client:
+terms = ["When to plant out broad beans?"]
+with AlsoAskedClient.from_env() as client:
+    # Created before the call, so it survives a timeout or a cancel.
     key = client.new_idempotency_key()
-    print("Created the key before the call")
-    search = client.perform_search(["When to plant out broad beans?"], idempotency_key=key)
+    # Production: leave request_timeout at its default; 0.001 exercises the timeout path here.
+    with AlsoAskedClient.from_env(request_timeout=0.001, max_retries=0) as impatient:
+        try:
+            impatient.perform_search(terms, idempotency_key=key)
+        except alsoasked.SearchOutcomeUnknownError as error:
+            print(f"Outcome unknown; the error carries the key: {error.idempotency_key == key}")
+    search = client.perform_search(terms, idempotency_key=key)
     print(f"Search {search.id}: {search.status}")
-    try:
-        client.perform_search(["When to plant out broad beans?"], idempotency_key=key, deadline=30)
-    except alsoasked.AlsoAskedError as error:
-        print(f"{type(error).__name__}")
 ```
 
 <!-- snippet: serverless -->

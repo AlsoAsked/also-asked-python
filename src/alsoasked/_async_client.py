@@ -299,8 +299,8 @@ class AsyncAlsoAskedClient:
     ) -> SearchPage:
         """Get one page of the search history, newest first.
 
-        Only the inputs you set are sent. Its ``meta.rate_limit`` paces a long walk; for every
-        page, use ``iterate_searches``.
+        Only the inputs you set are sent. Its ``meta.rate_limit`` shows the budget left; for every
+        page, use ``iterate_searches``, which doesn't pace itself.
 
         Args:
             page: The page number. The server's default is 1.
@@ -573,8 +573,9 @@ class AsyncAlsoAskedClient:
         ``fresh`` is, and terms that are equal after the server's trimming count once.
 
         Get the results from a webhook event or ``wait_for_search``. If it raises
-        ``SearchOutcomeUnknownError``, call ``perform_search`` again with the same terms in the
-        same order, the same options and ``idempotency_key=error.idempotency_key`` before
+        ``SearchOutcomeUnknownError``, the search may have been created and charged. To get it
+        without paying twice, call ``start_search`` again with the same terms in the same order,
+        the same options and ``idempotency_key=error.idempotency_key`` before
         ``error.retry_before``.
 
         Args:
