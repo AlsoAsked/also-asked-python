@@ -49,6 +49,7 @@ jobs:
           persist-credentials: false
           submodules: true
       - name: Set up Python
+        id: setup-python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: 3.11.18
@@ -81,11 +82,15 @@ jobs:
           sed -i "s/^version = \"[^\"]*\"/version = \"$version\"/" pyproject.toml
           sed -i "s/^__version__ = \"[^\"]*\"/__version__ = \"$version\"/" src/alsoasked/_version.py
       - name: Build once
+        env:
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: |
           mise exec -- uv build --wheel --force-pep517 -o dist
           mise exec -- uv build --sdist --force-pep517 -o dist
           mise exec -- uv export --frozen --only-group release --format requirements-txt --no-emit-project --output-file release-requirements.txt
       - name: Check package contents
+        env:
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: mise exec -- uv run --locked python tools/check_package.py dist
       - name: Check the built version against the tag
         env:
@@ -144,6 +149,7 @@ jobs:
           persist-credentials: false
           submodules: true
       - name: Set up Python
+        id: setup-python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: |
@@ -197,18 +203,22 @@ jobs:
       - name: Packaging test on the floor runtime
         env:
           ALSOASKED_DIST_DIR: dist
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: mise exec -- uv run --locked python tools/run_package_quickstart.py
       - name: Dependency audit
         run: mise run audit
       - name: Sandbox smoke
         env:
           ALSOASKED_API_KEY: ${{ secrets.ALSOASKED_API_KEY }}
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: mise exec -- uv run --locked python tools/sandbox_smoke.py --release
       - name: Memory budget on the built wheel
         run: |
           python3 -m venv "$RUNNER_TEMP/memory-venv"
           "$RUNNER_TEMP/memory-venv/bin/pip" install --no-deps dist/*.whl
           "$RUNNER_TEMP/memory-venv/bin/python" tools/memory_budget.py
+        env:
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
 
   # BEGIN template: attest-job
   attest:
@@ -315,8 +325,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/sign-venv"
           "$RUNNER_TEMP/sign-venv/bin/pip" install --require-hashes -r release-meta/release-requirements.txt
-          "$RUNNER_TEMP/sign-venv/bin/python" release-meta/release/sign_attestations.py dist \
-            --repository "$GITHUB_REPOSITORY" --environment pypi
+          "$RUNNER_TEMP/sign-venv/bin/python" release-meta/release/sign_attestations.py dist
       - name: Install uv
         env:
           UV_URL: https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz
@@ -444,6 +453,7 @@ jobs:
           persist-credentials: false
           submodules: true
       - name: Set up Python
+        id: setup-python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: 3.11.18
@@ -607,8 +617,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/sign-venv"
           "$RUNNER_TEMP/sign-venv/bin/pip" install --require-hashes -r release-meta/release-requirements.txt
-          "$RUNNER_TEMP/sign-venv/bin/python" release-meta/release/sign_attestations.py dist \
-            --repository "$GITHUB_REPOSITORY" --environment testpypi
+          "$RUNNER_TEMP/sign-venv/bin/python" release-meta/release/sign_attestations.py dist
       - name: Install uv
         env:
           UV_URL: https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz

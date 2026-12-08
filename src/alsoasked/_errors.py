@@ -267,7 +267,8 @@ class APIError(AlsoAskedError):
         rate_limit: RateLimit | None = None,
         search_id: str | None = None,
         cause: BaseException | None = None,
-        extra: dict[str, object] | None = None,
+        allow: str | None = None,
+        field_errors: tuple[FieldError, ...] = (),
     ) -> None:
         """Create an API error from the last response and the attempts before it.
 
@@ -289,7 +290,8 @@ class APIError(AlsoAskedError):
             rate_limit: The rate limit from the last response's headers.
             search_id: The search ID when the call was waiting on a known search.
             cause: The stack's exception, attached only as ``__cause__``.
-            extra: Extra fields for subclasses, keyed by name.
+            allow: The ``Allow`` header for a 405.
+            field_errors: The rejected fields for a validation error.
         """
         super().__init__(
             message,
@@ -311,7 +313,8 @@ class APIError(AlsoAskedError):
         )
         self._content_type: str | None = content_type
         self._body_excerpt: str | None = body_excerpt
-        self._extra: dict[str, object] = extra or {}
+        self._allow: str | None = allow
+        self._field_errors: tuple[FieldError, ...] = field_errors
 
     @property
     def type(self) -> str | None:
@@ -392,7 +395,7 @@ class MethodNotAllowedError(APIError):
     @property
     def allow(self) -> str | None:
         """The response's ``Allow`` header, or ``None``."""
-        return cast("str | None", self._extra.get("allow"))
+        return self._allow
 
 
 class ValidationError(APIError):
@@ -405,7 +408,7 @@ class ValidationError(APIError):
     @property
     def field_errors(self) -> tuple[FieldError, ...]:
         """The fields the server rejected, with wire field names; empty when absent."""
-        return cast("tuple[FieldError, ...]", self._extra.get("field_errors", ()))
+        return self._field_errors
 
 
 class IdempotencyKeyMismatchError(APIError):

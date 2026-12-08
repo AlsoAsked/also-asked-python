@@ -15,8 +15,9 @@ from typing import Final, Literal, NoReturn, final
 from alsoasked._call import (
     ResponseLike,
     _Call,  # pyright: ignore[reportPrivateUsage]
+    _SearchState,  # pyright: ignore[reportPrivateUsage]
 )
-from alsoasked._defaults import IDEMPOTENCY_KEY_RETENTION
+from alsoasked._defaults import IDEMPOTENCY_KEY_RETENTION, REQUEST_TIMEOUT_OTHER
 from alsoasked._errors import (
     APIConnectionError,
     APITimeoutError,
@@ -90,38 +91,30 @@ class Engine:
         call: _Call,
         *,
         now: Callable[[], float],
-        monotonic: Callable[[], float],
         draw: Callable[[], float],
-        typed_status: Callable[[object], str | None],
-        retry_after: Callable[[object], float | None],
-        meta: Callable[[object, str | None], ResponseMeta],
-        raise_response_error: Callable[[object], NoReturn],
-        raise_unexpected: Callable[[object, BaseException | None], NoReturn],
+        typed_status: Callable[[ResponseLike], str | None],
+        retry_after: Callable[[ResponseLike], float | None],
+        meta: Callable[[ResponseLike, str | None], ResponseMeta],
+        raise_response_error: Callable[[ResponseLike], NoReturn],
     ) -> None:
         """Create an engine.
 
         Args:
             call: The call state.
             now: The wall clock.
-            monotonic: The monotonic clock.
             draw: A random value in [0, 1).
             typed_status: Reads the body's ``status`` field.
             retry_after: Parses the response's Retry-After.
             meta: Builds response metadata.
             raise_response_error: Raises the contract's error for a response.
-            raise_unexpected: Raises ``UnexpectedResponseError`` for a response.
         """
         self.call: _Call = call
         self.now: Callable[[], float] = now
-        self.monotonic: Callable[[], float] = monotonic
         self.draw: Callable[[], float] = draw
         self._typed_status: Callable[[ResponseLike], str | None] = typed_status
         self._retry_after: Callable[[ResponseLike], float | None] = retry_after
         self._meta: Callable[[ResponseLike, str | None], ResponseMeta] = meta
         self._raise_response_error: Callable[[ResponseLike], NoReturn] = raise_response_error
-        self._raise_unexpected: Callable[[ResponseLike, BaseException | None], NoReturn] = (
-            raise_unexpected
-        )
 
     def run(self) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta]]:
         """Drive the request to a result or raise the contract's error.
@@ -235,13 +228,14 @@ class Engine:
         )
         timeout = max(0.001, timeout)
         body = call.body
-        if call.is_post and call.search_state is not None and call.async_state is not None:
-            async_value = call.async_state["async"]
+        if call.is_post and call.search_state is not None:
+            state = call.search_state
+            async_value = state.async_retry or state.async_first
             if call.async_decider is not None and not async_value:
                 async_value = call.async_decider(timeout)
             body = {**(body or {}), "async": async_value}
             if async_value and call.timeout_is_default:
-                timeout = min(timeout, 30.0)
+                timeout = min(timeout, REQUEST_TIMEOUT_OTHER)
         return Send(body=body, timeout=timeout)
 
     def _classify(self, response: ResponseLike) -> Done | Retry | Raise:
@@ -270,6 +264,8 @@ class Engine:
             call.conflict_attempt += 1
             if call.search_state is not None:
                 call.search_state.conflict_seen = True
+                if call.conflict_deadline is not None and call.conflict_deadline.expired():
+                    call.search_state.conflict_budget_exhausted = True
         elif call.poll and action.rate_limited:
             pass
         else:
@@ -282,6 +278,8 @@ class Engine:
         )
         yield Sleep(sleep)
         if cut:
+            if action.conflict and call.search_state is not None:
+                call.search_state.conflict_budget_exhausted = True
             self._raise_deadline_expired(response)
 
     # -- finishing and errors ------------------------------------------------
@@ -404,26 +402,14 @@ class Engine:
             msg = "outcome-unknown needs search state"
             raise RuntimeError(msg)
         retry_before = state.first_sent_at + dt.timedelta(seconds=IDEMPOTENCY_KEY_RETENTION)
-        conflict = state.conflict_seen
-        message = (
-            f"No usable response from POST /search after {call.attempt_number} attempts"
-            + (
-                ": another request is still using the idempotency key. The search may have been "  # pyright: ignore[reportImplicitStringConcatenation]
-                "created and charged. The key becomes usable again within 6 minutes."
-                if conflict
-                else ". The search may have been created and charged."
-            )
-            + " To get the search without paying twice, call "
-            + f'perform_search(terms, idempotency_key="{state.idempotency_key}") again before '
-            + f"{rfc3339(retry_before)}, with the same terms in the same order and the same "
-            + "options."
-        )
-        message += request_suffix(
-            call.request_ids,
-            call.ray_ids,
+        message = outcome_unknown_message(
+            state=state,
+            attempt_number=call.attempt_number,
+            request_ids=tuple(call.request_ids),
+            ray_ids=tuple(call.ray_ids),
             method=call.method,
             path=call.path,
-            last_response_at=response.arrived_at if response is not None else None,
+            response=response,
             last_attempt_at=state.first_sent_at.timestamp() if response is None else None,
         )
         meta = self._meta(response, state.idempotency_key) if response is not None else None
@@ -444,3 +430,54 @@ class Engine:
             retry_after=self._retry_after(response) if response is not None else None,
             search_id=state.search_id,
         )
+
+
+def outcome_unknown_message(
+    *,
+    state: _SearchState,
+    attempt_number: int,
+    request_ids: tuple[str, ...],
+    ray_ids: tuple[str, ...],
+    method: str,
+    path: str,
+    response: ResponseLike | None,
+    last_attempt_at: float | None,
+) -> str:
+    """Build the outcome-unknown message used by the engine and the transport.
+
+    Args:
+        state: The search state.
+        attempt_number: The attempts sent.
+        request_ids: The request IDs seen.
+        ray_ids: The Ray IDs seen.
+        method: The HTTP method.
+        path: The request path.
+        response: The last response, if any.
+        last_attempt_at: When the last attempt was sent, if no response arrived.
+
+    Returns:
+        The message with the safe-resend instruction and request-ID sentence.
+    """
+    retry_before = state.first_sent_at + dt.timedelta(seconds=IDEMPOTENCY_KEY_RETENTION)
+    conflict = state.conflict_budget_exhausted
+    if conflict:
+        detail = (
+            ": another request is still using the idempotency key. The search may have been "
+            "created and charged. The key becomes usable again within 6 minutes."
+        )
+    else:
+        detail = ". The search may have been created and charged."
+    message = (
+        f"No usable response from POST /search after {attempt_number} attempts{detail}"
+        f" To get the search without paying twice, call "
+        f'perform_search(terms, idempotency_key="{state.idempotency_key}") again before '
+        f"{rfc3339(retry_before)}, with the same terms in the same order and the same options."
+    )
+    return message + request_suffix(
+        request_ids,
+        ray_ids,
+        method=method,
+        path=path,
+        last_response_at=response.arrived_at if response is not None else None,
+        last_attempt_at=last_attempt_at,
+    )

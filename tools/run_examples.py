@@ -24,6 +24,7 @@ RUNNABLE = {
     "core/list_searches.py": "list_searches",
     "core/idempotency_key.py": "idempotency_key",
     "core/custom_http_client.py": "custom_http_client",
+    "core/handle_errors.py": "handle_errors",
     "core/safe_resend.py": "safe_resend",
     "core/retry_loop.py": "retry_loop",
     "core/wait_timeout.py": "wait_timeout",

@@ -77,7 +77,7 @@ def _client(
     *,
     http_client: httpx2.Client | None = None,
     max_retries: int = 2,
-    max_retry_wait: float = 0,
+    max_retry_wait: float = 60.0,
 ) -> AlsoAskedClient:
     """Create a sandbox client with the suite's defaults.
 
@@ -99,7 +99,7 @@ def _client(
     )
 
 
-def _check_error_terms(client: AlsoAskedClient, counter: Counter) -> None:
+def _check_error_terms(api_key: str, client: AlsoAskedClient, counter: Counter) -> None:
     counter.reset()
     key = str(uuid.uuid4())
     try:
@@ -142,7 +142,7 @@ def _check_error_terms(client: AlsoAskedClient, counter: Counter) -> None:
     # assertion is the one-request case with retries or the wait budget at zero.
     for overrides in ({"max_retries": 0}, {"max_retry_wait": 0}):
         counter.reset()
-        with _client(key, http_client=counter.http, **overrides) as one:
+        with _client(api_key, http_client=counter.http, **overrides) as one:
             try:
                 one.start_search("[rate_limit]")
                 msg = "expected RateLimitError"
@@ -233,7 +233,7 @@ def main() -> int:
     counter = Counter()
     try:
         with _client(key, http_client=counter.http) as client:
-            _check_error_terms(client, counter)
+            _check_error_terms(key, client, counter)
             _check_replay(client)
             _check_free_402(client, counter)
             _check_terms_and_iterator(client)

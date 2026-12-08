@@ -102,7 +102,7 @@ def decode_result(wire: object) -> Result:
         answer_excerpt=_optional_text(data.get("answer_excerpt")),
         answer_href=_optional_text(data.get("answer_href")),
         answer_page_title=_optional_text(data.get("answer_page_title")),
-        ai_overview=bool(_boolean(data.get("ai_overview"), False)),
+        ai_overview=_boolean(data.get("ai_overview"), False) is True,
         ai_overview_hrefs=tuple(_text(item) for item in _list(data.get("ai_overview_hrefs"))),
         ai_overview_page_titles=tuple(
             _text(item) for item in _list(data.get("ai_overview_page_titles"))
@@ -178,7 +178,7 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         region=_optional_text(data.get("region")),
         coordinates=decode_coordinates(data),
         status=_optional_text(data.get("status")),
-        deleted=bool(_boolean(data.get("deleted"), False)),
+        deleted=_boolean(data.get("deleted"), False) is True,
         depth=_integer(data.get("depth"))
         if _integer(data.get("depth")) or data.get("depth") == 0
         else None,
@@ -215,7 +215,7 @@ def decode_search_summary(wire: object) -> SearchSummary:
         region=_optional_text(data.get("region")),
         coordinates=decode_coordinates(data),
         status=_optional_text(data.get("status")),
-        deleted=bool(_boolean(data.get("deleted"), False)),
+        deleted=_boolean(data.get("deleted"), False) is True,
         depth=_integer(data.get("depth"))
         if _integer(data.get("depth")) or data.get("depth") == 0
         else None,
@@ -435,3 +435,21 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
         environment=None if is_v1 else _optional_text(body_object.get("environment")),
         search=search,
     )
+
+
+def decode_json_body(body: bytes) -> object:
+    """Decode one response body's JSON, or raise ``DecodeError``.
+
+    Args:
+        body: The raw body.
+
+    Returns:
+        The decoded JSON value.
+
+    Raises:
+        DecodeError: If the body is empty or is not valid JSON.
+    """
+    if not body:
+        msg = "empty body"
+        raise DecodeError(msg)
+    return cast("object", json.loads(body.decode("utf-8")))

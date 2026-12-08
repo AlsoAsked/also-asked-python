@@ -186,8 +186,6 @@ def test_response_header_helpers() -> None:
     value = response(headers={"X-Test": "first", "x-test": "second"})
     assert value.header("X-TEST") == "first"
     assert value.header("absent") is None
-    assert value.has_header("x-test")
-    assert not value.has_header("absent")
 
 
 def test_retry_after_parsing_edges() -> None:
@@ -682,7 +680,6 @@ async def test_async_body_timeout_and_retry_branches() -> None:
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
             is_post=True,
-            async_state={"async": False},
             search_state=_SearchState(
                 idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
                 search_inputs=SearchInputs(
@@ -726,7 +723,6 @@ def test_sync_raw_response_failure_headers_and_deadline_cut() -> None:
             request_timeout=1,
             deadline=_Deadline(0.5, client.clock.monotonic),
             is_post=True,
-            async_state={"async": False},
             search_state=_SearchState(
                 idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
                 search_inputs=SearchInputs(
@@ -862,7 +858,6 @@ def test_wait_deadline_with_no_bound_and_post_without_state() -> None:
             deadline=None,
             wait_deadline=_Deadline(None, client.clock.monotonic),
             is_post=True,
-            async_state={"async": False},
         )
     http.close()
 
@@ -909,7 +904,6 @@ def test_broken_response_body_retries_and_cuts() -> None:
             request_timeout=1,
             deadline=_Deadline(0.5, client.clock.monotonic),
             is_post=True,
-            async_state={"async": False},
             search_state=_SearchState(
                 idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
                 search_inputs=SearchInputs(
@@ -1007,7 +1001,6 @@ async def test_async_generic_error_and_post_without_state() -> None:
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
             is_post=True,
-            async_state={"async": False},
             search_state=_SearchState(
                 idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
                 search_inputs=SearchInputs(
@@ -1060,7 +1053,6 @@ def test_sync_retry_response_without_cf_ray() -> None:
         request_timeout=1,
         deadline=None,
         is_post=True,
-        async_state={"async": False},
     )
     assert response.status == 200
     http.close()
@@ -1080,7 +1072,19 @@ async def test_async_retry_response_without_cf_ray() -> None:
         return httpx2.Response(200, json={})
 
     client = transport(max_retries=1)
-    async_state = {"async": False}
+    state = _SearchState(
+        idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
+        search_inputs=SearchInputs(
+            terms=("x",),
+            language=None,
+            region=None,
+            depth=None,
+            fresh=None,
+            notify_webhooks=None,
+            coordinates=None,
+        ),
+        first_sent_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+    )
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     response, _ = await client.request_async(
         http,
@@ -1090,10 +1094,10 @@ async def test_async_retry_response_without_cf_ray() -> None:
         idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
         request_timeout=1,
         is_post=True,
-        async_state=async_state,
+        search_state=state,
     )
     assert response.status == 200
-    assert async_state["async"] is True
+    assert state.async_retry is True
     assert len(seen_async) == 2
     await http.aclose()
 
@@ -1123,7 +1127,6 @@ def test_sync_unreadable_response_without_ray_header() -> None:
             request_timeout=1,
             deadline=None,
             is_post=True,
-            async_state={"async": False},
         )
     http.close()
 
@@ -1131,7 +1134,20 @@ def test_sync_unreadable_response_without_ray_header() -> None:
 @pytest.mark.anyio
 async def test_async_unreadable_response_flips_async_before_retry() -> None:
     client = transport(max_retries=1)
-    async_state = {"async": False}
+    state = _SearchState(
+        idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
+        search_inputs=SearchInputs(
+            terms=("x",),
+            language=None,
+            region=None,
+            depth=None,
+            fresh=None,
+            notify_webhooks=None,
+            coordinates=None,
+        ),
+        first_sent_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+        async_first=True,
+    )
     sleeps: list[float] = []
 
     async def sleep(seconds: float) -> None:
@@ -1150,7 +1166,7 @@ async def test_async_unreadable_response_flips_async_before_retry() -> None:
             )
 
     http = httpx2.AsyncClient(transport=Broken())
-    with pytest.raises(APIError):
+    with pytest.raises(SearchOutcomeUnknownError):
         await client.request_async(
             http,
             "POST",
@@ -1159,9 +1175,9 @@ async def test_async_unreadable_response_flips_async_before_retry() -> None:
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
             is_post=True,
-            async_state=async_state,
+            search_state=state,
         )
-    assert async_state["async"] is True
+    assert state.async_retry is True
     assert sleeps
     await http.aclose()
 
@@ -1345,7 +1361,6 @@ async def test_async_retry_sleeps_cut_at_the_wait_bound() -> None:
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
             is_post=True,
-            async_state={"async": False},
             wait_deadline=_Deadline(0, client.clock.monotonic),
         )
     await http.aclose()
@@ -1381,9 +1396,8 @@ def test_body_read_bounds_raise_on_expired_deadline() -> None:
 def test_response_from_raw_without_a_request() -> None:
     client = transport()
     raw = httpx2.Response(200, content=b"x")
-    response = client._response_from_raw(raw, b"x", "GET", "/account")
-    assert response.request_method == "GET"
-    assert response.request_path == "/account"
+    response = client._response_from_raw(raw, b"x")
+    assert response.status == 200
 
 
 def test_runtime_user_agent_names_the_interpreter() -> None:

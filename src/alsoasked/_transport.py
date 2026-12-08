@@ -30,9 +30,8 @@ from alsoasked._call import (
     _Deadline,  # pyright: ignore[reportPrivateUsage]
     _SearchState,  # pyright: ignore[reportPrivateUsage]
 )
-from alsoasked._codec import DecodeError, decode_field_errors
+from alsoasked._codec import DecodeError, decode_field_errors, decode_json_body
 from alsoasked._defaults import (
-    BODY_EXCERPT_LIMIT,
     BODY_INACTIVITY_LIMIT,
     IDEMPOTENCY_KEY_RETENTION,
     POLL_GAPS,
@@ -41,7 +40,15 @@ from alsoasked._defaults import (
     START_SEARCH_CONFLICT_BUDGET,
     defaults_dump,
 )
-from alsoasked._engine import Effect, Engine, Send, Sent, Sleep, Slept
+from alsoasked._engine import (
+    Effect,
+    Engine,
+    Send,
+    Sent,
+    Sleep,
+    Slept,
+    outcome_unknown_message,
+)
 from alsoasked._enums import Environment
 from alsoasked._errors import (
     APIError,
@@ -61,12 +68,11 @@ from alsoasked._errors import (
     UnknownEndpointError,
     ValidationError,
 )
-from alsoasked._messages import body_excerpt, request_suffix, rfc3339
-from alsoasked._models import Coordinates, RateLimit, ResponseMeta
+from alsoasked._messages import body_excerpt, call_perform_with_key, request_suffix
+from alsoasked._models import Coordinates, FieldError, RateLimit, ResponseMeta
 from alsoasked._version import __version__
 
 __all__ = [
-    "ASYNC_FIRST_MARGIN",
     "POLL_GAPS",
     "POLL_INTERVAL",
     "SERVER_SYNCHRONOUS_WAIT",
@@ -84,8 +90,6 @@ USER_AGENT_PRODUCT: Final[str] = "also-asked-python"
 # Local request building and mock transports take some time; only a server that keeps sending
 # headers beyond the limit counts as late.
 LOCAL_OVERHEAD_GRACE: Final[float] = 0.05
-MAX_BODY_EXCERPT: Final[int] = BODY_EXCERPT_LIMIT
-ASYNC_FIRST_MARGIN: Final[float] = 10.0
 IDEMPOTENCY_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^[\x21\x23-\x2B\x2D-\x5B\x5D-\x7E]{1,255}$"
 )
@@ -137,8 +141,6 @@ class Response:
         status: The status.
         headers: The headers.
         body: The body.
-        request_method: The request method.
-        request_path: The request path.
         arrived_at: The arrived at.
         request_ids: The request ids.
         ray_ids: The ray ids.
@@ -148,8 +150,6 @@ class Response:
     status: int
     headers: list[tuple[str, str]]
     body: bytes
-    request_method: str = ""
-    request_path: str = ""
     arrived_at: float = 0.0
     request_ids: tuple[str, ...] = ()
     ray_ids: tuple[str, ...] = ()
@@ -169,18 +169,6 @@ class Response:
             if key.lower() == lower:
                 return value
         return None
-
-    def has_header(self, name: str) -> bool:
-        """Return whether the header is present.
-
-        Args:
-            name: The name.
-
-        Returns:
-            The result.
-        """
-        lower = name.lower()
-        return any(key.lower() == lower for key, _ in self.headers)
 
 
 def _runtime_user_agent() -> str:
@@ -619,10 +607,7 @@ class Transport:
         )
 
     def _body_json(self, response: Response) -> object:
-        if not response.body:
-            msg = "empty body"
-            raise DecodeError(msg)
-        return cast("object", json.loads(response.body.decode("utf-8")))
+        return decode_json_body(response.body)
 
     def _body_excerpt(self, body: bytes) -> str:
         return body_excerpt(body)
@@ -698,7 +683,8 @@ class Transport:
                 ray_ids = [*ray_ids, cast("str", body["ray_id"])]
         retryable = status >= 500 and status not in {525, 526}
         cls: type[APIError]
-        extra: dict[str, object] = {}
+        allow: str | None = None
+        field_errors: tuple[FieldError, ...] = ()
         typed_message: str | None = None
         if body_type is not None:
             raw_message = body.get("message") if body is not None else None
@@ -719,13 +705,12 @@ class Transport:
                 "internal_server": ServerError,
             }
             cls = mapping.get(body_type, APIError)
-            if cls is APIError:
-                # Unknown type: keep the 5xx retryability computed above.
-                pass
-            elif body_type == "method_not_allowed":
-                extra["allow"] = response.header("Allow")
-            if body_type in {"validation", "idempotency_key_mismatch"}:
-                extra["field_errors"] = decode_field_errors(body.get("errors") if body else None)
+            allow = response.header("Allow") if body_type == "method_not_allowed" else None
+            field_errors = (
+                decode_field_errors(body.get("errors") if body else None)
+                if body_type in {"validation", "idempotency_key_mismatch"}
+                else ()
+            )
             if body_type == "rate_limit_exceeded" or body_type == "internal_server":
                 retryable = True
             elif cls is not APIError:
@@ -773,7 +758,8 @@ class Transport:
             rate_limit=meta.rate_limit,
             search_id=search_id or (search_state.search_id if search_state else None),
             cause=None,
-            extra=extra,
+            allow=allow,
+            field_errors=field_errors,
         )
         if search_state is not None and search_state.ambiguous and idempotency_key is not None:
             # Only typed invalid_body / insufficient_credits / validation prove no search exists.
@@ -857,10 +843,8 @@ class Transport:
                     f"POST /search returned {response.status} with a body that doesn't decode, "
                     "after an attempt whose outcome was unknown. The search may have been created "
                     "and charged. To get it without paying twice, call "
-                    f'perform_search(terms, idempotency_key="{search_state.idempotency_key}") '
-                    "again within 24 hours of the first attempt, with the same terms in the same "
-                    "order and the same options."
                 )
+                message += call_perform_with_key(search_state.idempotency_key or "")
         message += request_suffix(
             request_ids,
             ray_ids,
@@ -901,29 +885,15 @@ class Transport:
         attempts: int | None = None,
     ) -> NoReturn:
         retry_before = state.first_sent_at + dt.timedelta(seconds=IDEMPOTENCY_KEY_RETENTION)
-        conflict = state.conflict_seen or (
-            isinstance(last_error, APIError) and last_error.status_code == 409
-        )
         attempt_count = attempts if attempts is not None else max(1, len(request_ids))
-        message = (
-            f"No usable response from POST /search after {attempt_count} attempts"
-            + (
-                ": another request is still using the idempotency key. The search may have been "  # pyright: ignore[reportImplicitStringConcatenation]
-                "created and charged. The key becomes usable again within 6 minutes."
-                if conflict
-                else ". The search may have been created and charged."
-            )
-            + " To get the search without paying twice, call "
-            + f'perform_search(terms, idempotency_key="{state.idempotency_key}") again before '
-            + f"{rfc3339(retry_before)}, with the same terms in the same order and the same "
-            + "options."
-        )
-        message += request_suffix(
-            request_ids,
-            ray_ids,
+        message = outcome_unknown_message(
+            state=state,
+            attempt_number=attempt_count,
+            request_ids=tuple(request_ids),
+            ray_ids=tuple(ray_ids),
             method=method,
             path=path,
-            last_response_at=response.arrived_at if response is not None else None,
+            response=response,
             last_attempt_at=state.first_sent_at.timestamp() if response is None else None,
         )
         meta = (
@@ -980,7 +950,6 @@ class Transport:
         search_state: _SearchState | None,
         search_id: str | None,
         is_post: bool,
-        async_state: dict[str, bool] | None,
         async_decider: Callable[[float], bool] | None,
         poll: bool,
         conflict_deadline: _Deadline | None,
@@ -1000,7 +969,6 @@ class Transport:
             max_retry_wait=self.config.max_retry_wait,
             search_state=search_state,
             search_id=search_id,
-            async_state=async_state,
             async_decider=async_decider,
             conflict_deadline=conflict_deadline,
             wait_deadline=wait_deadline,
@@ -1012,7 +980,6 @@ class Transport:
         return Engine(
             call,
             now=self.clock.now,
-            monotonic=self.clock.monotonic,
             draw=self.random,
             typed_status=lambda response: self._typed_body(cast("Response", response))[0],
             retry_after=lambda response: parse_retry_after(
@@ -1032,17 +999,6 @@ class Transport:
                 search_state=call.search_state,
                 search_id=call.search_id,
             ),
-            raise_unexpected=lambda response, cause: self._raise_unexpected(
-                cast("Response", response),
-                method=call.method,
-                path=call.path,
-                attempts=call.attempt_number,
-                request_ids=call.request_ids,
-                ray_ids=call.ray_ids,
-                idempotency_key=call.idempotency_key,
-                search_state=call.search_state,
-                cause=cause,
-            ),
         )
 
     def request_sync(
@@ -1059,7 +1015,6 @@ class Transport:
         search_state: _SearchState | None = None,
         search_id: str | None = None,
         is_post: bool = False,
-        async_state: dict[str, bool] | None = None,
         async_decider: Callable[[float], bool] | None = None,
         poll: bool = False,
         conflict_deadline: _Deadline | None = None,
@@ -1080,7 +1035,6 @@ class Transport:
             search_state: The search call's state.
             search_id: The search being waited on.
             is_post: Whether this is POST /search.
-            async_state: The mutable async-mode flag.
             async_decider: Decides whether a retry sends ``async``.
             poll: Whether this is a wait-for-search poll.
             conflict_deadline: The 409 budget bound.
@@ -1101,7 +1055,6 @@ class Transport:
             search_state=search_state,
             search_id=search_id,
             is_post=is_post,
-            async_state=async_state,
             async_decider=async_decider,
             poll=poll,
             conflict_deadline=conflict_deadline,
@@ -1161,8 +1114,6 @@ class Transport:
         try:
             response = self._read_response(
                 raw,
-                method=call.method,
-                path=call.path,
                 deadline=call.deadline,
                 wait_deadline=call.wait_deadline,
             )
@@ -1196,7 +1147,6 @@ class Transport:
         search_state: _SearchState | None = None,
         search_id: str | None = None,
         is_post: bool = False,
-        async_state: dict[str, bool] | None = None,
         async_decider: Callable[[float], bool] | None = None,
         poll: bool = False,
         conflict_deadline: _Deadline | None = None,
@@ -1216,7 +1166,6 @@ class Transport:
             search_state: The search call's state.
             search_id: The search being waited on.
             is_post: Whether this is POST /search.
-            async_state: The mutable async-mode flag.
             async_decider: Decides whether a retry sends ``async``.
             poll: Whether this is a wait-for-search poll.
             conflict_deadline: The 409 budget bound.
@@ -1237,7 +1186,6 @@ class Transport:
             search_state=search_state,
             search_id=search_id,
             is_post=is_post,
-            async_state=async_state,
             async_decider=async_decider,
             poll=poll,
             conflict_deadline=conflict_deadline,
@@ -1297,8 +1245,6 @@ class Transport:
         try:
             response = await self._read_response_async(
                 raw,
-                method=call.method,
-                path=call.path,
                 wait_deadline=call.wait_deadline,
             )
         except _BodyTimeout as exc:
@@ -1340,8 +1286,6 @@ class Transport:
         self,
         raw: httpx2.Response,
         *,
-        method: str,
-        path: str,
         deadline: _Deadline | None = None,
         wait_deadline: _Deadline | None = None,
     ) -> Response:
@@ -1349,31 +1293,29 @@ class Transport:
         try:
             body = self._read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
         except httpx2.TimeoutException as exc:
-            raise _BodyTimeout(self._response_from_raw(raw, b"", method, path), exc) from exc
+            raise _BodyTimeout(self._response_from_raw(raw, b""), exc) from exc
         except httpx2.DecodingError as exc:
-            raise _BodyFailure(self._response_from_raw(raw, b"", method, path), exc) from exc
+            raise _BodyFailure(self._response_from_raw(raw, b""), exc) from exc
         except httpx2.HTTPError as exc:
-            raise _BodyFailure(self._response_from_raw(raw, b"", method, path), exc) from exc
-        return self._response_from_raw(raw, body, method, path)
+            raise _BodyFailure(self._response_from_raw(raw, b""), exc) from exc
+        return self._response_from_raw(raw, body)
 
     async def _read_response_async(
         self,
         raw: httpx2.Response,
         *,
-        method: str,
-        path: str,
         wait_deadline: _Deadline | None = None,
     ) -> Response:
         self._apply_body_timeout(raw, deadline=None, wait_deadline=wait_deadline)
         try:
             body = await self._read_body_bytes_async(raw, wait_deadline=wait_deadline)
         except httpx2.TimeoutException as exc:
-            raise _BodyTimeout(self._response_from_raw(raw, b"", method, path), exc) from exc
+            raise _BodyTimeout(self._response_from_raw(raw, b""), exc) from exc
         except httpx2.DecodingError as exc:
-            raise _BodyFailure(self._response_from_raw(raw, b"", method, path), exc) from exc
+            raise _BodyFailure(self._response_from_raw(raw, b""), exc) from exc
         except httpx2.HTTPError as exc:
-            raise _BodyFailure(self._response_from_raw(raw, b"", method, path), exc) from exc
-        return self._response_from_raw(raw, body, method, path)
+            raise _BodyFailure(self._response_from_raw(raw, b""), exc) from exc
+        return self._response_from_raw(raw, body)
 
     @staticmethod
     def _read_body_bytes(
@@ -1512,17 +1454,13 @@ class Transport:
                         limits.append(remaining)
             timeouts["read"] = max(0.001, min(limits))
 
-    def _response_from_raw(
-        self, raw: httpx2.Response, body: bytes, method: str, path: str
-    ) -> Response:
+    def _response_from_raw(self, raw: httpx2.Response, body: bytes) -> Response:
         return Response(
             status=raw.status_code,
             headers=[
                 (key.decode("latin-1"), value.decode("latin-1")) for key, value in raw.headers.raw
             ],
             body=body,
-            request_method=method,
-            request_path=path,
             arrived_at=self.clock.now(),
         )
 
