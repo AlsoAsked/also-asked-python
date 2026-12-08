@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import re
 from collections.abc import Mapping, Sequence
-from typing import Final
+from typing import Final, cast
 
 from alsoasked._codec import decode_webhook
 from alsoasked._enums import WebhookVerificationReason
@@ -28,14 +28,18 @@ def _header(headers: Mapping[str, str | Sequence[str]], name: str) -> str | None
     for key, value in headers.items():
         if key.lower() != lower:
             continue
-        if isinstance(value, bytes):
-            return value.decode("latin-1").strip(" \t")
-        if isinstance(value, str):
-            return value.strip(" \t")
-        first = value[0] if value else None
+        raw = cast("object", value)
+        if isinstance(raw, bytes):
+            return raw.decode("latin-1").strip(" \t")
+        if isinstance(raw, str):
+            return raw.strip(" \t")
+        values = cast("Sequence[object]", raw)
+        first = values[0] if values else None
         if isinstance(first, bytes):
             return first.decode("latin-1").strip(" \t")
-        return first.strip(" \t") if first is not None else None
+        if isinstance(first, str):
+            return first.strip(" \t")
+        return None
     return None
 
 

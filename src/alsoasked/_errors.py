@@ -123,7 +123,11 @@ class AlsoAskedError(Exception):
         Returns:
             Every attribute except the transport cause.
         """
-        return {name: value for name, value in self.__dict__.items() if name != "_transport_cause"}
+        return {
+            name: value
+            for name, value in cast("dict[str, object]", self.__dict__).items()
+            if name != "_transport_cause"
+        }
 
     @override
     def __setstate__(self, state: dict[str, object] | None) -> None:
@@ -300,12 +304,14 @@ class APIError(AlsoAskedError):
             search_id=search_id,
             cause=cause,
         )
-        self._type = type
-        self._status_code = status_code
-        self._attempt = _AttemptInfo(tuple(request_ids), tuple(ray_ids), attempts, idempotency_key)
-        self._content_type = content_type
-        self._body_excerpt = body_excerpt
-        self._extra = extra or {}
+        self._type: str | None = type
+        self._status_code: int = status_code
+        self._attempt: _AttemptInfo = _AttemptInfo(
+            tuple(request_ids), tuple(ray_ids), attempts, idempotency_key
+        )
+        self._content_type: str | None = content_type
+        self._body_excerpt: str | None = body_excerpt
+        self._extra: dict[str, object] = extra or {}
 
     @property
     def type(self) -> str | None:
@@ -428,10 +434,10 @@ class RateLimitError(APIError):
         Args:
             message: The message.
             page: The page to resume ``iterate_searches`` from.
-            kwargs: The API error fields.
+            **kwargs: The API error fields.
         """
-        super().__init__(message, **kwargs)  # pyright: ignore[reportArgumentType]
-        self._page = page
+        super().__init__(message, **kwargs)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        self._page: int | None = page
 
     def _set_resume_page(self, page: int) -> None:
         """Record the page to resume ``iterate_searches`` from.
@@ -514,11 +520,13 @@ class UnexpectedResponseError(AlsoAskedError):
             search_id=search_id,
             cause=cause,
         )
-        self._status_code = status_code
-        self._attempt = _AttemptInfo(tuple(request_ids), tuple(ray_ids), attempts, idempotency_key)
-        self._content_type = content_type
-        self._body_excerpt = body_excerpt
-        self._location = location
+        self._status_code: int = status_code
+        self._attempt: _AttemptInfo = _AttemptInfo(
+            tuple(request_ids), tuple(ray_ids), attempts, idempotency_key
+        )
+        self._content_type: str | None = content_type
+        self._body_excerpt: str | None = body_excerpt
+        self._location: str | None = location
 
     @property
     def status_code(self) -> int:
@@ -614,7 +622,9 @@ class APIConnectionError(AlsoAskedError):
             search_id=search_id,
             cause=cause,
         )
-        self._attempt = _AttemptInfo(tuple(request_ids), tuple(ray_ids), attempts, idempotency_key)
+        self._attempt: _AttemptInfo = _AttemptInfo(
+            tuple(request_ids), tuple(ray_ids), attempts, idempotency_key
+        )
 
     @property
     def request_ids(self) -> tuple[str, ...]:
@@ -706,11 +716,13 @@ class SearchOutcomeUnknownError(AlsoAskedError):
             search_id=search_id,
             cause=cause,
         )
-        self._idempotency_key = idempotency_key
-        self._search_inputs = search_inputs
-        self._first_sent_at = first_sent_at
-        self._retry_before = retry_before
-        self._attempt = _AttemptInfo(tuple(request_ids), tuple(ray_ids), attempts, idempotency_key)
+        self._idempotency_key: str = idempotency_key
+        self._search_inputs: SearchInputs = search_inputs
+        self._first_sent_at: dt.datetime = first_sent_at
+        self._retry_before: dt.datetime = retry_before
+        self._attempt: _AttemptInfo = _AttemptInfo(
+            tuple(request_ids), tuple(ray_ids), attempts, idempotency_key
+        )
 
     @property
     def idempotency_key(self) -> str:
@@ -797,8 +809,10 @@ class SearchWaitTimeoutError(AlsoAskedError):
             retry_after=retry_after,
             search_id=search_id,
         )
-        self._last_search = last_search
-        self._attempt = _AttemptInfo(tuple(request_ids), tuple(ray_ids), 0, idempotency_key)
+        self._last_search: Search | None = last_search
+        self._attempt: _AttemptInfo = _AttemptInfo(
+            tuple(request_ids), tuple(ray_ids), 0, idempotency_key
+        )
 
     @property
     def last_search(self) -> Search | None:
@@ -854,7 +868,9 @@ class SearchDeletedError(AlsoAskedError):
             credits=credits,
             rate_limit=rate_limit,
         )
-        self._attempt = _AttemptInfo(tuple(request_ids), tuple(ray_ids), 0, idempotency_key)
+        self._attempt: _AttemptInfo = _AttemptInfo(
+            tuple(request_ids), tuple(ray_ids), 0, idempotency_key
+        )
 
     @property
     def idempotency_key(self) -> str | None:
