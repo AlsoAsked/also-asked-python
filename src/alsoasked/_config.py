@@ -109,7 +109,7 @@ def validate_base_url(base_url: str) -> str:
         base_url: The base URL, including the API version.
 
     Returns:
-        The result.
+        The base URL without a trailing slash.
 
     Raises:
         ConfigurationError: When the operation raises ``ConfigurationError``.
@@ -181,7 +181,7 @@ def make_config(  # noqa: C901 - one check per option
         user_agent_suffix: Text appended to the User-Agent after a space.
 
     Returns:
-        The result.
+        The resolved configuration.
 
     Raises:
         ConfigurationError: When the operation raises ``ConfigurationError``.
@@ -248,7 +248,7 @@ def validate_search_id(search_id: str) -> str:
         search_id: The ID of the search the call is about.
 
     Returns:
-        The result.
+        The search ID.
 
     Raises:
         InvalidArgumentError: When the operation raises ``InvalidArgumentError``.
@@ -266,7 +266,7 @@ def validate_idempotency_key(key: str) -> str:
         key: The idempotency key.
 
     Returns:
-        The result.
+        The key.
 
     Raises:
         InvalidArgumentError: When the operation raises ``InvalidArgumentError``.
@@ -287,7 +287,7 @@ def validate_terms(terms: str | Sequence[str]) -> tuple[str, ...]:
         terms: The search terms, in order.
 
     Returns:
-        The result.
+        The terms as a tuple.
 
     Raises:
         InvalidArgumentError: When the operation raises ``InvalidArgumentError``.
@@ -313,7 +313,7 @@ def validate_coordinates(coordinates: Coordinates | None) -> Coordinates | None:
         coordinates: The point that localises the search, if any.
 
     Returns:
-        The result.
+        The coordinates, or ``None``.
 
     Raises:
         InvalidArgumentError: When the operation raises ``InvalidArgumentError``.

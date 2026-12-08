@@ -15,6 +15,7 @@ from transport_support import record_sleep, response, transport
 
 from alsoasked._body import BodyFailureError, BodyReader, BodyTimeoutError
 from alsoasked._call import _Deadline
+from alsoasked._config import Clock
 from alsoasked._decoding import BodyDecodeError
 
 
@@ -93,6 +94,15 @@ def test_the_body_inactivity_limit_is_the_body_reader_s() -> None:
     client.body_inactivity_limit = 3.5
     assert client.body_inactivity_limit == 3.5
     assert client.body.inactivity_limit == 3.5
+
+
+def test_replacing_the_transport_clock_reaches_the_error_and_body_helpers() -> None:
+    client = transport()
+    replacement = Clock()
+    client.clock = replacement
+    assert client.clock is replacement
+    assert client.errors.clock is replacement
+    assert client.body.clock is replacement
 
 
 def test_body_read_bounds_raise_on_expired_deadline() -> None:

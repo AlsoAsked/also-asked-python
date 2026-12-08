@@ -214,6 +214,14 @@ def test_an_unknown_encoding_is_an_error_even_when_the_raw_bytes_are_json() -> N
         assert "'snappy'" in str(caught.value)
 
 
+def test_an_error_status_with_an_unknown_encoding_names_the_encoding() -> None:
+    with serving(respond(b'{"status": "not_found"}', encoding="snappy", status=404)) as server:
+        with pytest.raises(APIError) as caught:
+            _ = sync_client(server.base_url).get_search("abc")
+        assert "'snappy'" in str(caught.value)
+        assert caught.value.status_code == 404
+
+
 def test_a_truncated_error_response_is_still_an_api_error() -> None:
     body = gzip.compress(b'{"status": "internal_server", "message": "down"}')[:-6]
     with serving(respond(body, encoding="gzip", status=503)) as server:

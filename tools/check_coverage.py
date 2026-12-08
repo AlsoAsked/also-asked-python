@@ -4,9 +4,9 @@ Usage:
     uv run --locked python tools/check_coverage.py
 
 Reads ``.coverage`` from the test run. The overall floor is 90% of statements, and the webhook,
-retry and error files need 100%: ``_webhooks.py``, ``_errors.py`` and the request, body and
-response-classification files ``_transport.py``, ``_body.py`` and ``_response_errors.py``.
-Generated locale constants are the only exclusion (plan section 4.1).
+retry and error files need 100%: ``_webhooks.py``, ``_errors.py`` and the request, body, response
+and configuration files ``_transport.py``, ``_body.py``, ``_response_errors.py``, ``_response.py``
+and ``_config.py``. Generated locale constants are the only exclusion (plan section 4.1).
 """
 
 import json
@@ -28,6 +28,8 @@ RETRY_FILES = (
     "src/alsoasked/_transport.py",
     "src/alsoasked/_body.py",
     "src/alsoasked/_response_errors.py",
+    "src/alsoasked/_response.py",
+    "src/alsoasked/_config.py",
 )
 
 

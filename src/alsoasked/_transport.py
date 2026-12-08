@@ -1,8 +1,11 @@
-"""The HTTP transport: configuration, requests, retries, deadlines and errors.
+"""The request and retry drivers: sending, retrying, deadlines and the delete confirmation.
 
-This is the only module, apart from the clients that declare ``http_client``, allowed to import
-``httpx2``. Every request sets the absolute URL, headers, timeout and ``follow_redirects=False``;
-no httpx2 exception escapes the public API (plan sections 2.2, 2.3 and 3).
+The configuration, the received response, the error built from it and the body reads live in
+``_config``, ``_response``, ``_response_errors`` and ``_body``. This module and the clients that
+declare ``http_client`` are the only ones that send with ``httpx2``; ``_body`` reads from its
+responses and ``_bounded`` wraps its pools. Every request sets the absolute URL, headers, timeout
+and ``follow_redirects=False``; no httpx2 exception escapes the public API (plan sections 2.2, 2.3
+and 3).
 """
 
 import asyncio
@@ -78,12 +81,23 @@ class Transport:
             async_sleep: The async sleep function, replaced in tests.
         """
         self.config: ClientConfig = config
-        self.clock: Clock = clock or config.clock
+        self._clock: Clock = clock or config.clock
         self.random: Callable[[], float] = randomness or random.random
         self.key_factory: Callable[[], str] = key_factory or (lambda: str(uuid.uuid4()))
-        self.errors: ResponseErrors = ResponseErrors(self.clock)
-        self.body: BodyReader = BodyReader(self.clock, body_inactivity_limit)
+        self.errors: ResponseErrors = ResponseErrors(self._clock)
+        self.body: BodyReader = BodyReader(self._clock, body_inactivity_limit)
         self._async_sleep_seam: Callable[[float], Awaitable[None]] | None = async_sleep
+
+    @property
+    def clock(self) -> Clock:
+        """The clock seam, real time unless a test replaces it."""
+        return self._clock
+
+    @clock.setter
+    def clock(self, clock: Clock) -> None:
+        self._clock = clock
+        self.errors.clock = clock
+        self.body.clock = clock
 
     @property
     def body_inactivity_limit(self) -> float:
@@ -100,7 +114,7 @@ class Transport:
         """Return a fresh UUID v4, validating the internal key seam.
 
         Returns:
-            The result.
+            The new key.
         """
         return validate_idempotency_key(self.key_factory())
 
@@ -108,7 +122,7 @@ class Transport:
         """Return a generated key for a call that didn't supply one.
 
         Returns:
-            The result.
+            The new key.
         """
         return self.new_idempotency_key()
 
@@ -141,8 +155,6 @@ class Transport:
         if seconds > 0:
             self.clock.sleep(seconds)
 
-    # -- request loops --------------------------------------------------------
-
     def _attempt_headers(self, limit: float) -> httpx2.Timeout:
         """Build an httpx2 timeout: the read limit applies through response headers.
 
@@ -150,7 +162,7 @@ class Transport:
             limit: The time-to-headers limit in seconds.
 
         Returns:
-            The result.
+            The httpx2 timeout for one attempt.
         """
         effective = max(0.001, limit)
         return httpx2.Timeout(
@@ -547,7 +559,7 @@ class Transport:
             deadline: The call's overall deadline, if any.
 
         Returns:
-            The result.
+            True when the search is confirmed deleted.
         """
         try:
             response, _ = self.request_sync(
@@ -581,7 +593,7 @@ class Transport:
             request_timeout: The per-attempt time-to-headers limit in seconds.
 
         Returns:
-            The result.
+            True when the search is confirmed deleted.
         """
         try:
             response, _ = await self.request_async(

@@ -146,7 +146,7 @@ class AlsoAskedError(Exception):
         """Return the message, which never contains either secret.
 
         Returns:
-            The result.
+            The message.
         """
         return self._message
 
@@ -155,7 +155,7 @@ class AlsoAskedError(Exception):
         """Return a representation without secrets.
 
         Returns:
-            The result.
+            The class name and the message.
         """
         return f"{type(self).__name__}({self._message!r})"
 
@@ -925,7 +925,7 @@ class WebhookBodyTooLargeError(AlsoAskedError):
         """Create a body-cap error.
 
         Args:
-            max_body_bytes: The largest response body to accept, in bytes.
+            max_body_bytes: The webhook body cap, in bytes.
         """
         super().__init__(
             f"The webhook body is larger than the {max_body_bytes} byte limit.", retryable=False

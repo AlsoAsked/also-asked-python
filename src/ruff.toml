@@ -4,12 +4,13 @@
 extend = "../pyproject.toml"
 
 [lint.flake8-tidy-imports.banned-api]
-"httpx2".msg = "httpx2 stays out of the public API; use it only in the transport module and where http_client is declared."
+"httpx2".msg = "httpx2 stays out of the public API; use it only in the transport modules and where http_client is declared."
 "anyio".msg = "The async client supports asyncio only; use asyncio."
 "trio".msg = "The async client supports asyncio only; use asyncio."
 
 [lint.per-file-ignores]
-# The modules that declare the http_client parameter may import httpx2.
+# The modules that import httpx2: the transport and the clients that declare the http_client
+# parameter, the body reader, and the pool wrapper.
 "alsoasked/_transport.py" = [
   "TID251",
   # The request methods take the call's inputs; the send loops return once per outcome.

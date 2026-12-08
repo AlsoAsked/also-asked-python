@@ -39,7 +39,7 @@ def parse_datetime(value: object, *, default: dt.datetime | None = None) -> dt.d
         default: What to return for a missing or unusable value.
 
     Returns:
-        The result.
+        The parsed time, or ``default`` for a missing or unusable value.
     """
     if not isinstance(value, str):
         return default
@@ -93,7 +93,7 @@ def decode_result(wire: object) -> Result:
         wire: The decoded JSON object, as the API sent it.
 
     Returns:
-        The result.
+        The result, with its nested results.
     """
     data = _object(wire)
     return Result(
@@ -118,7 +118,7 @@ def decode_query(wire: object) -> Query:
         wire: The decoded JSON object, as the API sent it.
 
     Returns:
-        The result.
+        The query and its results.
     """
     data = _object(wire)
     status = _text(data.get("status"))
@@ -140,7 +140,7 @@ def decode_coordinates(wire: object) -> Coordinates | None:
         wire: The decoded JSON object, as the API sent it.
 
     Returns:
-        The result.
+        The coordinates, or ``None`` when the body has none.
     """
     data = _object(wire)
     latitude = _number(data.get("latitude"))
@@ -158,7 +158,7 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         meta: The response metadata to attach to the model.
 
     Returns:
-        The result.
+        The search.
 
     Raises:
         DecodeError: When the operation raises ``DecodeError``.
@@ -199,7 +199,7 @@ def decode_search_summary(wire: object) -> SearchSummary:
         wire: The decoded JSON object, as the API sent it.
 
     Returns:
-        The result.
+        The search summary.
 
     Raises:
         DecodeError: When the operation raises ``DecodeError``.
@@ -235,7 +235,7 @@ def decode_account(wire: object, *, meta: ResponseMeta) -> Account:
         meta: The response metadata to attach to the model.
 
     Returns:
-        The result.
+        The account.
 
     Raises:
         DecodeError: When the operation raises ``DecodeError``.
@@ -270,7 +270,7 @@ def decode_page(wire: object, *, meta: ResponseMeta) -> SearchPage:
         meta: The response metadata to attach to the model.
 
     Returns:
-        The result.
+        The page of search summaries.
 
     Raises:
         DecodeError: When the operation raises ``DecodeError``.
@@ -294,7 +294,7 @@ def decode_field_errors(wire: object) -> tuple[FieldError, ...]:
         wire: The decoded JSON object, as the API sent it.
 
     Returns:
-        The result.
+        The field errors, empty when the body lists none.
     """
     out: list[FieldError] = []
     for item in _list(wire):
@@ -366,7 +366,7 @@ def normalise_v1(body: JsonObject) -> JsonObject:
         body: The response body.
 
     Returns:
-        The result.
+        The body in the v1.1 shape.
 
     Raises:
         DecodeError: When the operation raises ``DecodeError``.
@@ -406,10 +406,10 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
             normalised.
 
     Args:
-        raw: The raw response.
+        raw: The raw webhook request body.
 
     Returns:
-        The result.
+        The webhook event.
     """
     try:
         body = cast("object", json.loads(raw.decode("utf-8")))
