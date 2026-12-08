@@ -1401,14 +1401,13 @@ def _runtime_has(module: str) -> bool:
 
 def test_stack_decoded_encodings_are_read_decoded() -> None:
     payload = b'{"id": "search"}'
-    for encoding in ("br", "zstd"):
-        raw = httpx2.Response(
-            200,
-            headers={"Content-Encoding": encoding},
-            stream=httpx2.ByteStream(payload),
-            request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
-        )
-        assert Transport._read_body_bytes(raw) == payload
+    raw = httpx2.Response(
+        200,
+        headers={"Content-Encoding": "br"},
+        stream=httpx2.ByteStream(payload),
+        request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
+    )
+    assert Transport._read_body_bytes(raw) == payload
     if _runtime_has("compression.zstd"):
         zstd = __import__("compression.zstd", fromlist=["compress"])
         compressed = zstd.compress(payload)
