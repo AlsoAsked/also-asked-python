@@ -88,3 +88,6 @@ All notable changes to this project are documented in this file. The format is b
   `deadline` step argument, so the skips file is empty and no lane's pass is hidden by a merge. The
   merge is one function, a lane that disagrees with another is a failure, and the contract tag
   comes from the submodule rather than from three typed copies.
+- The conformance runner reads each scenario's top-level `keys` (it read a field no scenario uses),
+  falls back to real UUIDs when a scenario lists none, and fails a run whose SDK asks for more keys
+  than the scenario lists; a self-test with an SDK that generates a key per attempt covers it.
