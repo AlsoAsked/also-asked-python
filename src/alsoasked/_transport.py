@@ -51,6 +51,7 @@ from alsoasked._engine import (
 )
 from alsoasked._enums import Environment
 from alsoasked._errors import (
+    AlsoAskedError,
     APIError,
     AuthenticationError,
     BadRequestError,
@@ -1497,7 +1498,7 @@ class Transport:
                 return False
             typed = cast("dict[str, object]", wire)
             return typed.get("deleted") is True
-        except Exception:  # noqa: BLE001 - the caller raises the DELETE's not_found instead
+        except (DecodeError, UnicodeDecodeError, json.JSONDecodeError, AlsoAskedError):
             return False
 
     async def _confirm_deleted_async(
@@ -1530,7 +1531,7 @@ class Transport:
                 return False
             typed = cast("dict[str, object]", wire)
             return typed.get("deleted") is True
-        except Exception:  # noqa: BLE001
+        except (DecodeError, UnicodeDecodeError, json.JSONDecodeError, AlsoAskedError):
             return False
 
 

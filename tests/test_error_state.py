@@ -8,7 +8,7 @@ import pytest
 
 import alsoasked
 from alsoasked import _errors
-from alsoasked._models import SearchInputs
+from alsoasked._models import FieldError, SearchInputs
 
 _SEARCH_INPUTS = SearchInputs(
     terms=("shoes",),
@@ -22,6 +22,24 @@ _SEARCH_INPUTS = SearchInputs(
 _NOW = dt.datetime(2026, 12, 7, tzinfo=dt.UTC)
 
 
+def _method_error() -> alsoasked.MethodNotAllowedError:
+    error = alsoasked.MethodNotAllowedError("m", status_code=405)
+    error._allow = "POST"  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+    return error
+
+
+def _validation_error() -> alsoasked.ValidationError:
+    error = alsoasked.ValidationError("m", status_code=422)
+    error._field_errors = (FieldError(field="terms", message="bad"),)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+    return error
+
+
+def _rate_limit_error() -> alsoasked.RateLimitError:
+    error = alsoasked.RateLimitError("m", status_code=429)
+    error._set_resume_page(3)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+    return error
+
+
 def _instances() -> list[alsoasked.AlsoAskedError]:
     return [
         alsoasked.AlsoAskedError("m", request_id="r", ray_id="y", credits=1, retry_after=1.0),
@@ -29,6 +47,9 @@ def _instances() -> list[alsoasked.AlsoAskedError]:
         alsoasked.InvalidArgumentError("terms"),
         alsoasked.APIError("m", status_code=500),
         alsoasked.AuthenticationError("m", status_code=401),
+        _method_error(),
+        _validation_error(),
+        _rate_limit_error(),
         alsoasked.UnexpectedResponseError("m", status_code=302, location="/elsewhere"),
         alsoasked.APIConnectionError("m", attempts=2),
         alsoasked.APITimeoutError("m", attempts=2),
@@ -44,6 +65,12 @@ def _instances() -> list[alsoasked.AlsoAskedError]:
             "m", search_id="s", last_search=None, idempotency_key="key"
         ),
         alsoasked.SearchDeletedError("m", search_id="s", idempotency_key="key"),
+        alsoasked.InsufficientPlanError("m", status_code=402),
+        alsoasked.InsufficientCreditsError("m", status_code=402),
+        alsoasked.BadRequestError("m", status_code=400),
+        alsoasked.NotFoundError("m", status_code=404),
+        alsoasked.UnknownEndpointError("m", status_code=404),
+        alsoasked.ServerError("m", status_code=500),
         alsoasked.WebhookVerificationError("signature_mismatch", "m"),
         alsoasked.WebhookMalformedBodyError("m"),
         alsoasked.WebhookBodyTooLargeError(10),

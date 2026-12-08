@@ -126,7 +126,7 @@ class AlsoAskedError(Exception):
         return {
             name: value
             for name, value in cast("dict[str, object]", self.__dict__).items()
-            if name != "_transport_cause"
+            if name != "cause"
         }
 
     @override

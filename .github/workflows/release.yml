@@ -216,6 +216,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/memory-venv"
           "$RUNNER_TEMP/memory-venv/bin/pip" install --no-deps dist/*.whl
+          "$RUNNER_TEMP/memory-venv/bin/pip" install -r dist/runtime-requirements.txt
           "$RUNNER_TEMP/memory-venv/bin/python" tools/memory_budget.py
         env:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}

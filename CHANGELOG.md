@@ -65,3 +65,6 @@ All notable changes to this project are documented in this file. The format is b
   socket pass on the newest.
 - The error classes carry `allow` and `field_errors` as real fields; the retry engine no longer
   passes an unused function; and the async flag lives in the search state rather than a dict.
+- Fix-check follow-ups: gzip/br/zstd bodies decode through the HTTP stack, delete confirmation
+  catches only SDK and decode errors, 409 conflicts stop selecting the conflict message unless
+  the 409 budget ended the call, and the examples include `handle_errors`.
