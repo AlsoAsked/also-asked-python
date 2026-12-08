@@ -175,7 +175,8 @@ def _check_terms_and_iterator(client: AlsoAskedClient) -> None:
     for term in ("[error]", "[no_results]", "[delay 1]"):
         client.start_search(term)
     started = client.start_search("[timeout]")
-    waited = client.wait_for_search(started.id, wait_timeout=120)
+    # The sandbox finishes [timeout] 120 s after the POST; leave headroom for scheduling.
+    waited = client.wait_for_search(started.id, wait_timeout=150)
     _expect(waited.is_complete, "[timeout] eventually completes")
     for seen, _summary in enumerate(client.iterate_searches(count=100), start=1):
         if seen >= MAX_PAGES:
