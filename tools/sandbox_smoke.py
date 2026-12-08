@@ -137,9 +137,6 @@ def _check_error_terms(api_key: str, client: AlsoAskedClient, counter: Counter) 
         counter.count == EXPECTED_RETRIES,
         f"[rate_limit] sent {counter.count} requests, expected 3",
     )
-    # The sandbox may already be rate-limiting this key, in which case the first request gets a
-    # shorter Retry-After than max_retry_wait and the policy raises at once. The deterministic
-    # assertion is the one-request case with retries or the wait budget at zero.
     for overrides in ({"max_retries": 0}, {"max_retry_wait": 0}):
         counter.reset()
         with _client(api_key, http_client=counter.http, **overrides) as one:
