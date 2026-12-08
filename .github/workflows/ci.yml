@@ -127,9 +127,13 @@ jobs:
         run: mise run test
       - name: Socket conformance pass on the newest runtime
         if: ${{ matrix.python == '3.15.2' }}
+        env:
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: mise run results:socket
       - name: Merge and check results on the newest runtime
         if: ${{ matrix.python == '3.15.2' }}
+        env:
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: |
           mise run results:in-process
           mise exec -- uv run --locked python tools/merge_results.py .cache/results-in-process.json .cache/results-socket.json .cache/results.json

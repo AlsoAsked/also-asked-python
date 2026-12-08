@@ -57,11 +57,11 @@ All notable changes to this project are documented in this file. The format is b
   reset: 409 attempts have their own budget and no longer spend `max_retries`.
 - Responses the HTTP stack decodes itself (`br`, `zstd`) are now read through that decoder instead of
   being handed to the JSON decoder as compressed bytes.
-- The sandbox smoke job now uses the Python the CI job installed, and `[rate_limit]` tolerates a
-  Retry-After already shortened by live sandbox rate limiting.
+- The sandbox smoke job and the newest-runtime socket pass now use the Python their jobs
+  installed; the smoke suite's 3-request `[rate_limit]` case uses the default `max_retry_wait`.
 - Release signing no longer receives the removed `--repository`/`--environment` flags, the release
   verify job installs runtime dependencies before the memory probe, and API-break can read the
   built wheel. CI now runs only the in-process results pass on the floor runtime and merges the
   socket pass on the newest.
 - The error classes carry `allow` and `field_errors` as real fields; the retry engine no longer
-  passes an unused callback; and the async flag lives in the search state rather than a dict.
+  passes an unused function; and the async flag lives in the search state rather than a dict.
