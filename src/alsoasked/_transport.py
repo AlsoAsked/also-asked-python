@@ -19,7 +19,6 @@ import time
 import unicodedata
 import urllib.parse
 import uuid
-import zlib
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Final, NoReturn, cast, final
@@ -32,6 +31,7 @@ from alsoasked._call import (
     _SearchState,  # pyright: ignore[reportPrivateUsage]
 )
 from alsoasked._codec import DecodeError, decode_field_errors, decode_json_body
+from alsoasked._decoding import BodyDecodeError, BodyDecoder, UnsupportedEncodingError
 from alsoasked._defaults import (
     BODY_INACTIVITY_LIMIT,
     POLL_GAPS,
@@ -146,6 +146,7 @@ class Response:
         request_ids: The request ids.
         ray_ids: The ray ids.
         attempts: The attempts.
+        unsupported_encoding: The Content-Encoding no decoder handles, when the body is undecoded.
     """
 
     status: int
@@ -155,6 +156,7 @@ class Response:
     request_ids: tuple[str, ...] = ()
     ray_ids: tuple[str, ...] = ()
     attempts: int = 0
+    unsupported_encoding: str | None = None
 
     def header(self, name: str) -> str | None:
         """Return the first header value, case-insensitively.
@@ -855,7 +857,12 @@ class Transport:
                 if search_state is not None and search_state.ambiguous
                 else None
             )
-            message = decode_failure_message(response.status, identity, resend_key=resend_key)
+            message = decode_failure_message(
+                response.status,
+                identity,
+                resend_key=resend_key,
+                encoding=response.unsupported_encoding,
+            )
         return unexpected_response_error(
             message,
             status=response.status,
@@ -1325,11 +1332,11 @@ class Transport:
         self._apply_body_timeout(raw, deadline=deadline, wait_deadline=wait_deadline)
         try:
             body = self._read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
+        except UnsupportedEncodingError as exc:
+            return self._response_from_raw(raw, exc.body, unsupported_encoding=exc.encoding)
         except httpx2.TimeoutException as exc:
             raise _BodyTimeout(self._response_from_raw(raw, b""), exc) from exc
-        except httpx2.DecodingError as exc:
-            raise _BodyFailure(self._response_from_raw(raw, b""), exc) from exc
-        except httpx2.HTTPError as exc:
+        except (httpx2.HTTPError, BodyDecodeError) as exc:
             raise _BodyFailure(self._response_from_raw(raw, b""), exc) from exc
         return self._response_from_raw(raw, body)
 
@@ -1342,11 +1349,11 @@ class Transport:
         self._apply_body_timeout(raw, deadline=None, wait_deadline=wait_deadline)
         try:
             body = await self._read_body_bytes_async(raw, wait_deadline=wait_deadline)
+        except UnsupportedEncodingError as exc:
+            return self._response_from_raw(raw, exc.body, unsupported_encoding=exc.encoding)
         except httpx2.TimeoutException as exc:
             raise _BodyTimeout(self._response_from_raw(raw, b""), exc) from exc
-        except httpx2.DecodingError as exc:
-            raise _BodyFailure(self._response_from_raw(raw, b""), exc) from exc
-        except httpx2.HTTPError as exc:
+        except (httpx2.HTTPError, BodyDecodeError) as exc:
             raise _BodyFailure(self._response_from_raw(raw, b""), exc) from exc
         return self._response_from_raw(raw, body)
 
@@ -1357,7 +1364,7 @@ class Transport:
         deadline: _Deadline | None = None,
         wait_deadline: _Deadline | None = None,
     ) -> bytes:
-        """Read a response body, checking compressed framing for completeness.
+        """Read a response body raw and decode it, proving a compressed stream finished.
 
         Args:
             raw: The raw.
@@ -1365,40 +1372,30 @@ class Transport:
             wait_deadline: The wait-timeout bound.
 
         Returns:
-            The result.
+            The decoded body.
 
         Raises:
-            httpx2.DecodingError: When the gzip stream has no end-of-stream marker.
+            UnsupportedEncodingError: With the undecoded body, when no decoder handles the
+                response's Content-Encoding.
         """
         if raw.is_stream_consumed:
             # Mock and in-memory transports hand back an already-decoded response.
             return raw.read()
-        encoding = raw.headers.get("Content-Encoding", "").lower()
-        if encoding not in {"", "identity", "gzip", "x-gzip"}:
-            # The HTTP stack decodes br, zstd and combined encodings; reading raw would hand
-            # compressed bytes to the JSON decoder.
+        try:
+            decoder = BodyDecoder(raw.headers.get("Content-Encoding"))
+        except UnsupportedEncodingError as exc:
             chunks: list[bytes] = []
-            for chunk in raw.iter_bytes():
+            for chunk in raw.iter_raw():
                 Transport._check_body_bounds(deadline, wait_deadline)
                 chunks.append(chunk)
-            return b"".join(chunks)
-        chunks = []
+            exc.body = b"".join(chunks)
+            raise
+        decoded: list[bytes] = []
         for chunk in raw.iter_raw():
             Transport._check_body_bounds(deadline, wait_deadline)
-            chunks.append(chunk)
-        if encoding in {"", "identity"}:
-            return b"".join(chunks)
-        compressed = b"".join(chunks)
-        decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
-        try:
-            body = decompressor.decompress(compressed) + decompressor.flush()
-        except zlib.error as exc:
-            msg = "the gzip body is corrupt"
-            raise httpx2.DecodingError(msg) from exc
-        if not decompressor.eof:
-            msg = "gzip stream ended before its end-of-stream marker"
-            raise httpx2.DecodingError(msg)
-        return body
+            decoded.append(decoder.feed(chunk))
+        decoded.append(decoder.finish())
+        return b"".join(decoded)
 
     @staticmethod
     async def _read_body_bytes_async(
@@ -1411,37 +1408,29 @@ class Transport:
             wait_deadline: The wait-timeout bound.
 
         Returns:
-            The result.
+            The decoded body.
 
         Raises:
-            httpx2.DecodingError: When the gzip stream has no end-of-stream marker.
+            UnsupportedEncodingError: With the undecoded body, when no decoder handles the
+                response's Content-Encoding.
         """
         if raw.is_stream_consumed:
             return await raw.aread()
-        encoding = raw.headers.get("Content-Encoding", "").lower()
-        if encoding not in {"", "identity", "gzip", "x-gzip"}:
+        try:
+            decoder = BodyDecoder(raw.headers.get("Content-Encoding"))
+        except UnsupportedEncodingError as exc:
             chunks: list[bytes] = []
-            async for chunk in raw.aiter_bytes():
+            async for chunk in raw.aiter_raw():
                 Transport._check_body_bounds(None, wait_deadline)
                 chunks.append(chunk)
-            return b"".join(chunks)
-        chunks = []
+            exc.body = b"".join(chunks)
+            raise
+        decoded: list[bytes] = []
         async for chunk in raw.aiter_raw():
             Transport._check_body_bounds(None, wait_deadline)
-            chunks.append(chunk)
-        if encoding in {"", "identity"}:
-            return b"".join(chunks)
-        compressed = b"".join(chunks)
-        decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
-        try:
-            body = decompressor.decompress(compressed) + decompressor.flush()
-        except zlib.error as exc:
-            msg = "the gzip body is corrupt"
-            raise httpx2.DecodingError(msg) from exc
-        if not decompressor.eof:
-            msg = "gzip stream ended before its end-of-stream marker"
-            raise httpx2.DecodingError(msg)
-        return body
+            decoded.append(decoder.feed(chunk))
+        decoded.append(decoder.finish())
+        return b"".join(decoded)
 
     @staticmethod
     def _check_body_bounds(deadline: _Deadline | None, wait_deadline: _Deadline | None) -> None:
@@ -1487,8 +1476,11 @@ class Transport:
                         limits.append(remaining)
             timeouts["read"] = max(0.001, min(limits))
 
-    def _response_from_raw(self, raw: httpx2.Response, body: bytes) -> Response:
+    def _response_from_raw(
+        self, raw: httpx2.Response, body: bytes, *, unsupported_encoding: str | None = None
+    ) -> Response:
         return Response(
+            unsupported_encoding=unsupported_encoding,
             status=raw.status_code,
             headers=[
                 (key.decode("latin-1"), value.decode("latin-1")) for key, value in raw.headers.raw
