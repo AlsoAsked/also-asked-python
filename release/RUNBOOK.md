@@ -3,11 +3,11 @@
 ## Version and prerequisites
 
 - Version constant: `src/alsoasked/_version.py`; `pyproject.toml` carries the same version.
-- Contract pin: `conformance` at `contract-v1.1.1` (a cut-off redirect scenario, the keyword-argument
-  names check and runner rules on top of v1.1.0's header trickle and short compressed streams;
+- Contract pin: `conformance` at `contract-v1.1.2` (wording and mock fixes, and the contract's own label, on top
+  of `contract-v1.1.1`'s cut-off redirect scenario, keyword-argument names check and runner rules, and v1.1.0's
+  header trickle and short compressed streams;
   `contract-v1.0.1` added the 409 retry-budget scenario and `contract-v1.0.0` was the freeze).
-  `mise run release` needs the submodule on the latest tag. Conformance `main` is ahead with wording
-  fixes and a port-file fix, to ship in a later patch.
+  `mise run release` needs the submodule on the latest tag.
 - Every registry action needs the owner's yes in the session first. TestPyPI's pending publisher
   names `AlsoAsked/also-asked-python`, workflow `release.yml`, environment `testpypi`; PyPI's names
   the same workflow and environment `pypi`.
