@@ -8,6 +8,7 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 
 ### Changed
 
+- The conformance contract is pinned at v1.1.17, which describes the conformance trace this SDK already writes.
 - The conformance contract is pinned at v1.1.16, and the in-process conformance run writes the normalised `trace` of each
   passed result (elapsed virtual time, the requests in order with their virtual time, each step's outcome), which the
   cross-SDK review compares; `InProcessTransport` logs each request for it.
