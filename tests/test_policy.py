@@ -1,4 +1,4 @@
-"""Table-driven tests for the pure retry policy (contract)."""
+"""Table-driven tests for the pure retry policy."""
 
 import pytest
 

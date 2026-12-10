@@ -326,3 +326,49 @@ def test_ids_and_durations_of_the_wrong_type_are_invalid_arguments() -> None:
         client.wait_for_search("abc123", wait_timeout=cast("float", cast("object", "5")))
     with pytest.raises(alsoasked.InvalidArgumentError):
         client.get_account(deadline=cast("float", cast("object", "1")))
+
+
+def _is_closed(http: httpx2.Client | httpx2.AsyncClient) -> bool:
+    return http.is_closed
+
+
+def test_the_sync_client_is_a_context_manager_that_closes_what_it_created() -> None:
+    with AlsoAskedClient(KEY) as client:
+        assert client.environment is alsoasked.Environment.SANDBOX
+        owned = client._http
+        assert not _is_closed(owned)
+    assert _is_closed(owned)
+
+
+def test_a_context_manager_leaves_an_injected_client_open() -> None:
+    http = httpx2.Client(transport=httpx2.MockTransport(lambda _request: httpx2.Response(200)))
+    with AlsoAskedClient(KEY, base_url="http://127.0.0.1:9/v1.1", http_client=http):
+        pass
+    assert not http.is_closed
+    http.close()
+
+
+@pytest.mark.anyio
+async def test_the_async_client_is_a_context_manager_and_from_env_needs_a_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with alsoasked.AsyncAlsoAskedClient(KEY) as client:
+        owned = client._http
+        assert not _is_closed(owned)
+    assert _is_closed(owned)
+    monkeypatch.delenv("ALSOASKED_API_KEY", raising=False)
+    with pytest.raises(ConfigurationError):
+        alsoasked.AsyncAlsoAskedClient.from_env()
+
+
+def test_depth_page_and_count_must_be_integers() -> None:
+    client = _client([])
+    with pytest.raises(alsoasked.InvalidArgumentError) as depth:
+        client.perform_search("a", depth=cast("int", cast("object", "2")))
+    assert depth.value.argument == "depth"
+    with pytest.raises(alsoasked.InvalidArgumentError) as page:
+        client.list_searches(page=cast("int", cast("object", "1")))
+    assert page.value.argument == "page"
+    with pytest.raises(alsoasked.InvalidArgumentError) as count:
+        client.list_searches(count=cast("int", cast("object", 1.5)))
+    assert count.value.argument == "count"

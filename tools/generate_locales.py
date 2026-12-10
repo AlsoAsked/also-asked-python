@@ -1,4 +1,4 @@
-"""Write the Language and Region constants from the conformance repo's locales.json (contract).
+"""Write the Language and Region constants from the conformance repo's locales.json.
 
 Usage:
     uv run --locked python tools/generate_locales.py          # rewrite src/alsoasked/_locales.py

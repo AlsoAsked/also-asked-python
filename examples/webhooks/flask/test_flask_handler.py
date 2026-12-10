@@ -1,4 +1,4 @@
-"""Test the Flask handler with signed bodies (contract)."""
+"""Test the Flask handler with signed bodies."""
 
 import os
 import time

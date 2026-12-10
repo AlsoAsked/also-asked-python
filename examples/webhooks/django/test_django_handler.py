@@ -1,4 +1,4 @@
-"""Test the Django handler with signed bodies (contract)."""
+"""Test the Django handler with signed bodies."""
 
 import os
 import time

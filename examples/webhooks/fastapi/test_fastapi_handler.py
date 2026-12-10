@@ -1,4 +1,4 @@
-"""Test the FastAPI handler with signed bodies (contract)."""
+"""Test the FastAPI handler with signed bodies."""
 
 import os
 import time

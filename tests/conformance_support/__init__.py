@@ -1,1 +1,1 @@
-"""The Python conformance runner (contract)."""
+"""The Python conformance runner."""
