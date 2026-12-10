@@ -342,17 +342,12 @@ default-groups = ["dev", "brotli"]
 [tool.uv.build-backend]
 module-name = "alsoasked"
 module-root = "src"
-# The sdist carries the examples for source consumers; the tests need the repo's tools and the
-# conformance data, so they stay out. Conformance data, fixtures and local caches never ship.
-source-include = [
-  "examples/**",
-  "conformance-skips.json",
-]
+# The sdist carries the sources and the package's tests' own files only: the examples, the skips file and the
+# conformance data stay in the repo (plan section 5), and local caches never ship.
 source-exclude = [
   "conformance/**",
-  "examples/.venv/**",
-  "examples/.mypy_cache/**",
-  "examples/.ruff_cache/**",
+  "conformance-skips.json",
+  "examples/**",
   "**/__pycache__/**",
   "**/.pytest_cache/**",
   ".cache/**",

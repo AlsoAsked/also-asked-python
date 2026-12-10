@@ -56,6 +56,10 @@ with AlsoAskedClient.from_env(max_retries=0) as client:
 
 ### Webhook handler
 
+A delivery can be hundreds of megabytes. Django answers a body over `DATA_UPLOAD_MAX_MEMORY_SIZE` (2,621,440 bytes by
+default) with a 413 as soon as anything reads `request.body`, a middleware that parses every request's body included, so
+raise it in `settings.py`: `DATA_UPLOAD_MAX_MEMORY_SIZE = 1024**3`.
+
 <!-- snippet: webhook_django -->
 ```python
 import logging
