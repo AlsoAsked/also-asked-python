@@ -6,6 +6,7 @@ import copy
 import json
 import re
 import threading
+import urllib.parse
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
@@ -72,6 +73,7 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         self.index = 0
         self.base_path = base_path
         self.unexpected: list[str] = []
+        self.log: list[tuple[str, float]] = []
         self._lock = threading.Lock()
         self._lane_exchanges: dict[int, list[dict[str, Any]]] = {}
         for exchange in self.exchanges:
@@ -148,7 +150,10 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
     @override
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path[len(self.base_path) :] or "/"
+        sorted_query = urllib.parse.urlencode(sorted(request.url.params.multi_items()))
         with self._lock:
+            entry = f"{request.method} {path}{'?' + sorted_query if sorted_query else ''}"
+            self.log.append((entry, self.clock.mono))
             exchange = self._next_exchange(request, path)
             if exchange is None:
                 self.unexpected.append(f"{request.method} {request.url.path}")

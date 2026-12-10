@@ -8,6 +8,9 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 
 ### Changed
 
+- The conformance contract is pinned at v1.1.16, and the in-process conformance run writes the normalised `trace` of each
+  passed result (elapsed virtual time, the requests in order with their virtual time, each step's outcome), which the
+  cross-SDK review compares; `InProcessTransport` logs each request for it.
 - `Engine._retry` hands counting a conflict wait to `_spend_conflict`, which keeps it under the lint complexity limit.
 - The development history moved from `CHANGELOG.md` to this file. `CHANGELOG.md` now lists only the changes users of the SDK need to know about, starting with "Initial release".
 - `_transport.py` (1,665 lines) is five modules: `_config.py` (the client's configuration and argument
