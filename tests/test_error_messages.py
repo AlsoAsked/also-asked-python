@@ -14,6 +14,7 @@ import pytest
 
 from alsoasked import (
     AlsoAskedClient,
+    APIError,
     AsyncAlsoAskedClient,
     Environment,
     RateLimitError,
@@ -315,6 +316,50 @@ def test_the_409_and_other_outcome_unknown_messages_use_their_own_lead() -> None
     with pytest.raises(SearchOutcomeUnknownError) as lost:
         sync_client(reset, Clock(), max_retries=0).start_search("beans")
     assert "To get it without paying twice, call" in str(lost.value)
+
+
+UNTYPED_409S = [
+    httpx2.Response(409, text="<html>conflict</html>", headers={"Content-Type": "text/html"}),
+    httpx2.Response(409, json={"message": "busy"}),
+    httpx2.Response(409, json={"status": "conflict"}),
+]
+
+
+@pytest.mark.parametrize("untyped", UNTYPED_409S)
+def test_an_untyped_409_is_an_api_error_and_is_not_retried(untyped: httpx2.Response) -> None:
+    calls = 0
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        return untyped
+
+    with pytest.raises(APIError) as caught:
+        sync_client(handler, Clock()).start_search("beans")
+    assert not isinstance(caught.value, SearchOutcomeUnknownError)
+    assert caught.value.status_code == 409
+    assert caught.value.retryable is False
+    assert calls == 1
+
+
+@pytest.mark.parametrize("untyped", UNTYPED_409S)
+def test_an_untyped_409_after_a_lost_response_uses_the_generic_message(
+    untyped: httpx2.Response,
+) -> None:
+    calls = 0
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx2.ReadError("reset", request=request)
+        return untyped
+
+    with pytest.raises(SearchOutcomeUnknownError) as caught:
+        sync_client(handler, Clock()).start_search("beans")
+    assert "another request is still using the idempotency key" not in str(caught.value)
+    assert "To get it without paying twice, call" in str(caught.value)
+    assert calls == 2
 
 
 def test_the_stack_exception_on_cause_holds_no_request_and_so_no_api_key() -> None:

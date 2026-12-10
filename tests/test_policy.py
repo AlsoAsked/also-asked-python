@@ -106,7 +106,7 @@ def test_classify_response_classes() -> None:
 def test_conflict_retry_uses_its_own_counter() -> None:
     action = classify(
         409,
-        typed_status=None,
+        typed_status="idempotency_key_in_progress",
         is_post=True,
         poll=False,
         retry_after=1.0,
@@ -118,6 +118,22 @@ def test_conflict_retry_uses_its_own_counter() -> None:
     assert isinstance(action, Retry)
     assert action.conflict is True
     assert action.delay == 2.5
+
+
+@pytest.mark.parametrize("typed_status", [None, "conflict"])
+def test_an_untyped_conflict_is_never_retried(typed_status: str | None) -> None:
+    action = classify(
+        409,
+        typed_status=typed_status,
+        is_post=True,
+        poll=False,
+        retry_after=1.0,
+        retry_number=1,
+        conflict_attempt=1,
+        max_retry_wait=60.0,
+        draw=lambda: 0.5,
+    )
+    assert isinstance(action, Raise)
 
 
 def test_rate_limit_wait_budget_and_poll_rule() -> None:

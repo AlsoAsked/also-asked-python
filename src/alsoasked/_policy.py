@@ -90,7 +90,8 @@ def classify(
 
     Args:
         status: The HTTP status.
-        typed_status: The body's ``status`` field, or ``None``.
+        typed_status: The body's ``status`` field, or ``None``; only a 409 with
+            ``idempotency_key_in_progress`` is a conflict.
         is_post: Whether this is POST /search.
         poll: Whether this is a wait-for-search poll.
         retry_after: The parsed Retry-After, or ``None``.
@@ -106,7 +107,7 @@ def classify(
         return Done()
     if HTTPStatus.MULTIPLE_CHOICES <= status < HTTPStatus.BAD_REQUEST:
         return Raise()
-    if status == HTTPStatus.CONFLICT and is_post:
+    if status == HTTPStatus.CONFLICT and is_post and typed_status == "idempotency_key_in_progress":
         return _conflict_retry(retry_after, conflict_attempt, draw())
     if status == HTTPStatus.TOO_MANY_REQUESTS:
         return _rate_limit_retry(retry_after, retry_number, max_retry_wait, draw, poll=poll)

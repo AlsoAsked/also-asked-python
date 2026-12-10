@@ -329,7 +329,7 @@ def test_request_policy_poll_429_and_conflict() -> None:
     assert isinstance(polled, Retry)
     conflict = classify(
         409,
-        typed_status=None,
+        typed_status="idempotency_key_in_progress",
         is_post=True,
         poll=False,
         retry_after=2,
@@ -438,7 +438,7 @@ def test_conflict_without_search_state_and_connection_wait_cut() -> None:
     client = transport(max_retries=1)
     http = httpx2.Client(
         transport=httpx2.MockTransport(
-            lambda _request: httpx2.Response(409, json={"status": "conflict"})
+            lambda _request: httpx2.Response(409, json={"status": "idempotency_key_in_progress"})
         )
     )
     with pytest.raises(APITimeoutError):
