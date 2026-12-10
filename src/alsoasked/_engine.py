@@ -257,11 +257,7 @@ class Engine:
             call.mark_ambiguous()
             call.mark_async()
         if action.conflict:
-            call.conflict_attempt += 1
-            if call.search_state is not None:
-                call.search_state.conflict_seen = True
-                if call.conflict_deadline is not None and call.conflict_deadline.expired():
-                    call.search_state.conflict_budget_exhausted = True
+            self._spend_conflict()
         elif call.poll and action.rate_limited:
             pass
         else:
@@ -279,6 +275,15 @@ class Engine:
             if action.conflict and call.search_state is not None:
                 call.search_state.conflict_budget_exhausted = True
             self._raise_deadline_expired(response)
+
+    def _spend_conflict(self) -> None:
+        """Count a conflict wait, and note when the conflict budget ran out."""
+        call = self.call
+        call.conflict_attempt += 1
+        if call.search_state is not None:
+            call.search_state.conflict_seen = True
+            if call.conflict_deadline is not None and call.conflict_deadline.expired():
+                call.search_state.conflict_budget_exhausted = True
 
     # -- finishing and errors ------------------------------------------------
 

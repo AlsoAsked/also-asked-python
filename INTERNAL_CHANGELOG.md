@@ -8,6 +8,7 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 
 ### Changed
 
+- `Engine._retry` hands counting a conflict wait to `_spend_conflict`, which keeps it under the lint complexity limit.
 - The development history moved from `CHANGELOG.md` to this file. `CHANGELOG.md` now lists only the changes users of the SDK need to know about, starting with "Initial release".
 - `_transport.py` (1,665 lines) is five modules: `_config.py` (the client's configuration and argument
   validation), `_response.py` (a received response and its header parsing), `_response_errors.py` (turning a
