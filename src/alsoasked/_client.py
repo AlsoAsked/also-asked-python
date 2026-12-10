@@ -518,9 +518,10 @@ class AlsoAskedClient:
         ``fresh`` is, and terms that are equal after the server's trimming count once.
 
         Unlike the API's operation, this waits: one term is a synchronous request, several terms
-        are polled. It typically takes 15 to 30 seconds and can block for up to 20 minutes; in a
-        web request, use ``start_search`` and a webhook instead. It returns a complete search,
-        which can still hold queries with the status ``error``.
+        are polled. It typically takes 15 to 30 seconds and can block for up to 20 minutes; the
+        POST of one term alone can block for about 4.2 minutes before its last response
+        headers. In a web request, use ``start_search`` and a webhook instead. It returns a
+        complete search, which can still hold queries with the status ``error``.
 
         If it raises ``SearchOutcomeUnknownError``, the search may have been created and charged.
         To get it without paying twice, call ``perform_search`` again with the same terms in the
@@ -595,7 +596,7 @@ class AlsoAskedClient:
         order, the same options and ``idempotency_key=error.idempotency_key`` before
         ``error.retry_before``; it replays the search and waits for it.
 
-        Under the defaults a call can block for about 2.5 minutes before its last response
+        Under the defaults a call can block for about 2.8 minutes before its last response
         headers, and ``deadline`` bounds the whole call.
 
         Args:

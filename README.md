@@ -253,6 +253,15 @@ This Django handler answers 401 to a failed verification, 2xx and a log line to 
 over Django's limit, and ignores an event from the other environment, because one signing key signs live and
 sandbox webhook events.
 
+A delivery can be hundreds of megabytes (a 1,000-term depth-3 search is about 250 MB). Django raises
+`RequestDataTooBig`, a 413, when anything reads `request.body` of a request over `DATA_UPLOAD_MAX_MEMORY_SIZE`, which is
+2,621,440 bytes by default, and that includes a middleware that parses every request's body before your view. Raise it
+in `settings.py`:
+
+```python
+DATA_UPLOAD_MAX_MEMORY_SIZE = 1024**3  # bytes: a webhook body can be hundreds of megabytes
+```
+
 <!-- snippet: webhook_django -->
 ```python
 import logging
@@ -377,8 +386,9 @@ The worst-case time to the last response headers under the defaults:
 | Call | Worst case |
 |---|---|
 | `get_account`, `get_search`, `delete_search`, `list_searches` | about 2.5 minutes |
-| `start_search` | about 2.5 minutes, plus 15 seconds of 409 retries |
-| `perform_search`, `wait_for_search` | 20 minutes (`wait_timeout`) |
+| `start_search` | about 2.8 minutes |
+| `perform_search` with one term, the POST | about 4.2 minutes |
+| `perform_search`, `wait_for_search`, the whole call | 20 minutes (`wait_timeout`) |
 
 Reading a large body adds time that `deadline` (sync) or `wait_timeout` (while waiting) bounds in total on the client
 the SDK creates; an asyncio timeout does the same for the async client. Pass `deadline=` in seconds on the sync

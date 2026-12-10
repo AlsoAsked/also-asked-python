@@ -22,12 +22,14 @@ def sdist(tmp_path: Path, *names: str) -> Path:
     return path
 
 
-def test_source_tests_and_examples_pass(tmp_path: Path) -> None:
-    path = sdist(tmp_path, "src/alsoasked/__init__.py", "tests/test_x.py", "examples/core/q.py")
+def test_source_and_tests_pass_and_examples_and_the_skips_file_fail(tmp_path: Path) -> None:
+    path = sdist(tmp_path, "src/alsoasked/__init__.py", "tests/test_x.py")
     assert check_package.check_sdist(path) == []
+    shipped = sdist(tmp_path, "examples/core/q.py", "conformance-skips.json")
+    assert len(check_package.check_sdist(shipped)) == 2
 
 
 def test_hidden_and_key_files_under_an_allowed_prefix_fail(tmp_path: Path) -> None:
-    path = sdist(tmp_path, "tests/.env", "examples/deploy.pem", "tests/.local/notes.py")
+    path = sdist(tmp_path, "tests/.env", "tests/deploy.pem", "tests/.local/notes.py")
     problems = check_package.check_sdist(path)
     assert len(problems) == 3

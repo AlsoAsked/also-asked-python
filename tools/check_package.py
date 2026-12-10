@@ -17,16 +17,14 @@ WHEEL_ALLOWED_SUFFIXES = (".dist-info/",)
 SDIST_ALLOWED = {
     "PKG-INFO",
     "pyproject.toml",
-    "pyproject.toml.orig",
+    "pyproject.toml.orig",  # uv's build backend keeps the pyproject.toml it rewrote
     "LICENSE",
     "README.md",
-    "conformance-skips.json",
-    "examples",
     "src",
     "src/alsoasked",
     "tests",
 }
-SDIST_ALLOWED_PREFIXES = ("src/alsoasked/", "tests/", "examples/")
+SDIST_ALLOWED_PREFIXES = ("src/alsoasked/", "tests/")
 SDIST_SECRET_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx")
 SDIST_ALLOWED_HIDDEN = {".python-version"}
 FORBIDDEN_PARTS = {
