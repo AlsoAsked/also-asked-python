@@ -1,5 +1,5 @@
 # ruff: noqa: S603, S607
-"""Report public API changes against the previous tag with griffe (plan section 4.1).
+"""Report public API changes against the previous tag with griffe.
 
 Report-only before 1.0.0: the script prints the report and exits 0. From 1.0.0 it exits 1 on a
 breaking change. The baseline is the latest v* tag before the checked commit, so a release tag is

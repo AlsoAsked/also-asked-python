@@ -1,4 +1,4 @@
-"""Every exported name, member, dataclass field and enum member is documented (plan section 3).
+"""Every exported name, member, dataclass field and enum member is documented.
 
 griffe resolves the re-exports in ``alsoasked.__all__`` to their private modules. pydoclint's
 ``check-class-attributes`` requires fields and enum members to be documented in the class

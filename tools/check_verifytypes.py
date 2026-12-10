@@ -1,4 +1,4 @@
-"""Fail unless basedpyright's --verifytypes report is complete and fully documented (plan 3).
+"""Fail unless basedpyright's --verifytypes report is complete and fully documented.
 
 Usage:
     uv run --locked basedpyright --verifytypes alsoasked --ignoreexternal --outputjson > report.json

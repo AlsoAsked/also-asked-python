@@ -1,4 +1,4 @@
-"""Table-driven tests for the pure retry policy (plan section 2.6)."""
+"""Table-driven tests for the pure retry policy."""
 
 import pytest
 

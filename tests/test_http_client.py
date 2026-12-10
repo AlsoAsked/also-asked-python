@@ -1,4 +1,4 @@
-"""httpx2's MockTransport is how unit tests fake HTTP, passed through ``http_client=`` (plan 3)."""
+"""httpx2's MockTransport is how unit tests fake HTTP, passed through ``http_client=``."""
 
 import inspect
 from typing import cast

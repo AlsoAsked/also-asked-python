@@ -54,7 +54,7 @@ OPERATIONS = [
 @pytest.mark.parametrize(("model", "name"), HELPER_PROPERTIES)
 def test_helpers_are_properties(model: type, name: str) -> None:
     # A bound method is always truthy, so `if search.is_complete:` would treat a running search
-    # as complete if the helper were a method (plan section 2.1).
+    # as complete if the helper were a method.
     assert isinstance(static_member(model, name), property)
 
 

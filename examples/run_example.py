@@ -1,6 +1,6 @@
 """Run one example against a mock session and compare its stdout with the expected file.
 
-This is the local equivalent of the CI examples job (plan section 2.17). It starts no server: set
+This is the local equivalent of the CI examples job. It starts no server: set
 ALSOASKED_BASE_URL to a running mock server's session prefix, or pass --server to start one.
 
 Usage:

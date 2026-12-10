@@ -1,7 +1,7 @@
 """Focused transport tests for local validation, retry and deadline branches.
 
 The conformance scenarios exercise the wire behaviour; these cover the defensive and injected-client
-branches that the frozen scenario corpus does not reach (plan section 4.1).
+branches that the frozen scenario corpus does not reach.
 """
 
 from __future__ import annotations

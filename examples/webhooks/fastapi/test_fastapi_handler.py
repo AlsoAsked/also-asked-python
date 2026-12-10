@@ -1,4 +1,4 @@
-"""Test the FastAPI handler with signed bodies (plan section 2.17)."""
+"""Test the FastAPI handler with signed bodies."""
 
 import os
 import time

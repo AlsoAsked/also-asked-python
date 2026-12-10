@@ -1,4 +1,4 @@
-"""Sandbox smoke suite (plan section 4.6).
+"""Sandbox smoke suite.
 
 Runs on push to ``main`` and in the release verify job. Reads the rate-limit and credit thresholds
 first; on a push, below a threshold it skips, and in a release verify job it fails. Exact request
@@ -29,7 +29,7 @@ from alsoasked import (
 
 MIN_CREDITS = 40
 MIN_RATE_REMAINING = 40
-# Plan 4.6 budgets: 120 credits per SDK repo, 200 per 300 s per key. The account's live figures
+# Budgets: 120 credits per SDK repo, 200 per 300 s per key. The account's live figures
 # govern the skip; these are only the local floor when headers are absent.
 MAX_PAGES = 2
 EXPECTED_RETRIES = 3

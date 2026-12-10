@@ -1,4 +1,4 @@
-# The library's own lint config: the root config plus the import bans of plan section 3, which apply
+# The library's own lint config: the root config plus the import bans, which apply
 # to src/ only. httpx2 stays out of the public API except as the http_client injection point, and
 # polling sleeps use asyncio.sleep, so anyio and trio are banned too.
 extend = "../pyproject.toml"

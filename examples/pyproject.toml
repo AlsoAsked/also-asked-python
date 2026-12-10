@@ -1,5 +1,5 @@
 # The examples are their own uv project with their own uv.lock, so framework and job-library
-# dependencies never enter the SDK's manifest or lockfile (plan section 2.17). They run on one
+# dependencies never enter the SDK's manifest or lockfile. They run on one
 # Python, the newest, which Django 6.1 needs to be 3.12 or later.
 [project]
 name = "alsoasked-examples"

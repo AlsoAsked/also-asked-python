@@ -1,5 +1,5 @@
 # ruff: noqa: S310
-"""Sign the built distributions with PEP 740 attestations (plan section 4.8).
+"""Sign the built distributions with PEP 740 attestations.
 
 Runs in the publish job, which has `id-token: write`. It uses the stable
 `pypi-attestations` Python API, not the experimental CLI, and writes

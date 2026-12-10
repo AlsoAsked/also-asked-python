@@ -1,4 +1,4 @@
-"""Run every runnable example against its example mock session (plan section 2.17).
+"""Run every runnable example against its example mock session.
 
 Usage:
     uv run --locked python tools/run_examples.py

@@ -20,7 +20,7 @@ uv = "0.13.10"
 # Python comes from actions/setup-python in CI and from the machine locally, never a uv download.
 UV_PYTHON_DOWNLOADS = "never"
 UV_NO_PROGRESS = "1"
-# Every Python tool runs from uv.lock through `uv run --locked`, never uvx (plan section 3). The
+# Every Python tool runs from uv.lock through `uv run --locked`, never uvx. The
 # shared conformance scripts are standard-library Python and run on the project's interpreter too,
 # so a pyenv shim that lacks the .python-version interpreter isn't in the way.
 PY = "uv run --locked python"
@@ -66,7 +66,7 @@ run = [
 depends = ["examples-lint"]
 
 [tasks.ty]
-description = "ty, advisory only (plan section 3)"
+description = "ty, advisory only"
 run = "uv run --locked ty check"
 
 [tasks."examples:sync"]

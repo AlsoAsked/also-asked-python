@@ -1,4 +1,4 @@
-"""Focused tests for the edges the conformance scenarios don't reach (plan section 4.1).
+"""Focused tests for the edges the conformance scenarios don't reach.
 
 These cover the webhook verifier, v1 normalisation, error pickling and the local validation paths.
 """

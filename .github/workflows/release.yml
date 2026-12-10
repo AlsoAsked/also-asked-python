@@ -148,7 +148,7 @@ jobs:
     needs: [build]
     if: ${{ github.event_name == 'push' }}
     environment: sandbox
-    # The memory budget job: 30 minutes, not the template's 15 (plan section 4.1).
+    # The memory budget job: 30 minutes, not the template's 15.
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i/spot=false/retry=false
     timeout-minutes: 30
     env:
@@ -571,7 +571,7 @@ jobs:
     needs: [rehearse-build]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
     environment: sandbox
-    # The memory budget job: 30 minutes, not the template's 15 (plan section 4.1).
+    # The memory budget job: 30 minutes, not the template's 15.
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i/spot=false/retry=false
     timeout-minutes: 30
     env:

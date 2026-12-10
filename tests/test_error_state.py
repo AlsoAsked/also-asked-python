@@ -1,4 +1,4 @@
-"""Every error keeps its public fields through pickle and deepcopy (plan section 3)."""
+"""Every error keeps its public fields through pickle and deepcopy."""
 
 import copy
 import datetime as dt

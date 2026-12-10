@@ -1,4 +1,4 @@
-"""Install the lowest direct dependencies in a fresh venv and run the suite (plan section 3).
+"""Install the lowest direct dependencies in a fresh venv and run the suite.
 
 uv rejects --locked with --resolution lowest-direct, so this is its own job. It deliberately uses
 `uv pip install` without --locked; this script also records whether `exclude-newer` is honoured.

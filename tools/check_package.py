@@ -1,7 +1,7 @@
-"""Check the wheel and sdist against the package-contents allow-list (plan section 5).
+"""Check the wheel and sdist against the package-contents allow-list.
 
 No conformance data, fixtures, caches or local environments may ship. The wheel holds the package
-only; the sdist holds the package, examples, tests and the project metadata needed to rebuild.
+only; the sdist holds the package, examples and the project metadata needed to rebuild.
 
 Usage:
     uv run --locked python tools/check_package.py <dist-dir>
