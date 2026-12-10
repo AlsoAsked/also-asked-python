@@ -382,7 +382,8 @@ def _result_with_trace(
     entry["trace"] = {
         "elapsed": round(elapsed, 2),
         "requests": [
-            {"request": request, "at": round(at - started_at, 2)} for request, at in inprocess.log
+            {"request": request, "at": round(at - (started_at if origin is None else origin), 2)}
+            for request, at, origin in inprocess.log
         ],
         "steps": outcomes,
     }

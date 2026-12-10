@@ -73,7 +73,7 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         self.index = 0
         self.base_path = base_path
         self.unexpected: list[str] = []
-        self.log: list[tuple[str, float]] = []
+        self.log: list[tuple[str, float, float | None]] = []
         self._lock = threading.Lock()
         self._lane_exchanges: dict[int, list[dict[str, Any]]] = {}
         for exchange in self.exchanges:
@@ -152,12 +152,17 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         path = request.url.path[len(self.base_path) :] or "/"
         sorted_query = urllib.parse.urlencode(sorted(request.url.params.multi_items()))
         with self._lock:
-            entry = f"{request.method} {path}{'?' + sorted_query if sorted_query else ''}"
-            self.log.append((entry, self.clock.mono))
             exchange = self._next_exchange(request, path)
             if exchange is None:
                 self.unexpected.append(f"{request.method} {request.url.path}")
                 return httpx2.Response(418, json={"message": "unexpected"})
+            lane_origin = (
+                self._lane_started.get(exchange["lane"])
+                if exchange.get("lane") is not None
+                else None
+            )
+            entry = f"{request.method} {path}{'?' + sorted_query if sorted_query else ''}"
+            self.log.append((entry, self.clock.mono, lane_origin))
         expected = exchange["request"]
         problems: list[str] = []
         window = expected.get("window")
