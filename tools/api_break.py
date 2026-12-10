@@ -49,6 +49,9 @@ def check(repo: Path, wheel: Path | None) -> int:
     """Compare the source tree or the built wheel with the baseline and return the exit code."""
     baseline = baseline_ref(repo)
     if baseline is None:
+        if _git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+            sys.stderr.write("shallow clone without a v* tag: fetch the tags and history first\n")
+            return 1
         sys.stdout.write("no earlier v* tag: no API baseline to compare\n")
         return 0
     sys.stdout.write(f"baseline {baseline}\n")

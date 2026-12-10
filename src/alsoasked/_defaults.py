@@ -1,4 +1,4 @@
-"""The SDK's defaults, matching ``contract/defaults.json`` (plan section 2.6)."""
+"""The SDK's defaults, matching ``contract/defaults.json``."""
 
 from typing import Final
 

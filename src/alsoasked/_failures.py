@@ -6,7 +6,7 @@ and undecodable-response errors; every one is built here from the same inputs.
 
 import datetime as dt
 
-from alsoasked._call import _SearchState  # pyright: ignore[reportPrivateUsage]
+from alsoasked._call import SearchState
 from alsoasked._defaults import IDEMPOTENCY_KEY_RETENTION
 from alsoasked._errors import (
     SearchDeletedError,
@@ -24,7 +24,7 @@ from alsoasked._models import ResponseMeta, Search
 
 
 def outcome_unknown_error(
-    state: _SearchState,
+    state: SearchState,
     *,
     attempts: int,
     identity: RequestIdentity,
@@ -44,7 +44,13 @@ def outcome_unknown_error(
 
     Returns:
         The error.
+
+    Raises:
+        RuntimeError: If the state belongs to a wait on a known search, which has no POST.
     """
+    if state.idempotency_key is None or state.search_inputs is None:  # pragma: no cover
+        msg = "an unknown outcome needs the POST's key and inputs"
+        raise RuntimeError(msg)
     return SearchOutcomeUnknownError(
         outcome_unknown_message(
             key=state.idempotency_key,
@@ -53,7 +59,7 @@ def outcome_unknown_error(
             attempts=attempts,
             identity=identity,
         ),
-        idempotency_key=state.idempotency_key or "",
+        idempotency_key=state.idempotency_key,
         search_inputs=state.search_inputs,
         first_sent_at=state.first_sent_at,
         retry_before=state.first_sent_at + dt.timedelta(seconds=IDEMPOTENCY_KEY_RETENTION),

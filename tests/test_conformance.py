@@ -34,9 +34,7 @@ def test_conformance_corpus_is_present() -> None:
     [
         (entry["id"], case["name"] if case else None)
         for entry in scenarios.MANIFEST["scenarios"]
-        if "wire-only" not in entry["tags"]
-        and "local" not in entry["tags"]
-        and "python" in entry.get("onlyFor", ["python"])
+        if "wire-only" not in entry["tags"] and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if not case or "python" in case.get("onlyFor", ["python"])
     ],
@@ -57,9 +55,7 @@ def test_sync_scenario_in_process(scenario_id: str, case: str | None) -> None:
     [
         (entry["id"], case["name"] if case else None)
         for entry in scenarios.MANIFEST["scenarios"]
-        if "wire-only" not in entry["tags"]
-        and "local" not in entry["tags"]
-        and "python" in entry.get("onlyFor", ["python"])
+        if "wire-only" not in entry["tags"] and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if (not case or "python" in case.get("onlyFor", ["python"]))
         and not scenarios.is_deadline_scenario(entry["id"], case["name"] if case else None)

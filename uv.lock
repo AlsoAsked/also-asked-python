@@ -17,6 +17,7 @@ version = "1.0.0b1"
 source = { editable = "." }
 default-groups = ["brotli", "dev"]
 dependencies = [
+    { name = "httpcore2" },
     { name = "httpx2" },
     { name = "typing-extensions", marker = "python_full_version < '3.12'" },
 ]
@@ -43,6 +44,7 @@ release = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpcore2", specifier = ">=2.12.0,<3" },
     { name = "httpx2", specifier = ">=2.12.0,<3" },
     { name = "typing-extensions", marker = "python_full_version < '3.12'", specifier = ">=4.4" },
 ]

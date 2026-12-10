@@ -1,4 +1,4 @@
-"""Wire decoding shared by the clients and webhook verification (plan sections 2.4 and 2.11).
+"""Wire decoding shared by the clients and webhook verification.
 
 Unknown fields are ignored. A missing or null non-nullable field takes the manifest's default;
 ``id`` is the one field whose absence makes decoding fail.
@@ -65,6 +65,10 @@ def _integer(value: object, default: int = 0) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
+def _optional_integer(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _boolean(value: object, default: bool | None = False) -> bool | None:
     return value if isinstance(value, bool) else default
 
@@ -128,8 +132,6 @@ def decode_query(wire: object) -> Query:
         language_fallback=_boolean(data.get("language_fallback"), None),
         region_fallback=_boolean(data.get("region_fallback"), None),
         results=tuple(decode_result(item) for item in _list(data.get("results"))),
-        # ``queries`` was non-null; Query keeps no such marker, so the public helper is simply
-        # status == "success".
     )
 
 
@@ -161,7 +163,7 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         The search.
 
     Raises:
-        DecodeError: When the operation raises ``DecodeError``.
+        DecodeError: If the body isn't a search object, or it has no ID.
     """
     if not isinstance(wire, dict):
         msg = f"body is a JSON {type(wire).__name__}, not an object"
@@ -179,9 +181,7 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         coordinates=decode_coordinates(data),
         status=_optional_text(data.get("status")),
         deleted=_boolean(data.get("deleted"), False) is True,
-        depth=_integer(data.get("depth"))
-        if _integer(data.get("depth")) or data.get("depth") == 0
-        else None,
+        depth=_optional_integer(data.get("depth")),
         cached=_boolean(data.get("cached"), None),
         created_at=parse_datetime(data.get("created_at"), default=EPOCH) or EPOCH,
         updated_at=parse_datetime(data.get("updated_at"), default=EPOCH) or EPOCH,
@@ -202,7 +202,7 @@ def decode_search_summary(wire: object) -> SearchSummary:
         The search summary.
 
     Raises:
-        DecodeError: When the operation raises ``DecodeError``.
+        DecodeError: If the item isn't an object, or it has no ID.
     """
     data = _object(wire)
     summary_id = data.get("id")
@@ -216,9 +216,7 @@ def decode_search_summary(wire: object) -> SearchSummary:
         coordinates=decode_coordinates(data),
         status=_optional_text(data.get("status")),
         deleted=_boolean(data.get("deleted"), False) is True,
-        depth=_integer(data.get("depth"))
-        if _integer(data.get("depth")) or data.get("depth") == 0
-        else None,
+        depth=_optional_integer(data.get("depth")),
         cached=_boolean(data.get("cached"), None),
         created_at=parse_datetime(data.get("created_at"), default=EPOCH) or EPOCH,
         updated_at=parse_datetime(data.get("updated_at"), default=EPOCH) or EPOCH,
@@ -238,7 +236,7 @@ def decode_account(wire: object, *, meta: ResponseMeta) -> Account:
         The account.
 
     Raises:
-        DecodeError: When the operation raises ``DecodeError``.
+        DecodeError: If the body isn't an account object.
     """
     if not isinstance(wire, dict):
         msg = f"body is a JSON {type(wire).__name__}, not an object"
@@ -273,7 +271,7 @@ def decode_page(wire: object, *, meta: ResponseMeta) -> SearchPage:
         The page of search summaries.
 
     Raises:
-        DecodeError: When the operation raises ``DecodeError``.
+        DecodeError: If the body isn't a page object.
     """
     if not isinstance(wire, dict):
         msg = f"body is a JSON {type(wire).__name__}, not an object"
@@ -360,7 +358,7 @@ def _checked_results(value: object, where: str) -> list[JsonObject]:
 
 
 def normalise_v1(body: JsonObject) -> JsonObject:
-    """Normalise an API v1 body to the v1.1 shape before decoding (plan section 2.11).
+    """Normalise an API v1 body to the v1.1 shape before decoding.
 
     Args:
         body: The response body.
@@ -369,7 +367,7 @@ def normalise_v1(body: JsonObject) -> JsonObject:
         The body in the v1.1 shape.
 
     Raises:
-        DecodeError: When the operation raises ``DecodeError``.
+        DecodeError: If the body isn't an object.
     """
     queries = body.get("queries")
     if queries is not None and not isinstance(queries, list):

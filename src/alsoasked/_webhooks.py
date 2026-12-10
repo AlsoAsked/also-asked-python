@@ -1,4 +1,4 @@
-"""Webhook verification (plan sections 2.11 and 2.12)."""
+"""Webhook verification."""
 
 import datetime as dt
 import hashlib

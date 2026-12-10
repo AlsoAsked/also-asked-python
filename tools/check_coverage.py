@@ -30,6 +30,9 @@ RETRY_FILES = (
     "src/alsoasked/_response_errors.py",
     "src/alsoasked/_response.py",
     "src/alsoasked/_config.py",
+    "src/alsoasked/_engine.py",
+    "src/alsoasked/_policy.py",
+    "src/alsoasked/_call.py",
 )
 
 

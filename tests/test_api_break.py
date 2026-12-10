@@ -40,6 +40,16 @@ def test_first_tag_has_no_baseline(repo: Path, capsys: pytest.CaptureFixture[str
     assert "no earlier v* tag" in capsys.readouterr().out
 
 
+def test_a_shallow_clone_without_tags_fails_instead_of_passing(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    commit(repo, "0.1.0", "a: int", "v0.1.0")
+    commit(repo, "0.2.0", "a: int", "v0.2.0")
+    clone = tmp_path_factory.mktemp("shallow")
+    git(clone, "clone", "-q", "--depth", "1", "--no-tags", repo.as_uri(), ".")
+    assert check(clone, None) == 1
+
+
 def test_tagged_head_is_compared_with_the_previous_tag(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

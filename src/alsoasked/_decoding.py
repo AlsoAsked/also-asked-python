@@ -1,4 +1,4 @@
-"""Content-encoding decoders that prove a compressed body arrived whole (plan section 2.2).
+"""Content-encoding decoders that prove a compressed body arrived whole.
 
 The HTTP stack's own decoders don't all notice a stream that ends early: deflate without its
 Adler-32 trailer, or brotli through the ``brotli`` package, decode what arrived and report success.

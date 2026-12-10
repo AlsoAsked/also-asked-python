@@ -21,9 +21,14 @@ classifiers = [
   "Programming Language :: Python :: 3.15",
   "Typing :: Typed",
 ]
-# httpx2 is the one runtime dependency and stays out of the public API except as the http_client
-# injection point. The floor is GHSA-8xx6-hgc6-gc2m's fix; 3.x means a new SDK major (plan section 3).
-dependencies = ["httpx2>=2.12.0,<3", "typing-extensions>=4.4; python_version < '3.12'"]
+# httpx2 and httpcore2 (pinned to httpx2's release, and imported directly for the total time
+# bound) are the runtime dependencies; httpx2 stays out of the public API except as the http_client
+# injection point. The floor is GHSA-8xx6-hgc6-gc2m's fix; 3.x means a new SDK major.
+dependencies = [
+  "httpcore2>=2.12.0,<3",
+  "httpx2>=2.12.0,<3",
+  "typing-extensions>=4.4; python_version < '3.12'",
+]
 
 [project.urls]
 Changelog = "https://github.com/AlsoAsked/also-asked-python/blob/main/CHANGELOG.md"
@@ -32,7 +37,7 @@ Homepage = "https://alsoasked.com"
 Source = "https://github.com/AlsoAsked/also-asked-python"
 
 [dependency-groups]
-# Every tool runs through `uv run --locked` from this lockfile; no uvx (plan section 3). A ruff, mypy
+# Every tool runs through `uv run --locked` from this lockfile; no uvx. A ruff, mypy
 # or pytest upgrade is its own change, because ALL, strict and pytest's strict grow with new versions.
 dev = [
   "anyio==4.16.0",
@@ -44,7 +49,7 @@ dev = [
   "pydoclint==0.12.0",
   "pytest==9.2.0",
   "ruff==0.17.6",
-  # Advisory only (plan section 3): the newest ty past the cooldown is 0.0.112; 1.0.0 is from 2026-12-01.
+  # Advisory only: the newest ty past the cooldown is 0.0.112; 1.0.0 is from 2026-12-01.
   "ty==0.0.112",
 ]
 # The br conformance case needs a brotli decoder. It is a default group, but the free-threaded CI
@@ -200,7 +205,7 @@ reportUnnecessaryTypeIgnoreComment = "none"
 [tool.coverage.run]
 branch = true
 source = ["alsoasked"]
-# The coverage floor excludes only the generated locale constants (plan section 4.1).
+# The coverage floor excludes only the generated locale constants.
 omit = ["*/alsoasked/_locales.py"]
 
 [tool.coverage.report]
@@ -267,7 +272,7 @@ ignore = [
   "Q004",
   "COM812",
   "COM819",
-  # No per-file licence headers (plan section 4.7).
+  # No per-file licence headers.
   "CPY001",
   # Google docstring convention.
   "D203",
@@ -328,7 +333,7 @@ include = ["src", "tests", "tools"]
 exclude = ["tests/typing_checks.py"]
 
 [tool.uv]
-# The 7-day cooldown (plan section 4.7). Exempt a package for a security fix with
+# The 7-day cooldown. Exempt a package for a security fix with
 # exclude-newer-package = { <package> = false } and a comment.
 exclude-newer = "7 days"
 default-groups = ["dev", "brotli"]
@@ -336,11 +341,10 @@ default-groups = ["dev", "brotli"]
 [tool.uv.build-backend]
 module-name = "alsoasked"
 module-root = "src"
-# The sdist carries the examples and tests for source consumers; conformance data, fixtures and
-# local caches never ship (plan sections 4.1 and 5).
+# The sdist carries the examples for source consumers; the tests need the repo's tools and the
+# conformance data, so they stay out. Conformance data, fixtures and local caches never ship.
 source-include = [
   "examples/**",
-  "tests/**",
   "conformance-skips.json",
 ]
 source-exclude = [

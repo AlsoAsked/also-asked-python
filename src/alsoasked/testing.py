@@ -1,4 +1,4 @@
-"""Test helpers: sign a webhook body so your handler's tests can deliver it (plan section 2.11).
+"""Test helpers: sign a webhook body so your handler's tests can deliver it.
 
 This is the only test helper in v1. Fake HTTP in your own tests with an httpx2 client on an
 ``httpx2.MockTransport``, passed as ``http_client``.

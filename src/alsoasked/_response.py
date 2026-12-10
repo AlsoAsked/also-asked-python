@@ -61,6 +61,39 @@ def _header_datetime(value: str | None) -> dt.datetime | None:
     return parsed
 
 
+def _integer(text: str | None, *, signed: bool = False) -> int | None:
+    """Parse an ASCII integer header.
+
+    Args:
+        text: The header value, if any.
+        signed: Whether a leading minus sign is allowed.
+
+    Returns:
+        The integer, or ``None`` when the header is absent or unusable.
+    """
+    if text is None or not re.fullmatch(r"-?[0-9]+" if signed else r"[0-9]+", text):
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _seconds(digits: str) -> float | None:
+    """Convert ASCII digits to seconds.
+
+    Args:
+        digits: The digits of a Retry-After value.
+
+    Returns:
+        The seconds, or ``None`` when the number is too large.
+    """
+    try:
+        return float(int(digits))
+    except (OverflowError, ValueError):
+        return None
+
+
 def parse_retry_after(response: Response, *, now: float) -> float | None:
     """Parse Retry-After as seconds or an HTTP date relative to the response Date.
 
@@ -75,7 +108,7 @@ def parse_retry_after(response: Response, *, now: float) -> float | None:
     if value is None:
         return None
     if re.fullmatch(r"[0-9]+", value):
-        return float(int(value))
+        return _seconds(value)
     date_header = response.header("Date")
     if date_header is not None and _header_datetime(date_header) is None:
         return None
@@ -110,28 +143,18 @@ def response_meta(
     request_id = response.header("X-Request-Id")
     ray_id = response.header("CF-Ray")
     credits_text = response.header("X-AlsoAsked-Credits")
-    credit_balance = (
-        int(credits_text)
-        if credits_text is not None and re.fullmatch(r"-?[0-9]+", credits_text)
-        else None
-    )
-    limit_text = response.header("X-RateLimit-Limit")
-    remaining_text = response.header("X-RateLimit-Remaining")
-    reset_text = response.header("X-RateLimit-Reset")
+    credit_balance = _integer(credits_text, signed=True)
+    limit = _integer(response.header("X-RateLimit-Limit"))
+    remaining = _integer(response.header("X-RateLimit-Remaining"))
+    reset = _integer(response.header("X-RateLimit-Reset"))
     rate_limit: RateLimit | None = None
-    if (
-        limit_text is not None
-        and remaining_text is not None
-        and reset_text is not None
-        and re.fullmatch(r"[0-9]+", limit_text)
-        and re.fullmatch(r"[0-9]+", remaining_text)
-        and re.fullmatch(r"[0-9]+", reset_text)
-    ):
-        rate_limit = RateLimit(
-            limit=int(limit_text),
-            remaining=int(remaining_text),
-            reset_at=dt.datetime.fromtimestamp(int(reset_text), tz=dt.UTC),
-        )
+    if limit is not None and remaining is not None and reset is not None:
+        try:
+            reset_at = dt.datetime.fromtimestamp(reset, tz=dt.UTC)
+        except (OverflowError, OSError, ValueError):
+            reset_at = None
+        if reset_at is not None:
+            rate_limit = RateLimit(limit=limit, remaining=remaining, reset_at=reset_at)
     return ResponseMeta(
         request_id=request_id,
         ray_id=ray_id,

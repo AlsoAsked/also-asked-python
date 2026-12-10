@@ -1,4 +1,4 @@
-"""Constants for the API's string values (plan section 2.4).
+"""Constants for the API's string values.
 
 Every enum-valued property of a model keeps the raw string the server sent, so its type never
 changes when the server adds a value. These ``StrEnum`` classes are for comparison: each member

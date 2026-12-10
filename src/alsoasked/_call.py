@@ -1,6 +1,6 @@
-"""Per-logical-request state shared by the sync and async drivers (plan section 2.6).
+"""Per-logical-request state shared by the sync and async drivers.
 
-One ``_Call`` belongs to one logical request, so a shared client stays safe by construction: the
+One ``Call`` belongs to one logical request, so a shared client stays safe by construction: the
 idempotency key is made once, the retry and conflict budgets live here, and the ambiguity marker
 has one home.
 """
@@ -8,7 +8,7 @@ has one home.
 import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, TypedDict
 
 from alsoasked._defaults import MAX_RETRIES, MAX_RETRY_WAIT, REQUEST_TIMEOUT_OTHER
 from alsoasked._messages import RequestIdentity
@@ -16,7 +16,7 @@ from alsoasked._models import ResponseMeta, Search, SearchInputs
 
 
 @dataclass(slots=True)
-class _Deadline:
+class Deadline:
     """An optional overall bound on a monotonic clock.
 
     Attributes:
@@ -54,16 +54,15 @@ class _Deadline:
 
 
 @dataclass(slots=True)
-class _SearchState:
+class SearchState:
     """Mutable state for one search call's POST and subsequent wait.
 
     Attributes:
-        idempotency_key: The key the POST sends.
-        search_inputs: The original search inputs.
+        idempotency_key: The key the POST sends; ``None`` for a wait on a known search.
+        search_inputs: The original search inputs; ``None`` for a wait on a known search.
         first_sent_at: When the POST was first sent.
         search_id: The search the POST created, once known.
         ambiguous: Whether a POST may have created and charged a search.
-        conflict_seen: Whether a 409 was seen.
         conflict_budget_exhausted: Whether the 409 budget ended the call.
         replayed: Whether the server replayed an existing search.
         last_search: The latest search resource.
@@ -74,11 +73,10 @@ class _SearchState:
     """
 
     idempotency_key: str | None
-    search_inputs: SearchInputs
+    search_inputs: SearchInputs | None
     first_sent_at: dt.datetime
     search_id: str | None = None
     ambiguous: bool = False
-    conflict_seen: bool = False
     conflict_budget_exhausted: bool = False
     replayed: bool = False
     last_search: Search | None = None
@@ -116,8 +114,40 @@ class ResponseLike(Protocol):
         """
 
 
+class CallOptions(TypedDict, total=False):
+    """The per-request options a call site sets; every other ``Call`` field is transport state.
+
+    Attributes:
+        body: The JSON body.
+        idempotency_key: The key the call sends as Idempotency-Key, if any.
+        request_timeout: The per-attempt bound to headers; unset uses the client's setting or 30 s.
+        max_retries: Overrides the configured retry budget.
+        search_state: The search call's state.
+        search_id: The search being waited on.
+        is_post: Whether this is POST /search.
+        async_decider: Decides whether a retry sends ``async``.
+        poll: Whether this is a wait-for-search poll.
+        conflict_deadline: The 409 budget bound.
+        delete_search_id: The search a DELETE targets.
+        wait_deadline: The wait-timeout bound.
+    """
+
+    body: dict[str, object] | None
+    idempotency_key: str | None
+    request_timeout: float | None
+    max_retries: int | None
+    search_state: SearchState | None
+    search_id: str | None
+    is_post: bool
+    async_decider: Callable[[float], bool] | None
+    poll: bool
+    conflict_deadline: Deadline | None
+    delete_search_id: str | None
+    wait_deadline: Deadline | None
+
+
 @dataclass(slots=True)
-class _Call:
+class Call:
     """One logical request's mutable state.
 
     Attributes:
@@ -159,12 +189,12 @@ class _Call:
     timeout_is_default: bool = True
     max_retries: int = MAX_RETRIES
     max_retry_wait: float = MAX_RETRY_WAIT
-    search_state: _SearchState | None = None
+    search_state: SearchState | None = None
     search_id: str | None = None
     async_decider: Callable[[float], bool] | None = None
-    conflict_deadline: _Deadline | None = None
-    wait_deadline: _Deadline | None = None
-    deadline: _Deadline | None = None
+    conflict_deadline: Deadline | None = None
+    wait_deadline: Deadline | None = None
+    deadline: Deadline | None = None
     delete_search_id: str | None = None
     request_ids: list[str] = field(default_factory=list)
     ray_ids: list[str] = field(default_factory=list)
@@ -186,7 +216,7 @@ class _Call:
             request_ids=tuple(self.request_ids),
             ray_ids=tuple(self.ray_ids),
             method=self.method,
-            path=self.path,
+            path=self.path.partition("?")[0],
             last_response_at=self.last_response_at,
             last_attempt_at=self.last_attempt_at,
         )

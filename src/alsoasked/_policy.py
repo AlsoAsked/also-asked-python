@@ -1,4 +1,4 @@
-"""The retry policy as pure functions (plan section 2.6).
+"""The retry policy as pure functions.
 
 ``classify`` turns one response into ``Retry``, ``Raise`` or ``Done``. ``bounded_delay`` cuts a
 sleep at the earliest active deadline. The engine calls these; the HTTP drivers never do.

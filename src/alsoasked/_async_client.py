@@ -1,19 +1,21 @@
-"""The asyncio client (plan sections 2.1 to 2.10). asyncio only in v1; trio isn't supported."""
+"""The asyncio client. asyncio only in v1; trio isn't supported."""
 
 import datetime as dt
 import os
 import types
-from collections.abc import AsyncIterator, Callable, Sequence
-from typing import Self, final
+from collections.abc import AsyncIterator, Sequence
+from typing import Self, Unpack, final
 
 import httpx2
 
-from alsoasked._call import _Deadline, _SearchState  # pyright: ignore[reportPrivateUsage]
+from alsoasked._call import CallOptions, Deadline, SearchState
 from alsoasked._config import (
     make_config,
     validate_coordinates,
     validate_idempotency_key,
     validate_search_id,
+    validate_search_options,
+    validate_seconds,
     validate_terms,
 )
 from alsoasked._defaults import (
@@ -45,7 +47,6 @@ from alsoasked._models import (
     Coordinates,
     ResponseMeta,
     Search,
-    SearchInputs,
     SearchPage,
     SearchSummary,
 )
@@ -240,44 +241,16 @@ class AsyncAlsoAskedClient:
         """
         await self.close()
 
-    # -- operations -----------------------------------------------------------
-
     async def _request(
         self,
         method: str,
         path: str,
-        *,
-        body: dict[str, object] | None = None,
-        request_timeout: float | None = None,
-        idempotency_key: str | None = None,
-        search_state: _SearchState | None = None,
-        search_id: str | None = None,
-        is_post: bool = False,
-        async_decider: Callable[[float], bool] | None = None,
-        poll: bool = False,
-        conflict_deadline: _Deadline | None = None,
-        delete_search_id: str | None = None,
-        wait_deadline: _Deadline | None = None,
+        **options: Unpack[CallOptions],
     ) -> tuple[Response, ResponseMeta]:
-        timeout = self._config.request_timeout if request_timeout is None else request_timeout
-        if timeout is None:
-            timeout = REQUEST_TIMEOUT_OTHER
-        return await self._transport.request_async(
-            self._http,
-            method,
-            path,
-            body=body,
-            idempotency_key=idempotency_key,
-            request_timeout=timeout,
-            search_state=search_state,
-            search_id=search_id,
-            is_post=is_post,
-            async_decider=async_decider,
-            poll=poll,
-            conflict_deadline=conflict_deadline,
-            delete_search_id=delete_search_id,
-            wait_deadline=wait_deadline,
+        options["request_timeout"] = self._transport.resolve_request_timeout(
+            options.get("request_timeout")
         )
+        return await self._transport.request_async(self._http, method, path, **options)
 
     async def get_account(self) -> Account:
         """Get the account the API key belongs to, with its credits.
@@ -436,10 +409,12 @@ class AsyncAlsoAskedClient:
     ) -> Search:
         values = validate_terms(terms)
         check_depth(depth)
+        validate_search_options(language, region, fresh, notify_webhooks)
+        validate_seconds("wait_timeout", wait_timeout)
         key = (
             validate_idempotency_key(idempotency_key)
             if idempotency_key is not None
-            else self._transport.next_key_for_call()
+            else self._transport.new_idempotency_key()
         )
         point = validate_coordinates(coordinates)
         body, inputs = search_body(
@@ -451,19 +426,19 @@ class AsyncAlsoAskedClient:
             notify_webhooks=notify_webhooks,
             coordinates=point,
         )
-        state = _SearchState(
+        state = SearchState(
             idempotency_key=key,
             search_inputs=inputs,
             first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
         )
         state.async_first = (not wait) or len(values) > 1
-        wait_bound = _Deadline(wait_timeout, self._transport.clock.monotonic)
+        wait_bound = Deadline(wait_timeout, self._transport.clock.monotonic)
         conflict_bound = (
             None
             if wait
-            else _Deadline(START_SEARCH_CONFLICT_BUDGET, self._transport.clock.monotonic)
+            else Deadline(START_SEARCH_CONFLICT_BUDGET, self._transport.clock.monotonic)
         )
-        decider = async_decider(_Deadline(None, self._transport.clock.monotonic), wait_bound)
+        decider = async_decider(Deadline(None, self._transport.clock.monotonic), wait_bound)
         post_default = (
             REQUEST_TIMEOUT_SYNC_POST if wait and len(values) == 1 else REQUEST_TIMEOUT_OTHER
         )
@@ -658,24 +633,17 @@ class AsyncAlsoAskedClient:
             True
         """
         valid = validate_search_id(search_id)
-        state = _SearchState(
-            idempotency_key="",
-            search_inputs=SearchInputs(
-                terms=(),
-                language=None,
-                region=None,
-                depth=None,
-                fresh=None,
-                notify_webhooks=None,
-                coordinates=None,
-            ),
+        validate_seconds("wait_timeout", wait_timeout)
+        state = SearchState(
+            idempotency_key=None,
+            search_inputs=None,
             first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
         )
         state.search_id = valid
         return await self._wait(
             valid,
             state=state,
-            wait_deadline=_Deadline(wait_timeout, self._transport.clock.monotonic),
+            wait_deadline=Deadline(wait_timeout, self._transport.clock.monotonic),
             poll_index=0,
             immediate=True,
         )
@@ -684,8 +652,8 @@ class AsyncAlsoAskedClient:
         self,
         search_id: str,
         *,
-        state: _SearchState,
-        wait_deadline: _Deadline,
+        state: SearchState,
+        wait_deadline: Deadline,
         poll_index: int,
         immediate: bool = False,
     ) -> Search:
@@ -697,7 +665,7 @@ class AsyncAlsoAskedClient:
                 gap = POLL_GAPS[poll_index] if poll_index < len(POLL_GAPS) else POLL_INTERVAL
                 poll_index += 1
             await self._transport._async_sleep(  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
-                bounded_sleep(gap, _Deadline(None, self._transport.clock.monotonic), wait_deadline)
+                bounded_sleep(gap, Deadline(None, self._transport.clock.monotonic), wait_deadline)
             )
             if wait_deadline.expired():
                 raise wait_timed_out(state, search_id)
@@ -714,7 +682,7 @@ class AsyncAlsoAskedClient:
                 ),
                 search_state=state,
                 search_id=search_id,
-                idempotency_key=state.idempotency_key or None,
+                idempotency_key=state.idempotency_key,
                 poll=True,
                 wait_deadline=wait_deadline,
             )

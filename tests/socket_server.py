@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 import socket
 import threading
-from typing import TYPE_CHECKING, final
+from typing import TYPE_CHECKING, cast, final
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -60,9 +60,14 @@ class ScriptedServer:
         self._thread: threading.Thread = threading.Thread(target=self._serve, daemon=True)
 
     @property
+    def port(self) -> int:
+        """The loopback port the server listens on."""
+        return int(cast("tuple[str, int]", self._listener.getsockname())[1])
+
+    @property
     def base_url(self) -> str:
         """The base URL a client under test uses."""
-        return f"http://127.0.0.1:{self._listener.getsockname()[1]}/v1.1"
+        return f"http://127.0.0.1:{self.port}/v1.1"
 
     def _serve(self) -> None:
         while not self._stopping:

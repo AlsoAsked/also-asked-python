@@ -8,7 +8,7 @@ import json
 from collections.abc import Callable
 from typing import Literal, overload
 
-from alsoasked._call import _Deadline, _SearchState  # pyright: ignore[reportPrivateUsage]
+from alsoasked._call import Deadline, SearchState
 from alsoasked._codec import (
     DecodeError,
     decode_account,
@@ -174,7 +174,7 @@ def search_meta(meta: ResponseMeta, key: str, response: Response) -> ResponseMet
 def started_search(
     response: Response,
     meta: ResponseMeta,
-    state: _SearchState,
+    state: SearchState,
     key: str,
     *,
     wait: bool,
@@ -218,13 +218,15 @@ def started_search(
             while_waiting=False,
         )
     state.search_id = search.id
+    state.ambiguous = False
+    state.last_meta = search.meta
     state.last_search = search
     state.replayed = search.meta.replayed if search.meta is not None else False
     return search, not wait or search.is_complete
 
 
 def polled_search(
-    response: Response, meta: ResponseMeta, state: _SearchState, search_id: str
+    response: Response, meta: ResponseMeta, state: SearchState, search_id: str
 ) -> Search | None:
     """Read a poll's response and update the search state.
 
@@ -244,7 +246,7 @@ def polled_search(
     search = decode_or_unexpected(response, meta, "search", method="GET", path=path)
     state.last_search = search
     state.last_meta = meta
-    key = state.idempotency_key or None
+    key = state.idempotency_key
     if search.is_deleted:
         raise deleted_error(
             search.id,
@@ -265,7 +267,7 @@ def polled_search(
     return completed
 
 
-def wait_timed_out(state: _SearchState, search_id: str) -> SearchWaitTimeoutError:
+def wait_timed_out(state: SearchState, search_id: str) -> SearchWaitTimeoutError:
     """Build the error for a wait that outlived its bound.
 
     Args:
@@ -277,7 +279,7 @@ def wait_timed_out(state: _SearchState, search_id: str) -> SearchWaitTimeoutErro
     """
     return wait_timeout_error(
         search_id,
-        key=state.idempotency_key or None,
+        key=state.idempotency_key,
         last_search=state.last_search,
         identity=state.last_identity,
         meta=state.last_meta,
@@ -320,7 +322,7 @@ def check_page_count(page: int | None, count: int | None) -> None:
         raise InvalidArgumentError("count", msg)
 
 
-def async_decider(deadline: _Deadline, wait_deadline: _Deadline) -> Callable[[float], bool]:
+def async_decider(deadline: Deadline, wait_deadline: Deadline) -> Callable[[float], bool]:
     """Return the function that decides whether a POST asks for an asynchronous search.
 
     Args:
@@ -341,7 +343,7 @@ def async_decider(deadline: _Deadline, wait_deadline: _Deadline) -> Callable[[fl
     return decide
 
 
-def bounded_sleep(gap: float, deadline: _Deadline, wait_deadline: _Deadline) -> float:
+def bounded_sleep(gap: float, deadline: Deadline, wait_deadline: Deadline) -> float:
     """Shorten a poll gap to the time left before a bound.
 
     Args:

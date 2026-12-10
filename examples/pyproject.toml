@@ -43,6 +43,8 @@ files = ["core", "webhooks", "jobs", "serverless", "testing_example.py", "run_ex
 explicit_package_bases = true
 # Each webhook framework directory is its own top-level program.
 mypy_path = ["webhooks/django", "webhooks/flask", "webhooks/fastapi"]
+# Keep mypy's cache out of the examples tree, which the snippet check reads while mypy may run.
+cache_dir = "../.cache/mypy-examples"
 
 [[tool.mypy.overrides]]
 module = ["celery", "celery.*"]

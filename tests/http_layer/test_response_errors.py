@@ -11,7 +11,7 @@ from transport_support import KEY, response, transport
 
 import alsoasked
 from alsoasked import AlsoAskedClient
-from alsoasked._call import _Call, _SearchState
+from alsoasked._call import Call, SearchState
 from alsoasked._codec import DecodeError
 from alsoasked._enums import Environment
 from alsoasked._errors import (
@@ -77,7 +77,7 @@ def test_response_error_edge_classification() -> None:
 
 def test_unexpected_response_and_outcome_messages() -> None:
     client = transport()
-    state = _SearchState(
+    state = SearchState(
         idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
         search_inputs=SearchInputs(
             terms=("x",),
@@ -175,7 +175,7 @@ def test_header_error_ray_and_post_headers() -> None:
     assert client._headers(post=True, idempotency_key="key")["Idempotency-Key"] == "key"
     from alsoasked._engine import Sent
 
-    call = _Call(method="GET", path="/account", attempt_number=1)
+    call = Call(method="GET", path="/account", attempt_number=1)
     call.record(response(500, headers={"CF-Ray": "ray-header"}))
     engine = client._engine_for(call)
     with pytest.raises(APIConnectionError) as caught:
@@ -206,7 +206,7 @@ def test_header_and_outcome_branch_variants() -> None:
             idempotency_key=None,
         )
     assert caught.value.ray_ids == ("already",)
-    state = _SearchState(
+    state = SearchState(
         idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
         search_inputs=SearchInputs(
             terms=("x",),

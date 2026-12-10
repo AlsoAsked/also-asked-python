@@ -17,7 +17,7 @@ from typing_extensions import override
 
 import alsoasked
 from alsoasked import AlsoAskedClient, AsyncAlsoAskedClient
-from alsoasked._call import _Call, _Deadline, _SearchState
+from alsoasked._call import Call, Deadline, SearchState
 from alsoasked._enums import Environment
 from alsoasked._errors import (
     APIConnectionError,
@@ -30,18 +30,18 @@ from alsoasked._models import SearchInputs
 
 def test_deadline_expiry_paths() -> None:
     client = transport()
-    engine = client._engine_for(_Call(method="GET", path="/account"))
+    engine = client._engine_for(Call(method="GET", path="/account"))
     with pytest.raises(APITimeoutError) as caught:
         engine._raise_deadline_expired(None)
     assert "deadline passed" in str(caught.value)
     with pytest.raises(alsoasked.RateLimitError):
         engine._raise_deadline_expired(response(429, headers={"Retry-After": "3"}))
-    wait_engine = client._engine_for(_Call(method="GET", path="/search/abc123", search_id="abc123"))
+    wait_engine = client._engine_for(Call(method="GET", path="/search/abc123", search_id="abc123"))
     with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught_wait:
         wait_engine._raise_deadline_expired(response(200, body=b"{}"))
     assert caught_wait.value.search_id == "abc123"
-    assert _Deadline(None, lambda: 0).expired() is False
-    assert _Deadline(0, lambda: 0).expired() is True
+    assert Deadline(None, lambda: 0).expired() is False
+    assert Deadline(0, lambda: 0).expired() is True
 
 
 def test_transport_retries_and_injected_client_edge() -> None:
@@ -214,7 +214,7 @@ def test_async_sleep_seam_sync_client_uses_clock() -> None:
     from alsoasked._policy import backoff
 
     assert backoff(1, 0.5) >= 0
-    assert client._attempt_headers(0).read == 0.001
+    assert client._attempt_timeout(0).read == 0.001
 
 
 def test_retry_loop_deadline_and_async_branches() -> None:
@@ -229,7 +229,7 @@ def test_retry_loop_deadline_and_async_branches() -> None:
             "GET",
             "/account",
             request_timeout=1,
-            deadline=_Deadline(-1, client.clock.monotonic),
+            deadline=Deadline(-1, client.clock.monotonic),
         )
     http.close()
 
@@ -251,7 +251,7 @@ async def test_async_body_timeout_and_retry_branches() -> None:
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
             is_post=True,
-            search_state=_SearchState(
+            search_state=SearchState(
                 idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
                 search_inputs=SearchInputs(
                     terms=("x",),
@@ -292,9 +292,9 @@ def test_sync_raw_response_failure_headers_and_deadline_cut() -> None:
             body={"terms": ["x"]},
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
-            deadline=_Deadline(0.5, client.clock.monotonic),
+            deadline=Deadline(0.5, client.clock.monotonic),
             is_post=True,
-            search_state=_SearchState(
+            search_state=SearchState(
                 idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
                 search_inputs=SearchInputs(
                     terms=("x",),
@@ -369,7 +369,7 @@ def test_wait_deadline_with_no_bound_and_post_without_state() -> None:
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
             deadline=None,
-            wait_deadline=_Deadline(None, client.clock.monotonic),
+            wait_deadline=Deadline(None, client.clock.monotonic),
             is_post=True,
         )
     http.close()
@@ -415,9 +415,9 @@ def test_broken_response_body_retries_and_cuts() -> None:
             body={"terms": ["x"]},
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
-            deadline=_Deadline(0.5, client.clock.monotonic),
+            deadline=Deadline(0.5, client.clock.monotonic),
             is_post=True,
-            search_state=_SearchState(
+            search_state=SearchState(
                 idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
                 search_inputs=SearchInputs(
                     terms=("x",),
@@ -450,7 +450,7 @@ def test_conflict_without_search_state_and_connection_wait_cut() -> None:
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
             deadline=None,
-            conflict_deadline=_Deadline(0, client.clock.monotonic),
+            conflict_deadline=Deadline(0, client.clock.monotonic),
             is_post=True,
         )
     http.close()
@@ -466,7 +466,7 @@ def test_conflict_without_search_state_and_connection_wait_cut() -> None:
             "/account",
             request_timeout=1,
             deadline=None,
-            wait_deadline=_Deadline(0, client.clock.monotonic),
+            wait_deadline=Deadline(0, client.clock.monotonic),
         )
     http.close()
 
@@ -504,7 +504,7 @@ async def test_async_generic_error_and_post_without_state() -> None:
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
             is_post=True,
-            search_state=_SearchState(
+            search_state=SearchState(
                 idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
                 search_inputs=SearchInputs(
                     terms=("x",),
@@ -575,7 +575,7 @@ async def test_async_retry_response_without_cf_ray() -> None:
         return httpx2.Response(200, json={})
 
     client = transport(max_retries=1)
-    state = _SearchState(
+    state = SearchState(
         idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
         search_inputs=SearchInputs(
             terms=("x",),
@@ -637,7 +637,7 @@ def test_sync_unreadable_response_without_ray_header() -> None:
 @pytest.mark.anyio
 async def test_async_unreadable_response_flips_async_before_retry() -> None:
     client = transport(max_retries=1)
-    state = _SearchState(
+    state = SearchState(
         idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
         search_inputs=SearchInputs(
             terms=("x",),
@@ -865,7 +865,7 @@ async def test_async_retry_sleeps_cut_at_the_wait_bound() -> None:
             idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
             request_timeout=1,
             is_post=True,
-            wait_deadline=_Deadline(0, client.clock.monotonic),
+            wait_deadline=Deadline(0, client.clock.monotonic),
         )
     await http.aclose()
 
@@ -885,6 +885,6 @@ async def test_async_response_retry_sleeps_cut_at_the_wait_bound() -> None:
             "GET",
             "/account",
             request_timeout=1,
-            wait_deadline=_Deadline(0, client.clock.monotonic),
+            wait_deadline=Deadline(0, client.clock.monotonic),
         )
     await http.aclose()

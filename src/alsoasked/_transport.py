@@ -4,8 +4,7 @@ The configuration, the received response, the error built from it and the body r
 ``_config``, ``_response``, ``_response_errors`` and ``_body``. This module and the clients that
 declare ``http_client`` are the only ones that send with ``httpx2``; ``_body`` reads from its
 responses and ``_bounded`` wraps its pools. Every request sets the absolute URL, headers, timeout
-and ``follow_redirects=False``; no httpx2 exception escapes the public API (plan sections 2.2, 2.3
-and 3).
+and ``follow_redirects=False``; no httpx2 exception escapes the public API.
 """
 
 import asyncio
@@ -15,17 +14,13 @@ import random
 import uuid
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
-from typing import cast, final
+from typing import Unpack, cast, final
 
 import httpx2
 
 from alsoasked._body import BodyFailureError, BodyReader, BodyTimeoutError
 from alsoasked._bounded import attempt_window, is_bounded
-from alsoasked._call import (
-    _Call,  # pyright: ignore[reportPrivateUsage]
-    _Deadline,  # pyright: ignore[reportPrivateUsage]
-    _SearchState,  # pyright: ignore[reportPrivateUsage]
-)
+from alsoasked._call import Call, CallOptions, Deadline
 from alsoasked._codec import DecodeError
 from alsoasked._config import (
     LOCAL_OVERHEAD_GRACE,
@@ -108,8 +103,6 @@ class Transport:
     def body_inactivity_limit(self, seconds: float) -> None:
         self.body.inactivity_limit = seconds
 
-    # -- construction helpers -------------------------------------------------
-
     def new_idempotency_key(self) -> str:
         """Return a fresh UUID v4, validating the internal key seam.
 
@@ -118,14 +111,6 @@ class Transport:
         """
         return validate_idempotency_key(self.key_factory())
 
-    def next_key_for_call(self) -> str:
-        """Return a generated key for a call that didn't supply one.
-
-        Returns:
-            The new key.
-        """
-        return self.new_idempotency_key()
-
     def defaults_dump(self) -> dict[str, object]:
         """Return the defaults the conformance construction check reads.
 
@@ -133,8 +118,6 @@ class Transport:
             The defaults keyed by their contract names.
         """
         return defaults_dump()
-
-    # -- request primitives ---------------------------------------------------
 
     def _url(self, path: str) -> str:
         return self.config.base_url + path
@@ -155,7 +138,7 @@ class Transport:
         if seconds > 0:
             self.clock.sleep(seconds)
 
-    def _attempt_headers(self, limit: float) -> httpx2.Timeout:
+    def _attempt_timeout(self, limit: float) -> httpx2.Timeout:
         """Build an httpx2 timeout: the read limit applies through response headers.
 
         Args:
@@ -169,48 +152,51 @@ class Transport:
             effective, connect=effective, read=effective, write=effective, pool=effective
         )
 
-    # -- request loops --------------------------------------------------------
+    def resolve_request_timeout(self, requested: float | None) -> float:
+        """Return the per-attempt time-to-headers limit for a call.
 
-    def _call_from_options(
+        Args:
+            requested: The call's own limit, if any.
+
+        Returns:
+            The call's limit, else the configured one, else the default.
+        """
+        if requested is not None:
+            return requested
+        if self.config.request_timeout is not None:
+            return self.config.request_timeout
+        return REQUEST_TIMEOUT_OTHER
+
+    def _new_call(
         self,
         method: str,
         path: str,
-        *,
-        body: dict[str, object] | None,
-        idempotency_key: str | None,
-        request_timeout: float | None,
-        deadline: _Deadline | None,
-        max_retries: int | None,
-        search_state: _SearchState | None,
-        search_id: str | None,
-        is_post: bool,
-        async_decider: Callable[[float], bool] | None,
-        poll: bool,
-        conflict_deadline: _Deadline | None,
-        delete_search_id: str | None,
-        wait_deadline: _Deadline | None,
-    ) -> _Call:
-        return _Call(
+        deadline: Deadline | None,
+        options: CallOptions,
+    ) -> Call:
+        request_timeout = options.get("request_timeout")
+        max_retries = options.get("max_retries")
+        return Call(
             method=method,
             path=path,
-            is_post=is_post,
-            poll=poll,
-            body=body,
-            idempotency_key=idempotency_key,
+            is_post=options.get("is_post", False),
+            poll=options.get("poll", False),
+            body=options.get("body"),
+            idempotency_key=options.get("idempotency_key"),
             request_timeout=REQUEST_TIMEOUT_OTHER if request_timeout is None else request_timeout,
             timeout_is_default=self.config.request_timeout is None,
             max_retries=self.config.max_retries if max_retries is None else max_retries,
             max_retry_wait=self.config.max_retry_wait,
-            search_state=search_state,
-            search_id=search_id,
-            async_decider=async_decider,
-            conflict_deadline=conflict_deadline,
-            wait_deadline=wait_deadline,
+            search_state=options.get("search_state"),
+            search_id=options.get("search_id"),
+            async_decider=options.get("async_decider"),
+            conflict_deadline=options.get("conflict_deadline"),
+            wait_deadline=options.get("wait_deadline"),
             deadline=deadline,
-            delete_search_id=delete_search_id,
+            delete_search_id=options.get("delete_search_id"),
         )
 
-    def _engine_for(self, call: _Call) -> Engine:
+    def _engine_for(self, call: Call) -> Engine:
         return Engine(
             call,
             now=self.clock.now,
@@ -266,19 +252,8 @@ class Transport:
         method: str,
         path: str,
         *,
-        body: dict[str, object] | None = None,
-        idempotency_key: str | None = None,
-        request_timeout: float | None,
-        deadline: _Deadline | None,
-        max_retries: int | None = None,
-        search_state: _SearchState | None = None,
-        search_id: str | None = None,
-        is_post: bool = False,
-        async_decider: Callable[[float], bool] | None = None,
-        poll: bool = False,
-        conflict_deadline: _Deadline | None = None,
-        delete_search_id: str | None = None,
-        wait_deadline: _Deadline | None = None,
+        deadline: Deadline | None = None,
+        **options: Unpack[CallOptions],
     ) -> tuple[Response, ResponseMeta]:
         """Send one logical request with the contract's retry policy.
 
@@ -286,40 +261,13 @@ class Transport:
             client: The httpx2 client.
             method: The HTTP method.
             path: The request path.
-            body: The JSON body.
-            idempotency_key: The key the call sends as Idempotency-Key, if any.
-            request_timeout: The per-attempt bound to headers; ``None`` uses 30 s.
             deadline: The overall call bound.
-            max_retries: Overrides the configured retry budget.
-            search_state: The search call's state.
-            search_id: The search being waited on.
-            is_post: Whether this is POST /search.
-            async_decider: Decides whether a retry sends ``async``.
-            poll: Whether this is a wait-for-search poll.
-            conflict_deadline: The 409 budget bound.
-            delete_search_id: The search a DELETE targets.
-            wait_deadline: The wait-timeout bound.
+            **options: The per-request options, see ``CallOptions``.
 
         Returns:
             The successful response and its metadata.
         """
-        call = self._call_from_options(
-            method,
-            path,
-            body=body,
-            idempotency_key=idempotency_key,
-            request_timeout=request_timeout,
-            deadline=deadline,
-            max_retries=max_retries,
-            search_state=search_state,
-            search_id=search_id,
-            is_post=is_post,
-            async_decider=async_decider,
-            poll=poll,
-            conflict_deadline=conflict_deadline,
-            delete_search_id=delete_search_id,
-            wait_deadline=wait_deadline,
-        )
+        call = self._new_call(method, path, deadline, options)
         drive = self._engine_for(call).run()
         effect: Effect = next(drive)
         while True:
@@ -334,7 +282,7 @@ class Transport:
             except StopIteration as stop:
                 return cast("tuple[Response, ResponseMeta]", stop.value)
 
-    def _send_sync(self, client: httpx2.Client, call: _Call, effect: Send) -> Sent:
+    def _send_sync(self, client: httpx2.Client, call: Call, effect: Send) -> Sent:
         """Perform one ``Send`` effect with a sync httpx2 client.
 
         Args:
@@ -346,18 +294,24 @@ class Transport:
             The attempt's result.
 
         Raises:
+            RuntimeError: If the HTTP client is closed.
             httpx2.ReadTimeout: If the response headers arrive after the request timeout.
         """  # noqa: DOC503 - re-raised into the transport error boundary
         sent_at = self.clock.now()
         started = self.clock.monotonic()
+        if client.is_closed:
+            msg = "Cannot send a request: the HTTP client is closed."
+            raise RuntimeError(msg)
+        # Building the request is local: a failure here is a defect in the arguments, not a
+        # network failure, so it is neither retried nor reported as an ambiguous send.
+        http_request = client.build_request(
+            call.method,
+            self._url(call.path),
+            json=effect.body,
+            headers=self._headers(post=call.is_post, idempotency_key=call.idempotency_key),
+            timeout=self._attempt_timeout(effect.timeout),
+        )
         try:
-            http_request = client.build_request(
-                call.method,
-                self._url(call.path),
-                json=effect.body,
-                headers=self._headers(post=call.is_post, idempotency_key=call.idempotency_key),
-                timeout=self._attempt_headers(effect.timeout),
-            )
             with attempt_window(effect.timeout):
                 raw = client.send(http_request, stream=True, follow_redirects=False)
             # A client the caller injected only limits each socket read, so headers that trickle
@@ -401,19 +355,7 @@ class Transport:
         client: httpx2.AsyncClient,
         method: str,
         path: str,
-        *,
-        body: dict[str, object] | None = None,
-        idempotency_key: str | None = None,
-        request_timeout: float | None,
-        max_retries: int | None = None,
-        search_state: _SearchState | None = None,
-        search_id: str | None = None,
-        is_post: bool = False,
-        async_decider: Callable[[float], bool] | None = None,
-        poll: bool = False,
-        conflict_deadline: _Deadline | None = None,
-        delete_search_id: str | None = None,
-        wait_deadline: _Deadline | None = None,
+        **options: Unpack[CallOptions],
     ) -> tuple[Response, ResponseMeta]:
         """Send one logical request for asyncio; cancellation is native.
 
@@ -421,39 +363,12 @@ class Transport:
             client: The httpx2 async client.
             method: The HTTP method.
             path: The request path.
-            body: The JSON body.
-            idempotency_key: The key the call sends as Idempotency-Key, if any.
-            request_timeout: The per-attempt bound to headers; ``None`` uses 30 s.
-            max_retries: Overrides the configured retry budget.
-            search_state: The search call's state.
-            search_id: The search being waited on.
-            is_post: Whether this is POST /search.
-            async_decider: Decides whether a retry sends ``async``.
-            poll: Whether this is a wait-for-search poll.
-            conflict_deadline: The 409 budget bound.
-            delete_search_id: The search a DELETE targets.
-            wait_deadline: The wait-timeout bound.
+            **options: The per-request options, see ``CallOptions``.
 
         Returns:
             The successful response and its metadata.
         """
-        call = self._call_from_options(
-            method,
-            path,
-            body=body,
-            idempotency_key=idempotency_key,
-            request_timeout=request_timeout,
-            deadline=None,
-            max_retries=max_retries,
-            search_state=search_state,
-            search_id=search_id,
-            is_post=is_post,
-            async_decider=async_decider,
-            poll=poll,
-            conflict_deadline=conflict_deadline,
-            delete_search_id=delete_search_id,
-            wait_deadline=wait_deadline,
-        )
+        call = self._new_call(method, path, None, options)
         drive = self._engine_for(call).run()
         effect: Effect = next(drive)
         while True:
@@ -468,7 +383,7 @@ class Transport:
             except StopIteration as stop:
                 return cast("tuple[Response, ResponseMeta]", stop.value)
 
-    async def _send_async(self, client: httpx2.AsyncClient, call: _Call, effect: Send) -> Sent:
+    async def _send_async(self, client: httpx2.AsyncClient, call: Call, effect: Send) -> Sent:
         """Perform one ``Send`` effect with an async httpx2 client.
 
         Args:
@@ -478,16 +393,22 @@ class Transport:
 
         Returns:
             The attempt's result.
+
+        Raises:
+            RuntimeError: If the HTTP client is closed.
         """
         sent_at = self.clock.now()
+        if client.is_closed:
+            msg = "Cannot send a request: the HTTP client is closed."
+            raise RuntimeError(msg)
+        http_request = client.build_request(
+            call.method,
+            self._url(call.path),
+            json=effect.body,
+            headers=self._headers(post=call.is_post, idempotency_key=call.idempotency_key),
+            timeout=self._attempt_timeout(effect.timeout),
+        )
         try:
-            http_request = client.build_request(
-                call.method,
-                self._url(call.path),
-                json=effect.body,
-                headers=self._headers(post=call.is_post, idempotency_key=call.idempotency_key),
-                timeout=self._attempt_headers(effect.timeout),
-            )
             async with asyncio.timeout(effect.timeout):
                 raw = await client.send(http_request, stream=True, follow_redirects=False)
         except TimeoutError as exc:
@@ -525,7 +446,7 @@ class Transport:
             )
         return Sent(response, timed_out=False, error=None, sent_at=sent_at)
 
-    def _needs_delete_confirmation(self, call: _Call, response: Response) -> bool:
+    def _needs_delete_confirmation(self, call: Call, response: Response) -> bool:
         return (
             call.method == "DELETE"
             and response.status == HTTPStatus.NOT_FOUND
@@ -548,7 +469,7 @@ class Transport:
         search_id: str,
         *,
         request_timeout: float,
-        deadline: _Deadline | None,
+        deadline: Deadline | None,
     ) -> bool:
         """After a retried DELETE's typed not_found, confirm deletion with one GET.
 

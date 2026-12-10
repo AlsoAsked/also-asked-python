@@ -1,4 +1,4 @@
-"""The sans-IO retry engine (plan section 2.6).
+"""The sans-IO retry engine.
 
 The engine is written once. It yields ``Send`` and ``Sleep`` effects and receives ``Sent`` and
 ``Slept`` results, so the sync and async HTTP drivers only perform I/O. The retry budget, the 409
@@ -12,9 +12,9 @@ from http import HTTPStatus
 from typing import Final, Literal, NoReturn, final
 
 from alsoasked._call import (
+    Call,
+    Deadline,
     ResponseLike,
-    _Call,  # pyright: ignore[reportPrivateUsage]
-    _Deadline,  # pyright: ignore[reportPrivateUsage]
 )
 from alsoasked._defaults import REQUEST_TIMEOUT_OTHER
 from alsoasked._errors import APIConnectionError, APITimeoutError
@@ -82,7 +82,7 @@ class Engine:
 
     def __init__(
         self,
-        call: _Call,
+        call: Call,
         *,
         now: Callable[[], float],
         draw: Callable[[], float],
@@ -102,7 +102,7 @@ class Engine:
             meta: Builds response metadata.
             raise_response_error: Raises the contract's error for a response.
         """
-        self.call: _Call = call
+        self.call: Call = call
         self.now: Callable[[], float] = now
         self.draw: Callable[[], float] = draw
         self._typed_status: Callable[[ResponseLike], str | None] = typed_status
@@ -208,8 +208,6 @@ class Engine:
             self._raise_deadline_expired(response)
         call.mark_async()
 
-    # -- effects -------------------------------------------------------------
-
     def _send_effect(self) -> Send:
         call = self.call
         limits = [
@@ -247,8 +245,6 @@ class Engine:
             draw=self.draw,
         )
 
-    # -- retries -------------------------------------------------------------
-
     def _retry(self, action: Retry, response: ResponseLike) -> Generator[Effect, Cause, None]:
         call = self.call
         if not action.rate_limited:
@@ -266,7 +262,7 @@ class Engine:
                 self._raise_response_error(response)
         # Only a 409's sleep is cut at the conflict budget; 429 and backoff sleeps answer to
         # the wait timeout and the deadline alone (CONTRACT.md, "Retries, timeouts and deadlines").
-        bounds: list[_Deadline | None] = [call.deadline, call.wait_deadline]
+        bounds: list[Deadline | None] = [call.deadline, call.wait_deadline]
         if action.conflict:
             bounds.append(call.conflict_deadline)
         sleep, cut = bounded_delay(action.delay, bounds)
@@ -280,12 +276,12 @@ class Engine:
         """Count a conflict wait, and note when the conflict budget ran out."""
         call = self.call
         call.conflict_attempt += 1
-        if call.search_state is not None:
-            call.search_state.conflict_seen = True
-            if call.conflict_deadline is not None and call.conflict_deadline.expired():
-                call.search_state.conflict_budget_exhausted = True
-
-    # -- finishing and errors ------------------------------------------------
+        if (
+            call.search_state is not None
+            and call.conflict_deadline is not None
+            and call.conflict_deadline.expired()
+        ):
+            call.search_state.conflict_budget_exhausted = True
 
     def _remember_identity(self) -> None:
         """Record which request the call's latest attempt belongs to, for later errors."""
@@ -322,7 +318,12 @@ class Engine:
             )
         if response is not None and response.status == HTTPStatus.TOO_MANY_REQUESTS:
             self._raise_response_error(response)
-        message = "The call's deadline passed before a response arrived." + call.identity().suffix
+        meta = self._meta(response, call.idempotency_key) if response is not None else None
+        message = (
+            "The call's deadline passed before a response arrived."
+            if response is None
+            else "The call's deadline passed while waiting to retry."
+        ) + call.identity().suffix
         raise APITimeoutError(
             message,
             request_ids=tuple(call.request_ids),
@@ -330,12 +331,17 @@ class Engine:
             attempts=call.attempt_number,
             idempotency_key=call.idempotency_key,
             search_id=known_id,
+            request_id=meta.request_id if meta else None,
+            ray_id=meta.ray_id if meta else None,
+            credits=meta.credits if meta else None,
+            rate_limit=meta.rate_limit if meta else None,
         )
 
     def _raise_connection(self, sent: Sent) -> NoReturn:
         call = self.call
         if call.is_post and call.search_state is not None and call.ambiguous:
-            error = APIConnectionError(
+            error_class = APITimeoutError if sent.timed_out else APIConnectionError
+            error = error_class(
                 "The request timed out." + call.identity().suffix
                 if sent.timed_out
                 else "No response from the AlsoAsked API." + call.identity().suffix,

@@ -1,4 +1,4 @@
-"""A total time bound on a sync attempt's connect and read of the response headers (plan 2.6).
+"""A total time bound on a sync attempt's connect and read of the response headers.
 
 httpx2's timeouts are per-socket-operation: a server that sends one header byte just inside the
 limit keeps a request alive for as long as it likes. For the client the SDK creates, a wrapper

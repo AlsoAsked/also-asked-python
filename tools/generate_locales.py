@@ -38,7 +38,7 @@ def render(locales: dict[str, dict[str, object]]) -> str:
     """Return the text of the generated module."""
     lines = [
         MARKER,
-        '"""Language and region constants, generated from the API reference (plan section 2.4).',
+        '"""Language and region constants, generated from the API reference.',
         "",
         "Codes are case-sensitive and are the API's own codes: ``zh-CN`` and ``gb`` work, while",
         "``zh-cn``, ``GB`` and ``he`` don't (Hebrew is ``iw``). Inputs also take a raw code.",
