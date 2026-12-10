@@ -1,4 +1,4 @@
-"""The response models (contract).
+"""The response models.
 
 Every model is a frozen, slotted dataclass. Enum-valued fields keep the raw string the server sent;
 compare them with the constants in ``SearchStatus``, ``QueryStatus`` and the other enums. Lists are

@@ -137,7 +137,8 @@ except alsoasked.AlsoAskedError as error:  # The default arm: a class added in a
 calling `perform_search` again without the stored key generates a new one and can create and charge a second
 search. To get the search without paying twice, call `perform_search` again with the same terms in the same
 order, the same options and `idempotency_key=error.idempotency_key` before `error.retry_before`. A request body
-over 8 MB gets an HTML 413, raised as `APIError`.
+over 8 MB gets an HTML 413, raised as `APIError`. Sending on a closed client raises a plain `RuntimeError`, a
+programming error that the `AlsoAskedError` arm doesn't catch.
 
 ## Retrying yourself
 
@@ -313,8 +314,8 @@ def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
 | Flask | `request.get_data()` | `MAX_CONTENT_LENGTH` is `None`, no limit. |
 | FastAPI | `await request.body()` | None by default; `max_body_size` on the app or route sets one. |
 
-The [Flask](examples/webhooks/flask/flask_app.py) and
-[FastAPI](examples/webhooks/fastapi/fastapi_app.py) handlers are in `examples/webhooks/`. Delivery facts:
+The [Flask](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/webhooks/flask/flask_app.py) and
+[FastAPI](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/webhooks/fastapi/fastapi_app.py) handlers are in `examples/webhooks/`. Delivery facts:
 
 - AlsoAsked waits 30 seconds in total for each delivery, so receive, verify and answer within that time. For very
   large searches, pass `notify_webhooks=False` and poll instead.
@@ -356,8 +357,8 @@ with AlsoAskedClient.from_env(max_retry_wait=60) as client:
 
 The `iterate_searches` helper pages through the whole history and doesn't pace itself: after a
 `RateLimitError`, sleep for `error.retry_after` and resume at `error.page`, as
-[examples/core/iterate_searches.py](examples/core/iterate_searches.py) does; see
-[examples/core/bulk_search.py](examples/core/bulk_search.py) for large bodies. `list_searches` returns
+[examples/core/iterate_searches.py](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/core/iterate_searches.py) does; see
+[examples/core/bulk_search.py](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/core/bulk_search.py) for large bodies. `list_searches` returns
 `meta.rate_limit` for one page.
 
 ## Large bodies
@@ -472,10 +473,14 @@ with httpx2.Client() as http_client, AlsoAskedClient.from_env(http_client=http_c
 Releases carry PyPI attestations. Check a downloaded wheel with `gh attestation verify` (gh 2.102.0 or later):
 
 ```sh
-gh attestation verify alsoasked-1.0.0b1-py3-none-any.whl \
+gh attestation verify alsoasked-1.0.0-py3-none-any.whl \
   --repo AlsoAsked/also-asked-python \
-  --signer-workflow AlsoAsked/also-asked-python/.github/workflows/release.yml
+  --signer-workflow AlsoAsked/also-asked-python/.github/workflows/release.yml \
+  --source-ref refs/tags/v1.0.0
 ```
+
+Use the file and tag of the release you downloaded; `--source-ref` makes a wheel built from a branch or a
+rehearsal run fail the check.
 
 Don't pass `--deny-self-hosted-runners`: the builds run on AlsoAsked's own self-hosted runners, which that flag
 rejects. The same-bytes check in the release run compares the files on PyPI with the attested build.
@@ -486,10 +491,10 @@ The 1.x SDK targets the AlsoAsked API v1.1; this file was last checked against t
 Dropping a Python version after its end of life is a minor release (Python 3.11 after 2027-10-31). httpx2 3.x
 means a new SDK major. Only the latest major gets fixes. Semantic versioning applies from 1.0.0: a breaking change is a new major,
 and a deprecated name keeps working for one minor before removal, marked with a `DeprecationWarning`. Report
-security problems as [SECURITY.md](SECURITY.md) says.
+security problems as [SECURITY.md](https://github.com/AlsoAsked/also-asked-python/blob/main/SECURITY.md) says.
 
 ## Links
 
 - [API reference](https://developers.alsoasked.com) and its [llms.txt](https://developers.alsoasked.com/llms.txt)
-- [Examples](examples/) and this repo's [llms.txt](llms.txt)
-- [Changelog](CHANGELOG.md)
+- [Examples](https://github.com/AlsoAsked/also-asked-python/tree/main/examples/) and this repo's [llms.txt](https://github.com/AlsoAsked/also-asked-python/blob/main/llms.txt)
+- [Changelog](https://github.com/AlsoAsked/also-asked-python/blob/main/CHANGELOG.md)

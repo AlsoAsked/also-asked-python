@@ -7,7 +7,7 @@ import httpx2
 
 from alsoasked._bounded import attempt_window
 from alsoasked._call import (
-    _Deadline,  # pyright: ignore[reportPrivateUsage]
+    Deadline,
 )
 from alsoasked._config import Clock
 from alsoasked._decoding import BodyDecodeError, BodyDecoder, UnsupportedEncodingError
@@ -32,8 +32,8 @@ class BodyReader:
         self,
         raw: httpx2.Response,
         *,
-        deadline: _Deadline | None = None,
-        wait_deadline: _Deadline | None = None,
+        deadline: Deadline | None = None,
+        wait_deadline: Deadline | None = None,
     ) -> Response:
         self.apply_body_timeout(raw, deadline=deadline, wait_deadline=wait_deadline)
         try:
@@ -52,7 +52,7 @@ class BodyReader:
         self,
         raw: httpx2.Response,
         *,
-        wait_deadline: _Deadline | None = None,
+        wait_deadline: Deadline | None = None,
     ) -> Response:
         self.apply_body_timeout(raw, deadline=None, wait_deadline=wait_deadline)
         try:
@@ -73,8 +73,8 @@ class BodyReader:
     def read_body_bytes(
         raw: httpx2.Response,
         *,
-        deadline: _Deadline | None = None,
-        wait_deadline: _Deadline | None = None,
+        deadline: Deadline | None = None,
+        wait_deadline: Deadline | None = None,
     ) -> bytes:
         """Read a response body raw and decode it, proving a compressed stream finished.
 
@@ -111,7 +111,7 @@ class BodyReader:
 
     @staticmethod
     async def read_body_bytes_async(
-        raw: httpx2.Response, *, wait_deadline: _Deadline | None = None
+        raw: httpx2.Response, *, wait_deadline: Deadline | None = None
     ) -> bytes:
         """Async form of ``_read_body_bytes``.
 
@@ -145,7 +145,7 @@ class BodyReader:
         return b"".join(decoded)
 
     @staticmethod
-    def check_body_bounds(deadline: _Deadline | None, wait_deadline: _Deadline | None) -> None:
+    def check_body_bounds(deadline: Deadline | None, wait_deadline: Deadline | None) -> None:
         """Raise a timeout when an overall bound passes during a body read.
 
         Args:
@@ -164,8 +164,8 @@ class BodyReader:
         self,
         raw: httpx2.Response,
         *,
-        deadline: _Deadline | None,
-        wait_deadline: _Deadline | None,
+        deadline: Deadline | None,
+        wait_deadline: Deadline | None,
     ) -> None:
         """Set the read timeout to the earliest of the inactivity and overall bounds.
 
@@ -202,7 +202,7 @@ class BodyReader:
         )
 
 
-def least_remaining(*bounds: _Deadline | None) -> float | None:
+def least_remaining(*bounds: Deadline | None) -> float | None:
     """Return the shortest time left on the active bounds.
 
     Args:

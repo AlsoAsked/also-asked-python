@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 from transport_support import record_sleep, response, transport
 
 from alsoasked._body import BodyFailureError, BodyReader, BodyTimeoutError
-from alsoasked._call import _Deadline
+from alsoasked._call import Deadline
 from alsoasked._config import Clock
 from alsoasked._decoding import BodyDecodeError
 
@@ -107,9 +107,9 @@ def test_replacing_the_transport_clock_reaches_the_error_and_body_helpers() -> N
 
 def test_body_read_bounds_raise_on_expired_deadline() -> None:
     with pytest.raises(httpx2.ReadTimeout):
-        BodyReader.check_body_bounds(_Deadline(0, lambda: 0), None)
+        BodyReader.check_body_bounds(Deadline(0, lambda: 0), None)
     with pytest.raises(httpx2.ReadTimeout):
-        BodyReader.check_body_bounds(None, _Deadline(0, lambda: 0))
+        BodyReader.check_body_bounds(None, Deadline(0, lambda: 0))
 
 
 def test_response_from_raw_without_a_request() -> None:
@@ -167,7 +167,7 @@ async def test_async_stack_decoded_encodings_are_read_decoded() -> None:
 def test_body_reads_are_bounded_by_deadline_and_wait_timeout() -> None:
     body = b'{"id": "abc"}'
 
-    def slow_raw(deadline: _Deadline | None, wait_deadline: _Deadline | None) -> bytes:
+    def slow_raw(deadline: Deadline | None, wait_deadline: Deadline | None) -> bytes:
         class Slow(httpx2.SyncByteStream):
             @override
             def __iter__(self) -> Iterator[bytes]:
@@ -190,8 +190,8 @@ def test_body_reads_are_bounded_by_deadline_and_wait_timeout() -> None:
         return 0.0
 
     with pytest.raises(httpx2.ReadTimeout):
-        slow_raw(_Deadline(10, monotonic), None)
+        slow_raw(Deadline(10, monotonic), None)
     with pytest.raises(httpx2.ReadTimeout):
-        slow_raw(None, _Deadline(10, monotonic))
+        slow_raw(None, Deadline(10, monotonic))
     with pytest.raises(httpx2.ReadTimeout):
-        slow_raw(_Deadline(10, monotonic), _Deadline(10, monotonic))
+        slow_raw(Deadline(10, monotonic), Deadline(10, monotonic))

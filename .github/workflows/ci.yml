@@ -436,6 +436,8 @@ jobs:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
         run: mise install --locked
       # END template: install-tools
+      - name: Fetch tags and history
+        run: git fetch --tags --force --quiet --unshallow origin || git fetch --tags --force --quiet origin
       - name: griffe API report
         run: mise run api-break
 

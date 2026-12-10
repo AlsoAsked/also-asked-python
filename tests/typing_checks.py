@@ -9,7 +9,7 @@ from alsoasked import AlsoAskedClient, AsyncAlsoAskedClient
 
 
 def terms_reject_sets(client: AlsoAskedClient) -> None:
-    """A set of terms is a type error, because its order changes between processes (contract)."""
+    """A set of terms is a type error, because its order changes between processes."""
     _ = client.perform_search({"coffee", "tea"})  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     _ = client.start_search(frozenset({"coffee"}))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     _ = client.perform_search(["coffee", "tea"])
@@ -23,5 +23,5 @@ def options_are_keyword_only(client: AlsoAskedClient) -> None:
 
 
 async def async_client_has_no_deadline(client: AsyncAlsoAskedClient) -> None:
-    """The asyncio client uses asyncio timeouts, not a deadline option (contract)."""
+    """The asyncio client uses asyncio timeouts, not a deadline option."""
     await client.get_account(deadline=5.0)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]

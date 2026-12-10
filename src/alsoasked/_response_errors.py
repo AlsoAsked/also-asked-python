@@ -8,7 +8,7 @@ from http import HTTPStatus
 from typing import NoReturn, cast, final
 
 from alsoasked._call import (
-    _SearchState,  # pyright: ignore[reportPrivateUsage]
+    SearchState,
 )
 from alsoasked._codec import DecodeError, decode_field_errors, decode_response_json
 from alsoasked._config import Clock
@@ -157,7 +157,7 @@ class ResponseErrors:
         request_ids: Sequence[str],
         ray_ids: Sequence[str],
         idempotency_key: str | None,
-        search_state: _SearchState | None = None,
+        search_state: SearchState | None = None,
         search_id: str | None = None,
         identity: RequestIdentity | None = None,
     ) -> NoReturn:
@@ -177,7 +177,7 @@ class ResponseErrors:
                 omitted.
 
         Raises:
-            error: When the operation raises ``error``.
+            error: The contract's error for the response.
         """
         if identity is None:
             identity = self.identity_for(response, method, path, request_ids, ray_ids)
@@ -390,7 +390,7 @@ class ResponseErrors:
         request_ids: Sequence[str],
         ray_ids: Sequence[str],
         idempotency_key: str | None,
-        search_state: _SearchState | None = None,
+        search_state: SearchState | None = None,
         cause: BaseException | None = None,
         identity: RequestIdentity | None = None,
     ) -> UnexpectedResponseError:
@@ -406,7 +406,7 @@ class ResponseErrors:
             message += identity.suffix
         else:
             resend_key = (
-                (search_state.idempotency_key or "")
+                search_state.idempotency_key
                 if search_state is not None and search_state.ambiguous
                 else None
             )
@@ -441,7 +441,7 @@ class ResponseErrors:
         request_ids: Sequence[str],
         ray_ids: Sequence[str],
         idempotency_key: str | None,
-        search_state: _SearchState | None = None,
+        search_state: SearchState | None = None,
         cause: BaseException | None = None,
         identity: RequestIdentity | None = None,
     ) -> NoReturn:
@@ -478,7 +478,7 @@ class ResponseErrors:
 
     def raise_outcome_unknown(
         self,
-        state: _SearchState,
+        state: SearchState,
         last_error: BaseException,
         *,
         method: str,

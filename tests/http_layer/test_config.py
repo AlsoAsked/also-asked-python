@@ -120,10 +120,10 @@ def test_make_config_and_argument_validation() -> None:
     assert validate_coordinates(None) is None
 
 
-def test_next_key_for_call_uses_the_key_factory() -> None:
+def test_new_idempotency_key_uses_the_key_factory() -> None:
     first = "1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1"
     generated = Transport(config(), key_factory=lambda: first)
-    assert generated.next_key_for_call() == first
+    assert generated.new_idempotency_key() == first
 
 
 def test_runtime_user_agent_names_the_interpreter() -> None:
