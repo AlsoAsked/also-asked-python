@@ -3,8 +3,10 @@
 ## Version and prerequisites
 
 - Version constant: `src/alsoasked/_version.py`; `pyproject.toml` carries the same version.
-- Contract pin: `conformance` at `contract-v1.1.2` (wording and mock fixes, and the contract's own label, on top
-  of `contract-v1.1.1`'s cut-off redirect scenario, keyword-argument names check and runner rules, and v1.1.0's
+- Contract pin: `conformance` at `contract-v1.1.15` (an untyped 409 isn't the idempotency conflict, a retried
+  DELETE's `not_found` after a lost response and a 429 still confirms, a 300.4 s webhook vector and the
+  fractional-clock vectors, on top of `contract-v1.1.2`'s wording and mock fixes,
+  `contract-v1.1.1`'s cut-off redirect scenario, keyword-argument names check and runner rules, and v1.1.0's
   header trickle and short compressed streams;
   `contract-v1.0.1` added the 409 retry-budget scenario and `contract-v1.0.0` was the freeze).
   `mise run release` needs the submodule on the latest tag.

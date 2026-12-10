@@ -143,7 +143,7 @@ class _Call:
         attempt_number: Attempts sent.
         retry_number: Retries used from the no-response/5xx/429 budget.
         conflict_attempt: 409 attempts seen.
-        last_failure_retryable: Whether the previous attempt failed retryably.
+        last_failure_retryable: Whether an earlier attempt was lost or failed other than by 429.
         ambiguous: Whether an attempt may have created and charged a search.
         last_attempt_at: When the last attempt was sent, as wall-clock seconds.
         last_response_at: When the last response arrived, as wall-clock seconds.

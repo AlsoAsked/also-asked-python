@@ -23,9 +23,17 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 - The conformance submodule is pinned to `contract-v1.1.2`: wording for an injected sync client's body reads and
   a cut-off redirect, the mock's port-file fix, and the contract's own version label. The expected results stay
   277.
+- The conformance submodule is pinned to `contract-v1.1.15`, 282 expected results. The releases since v1.1.2 add
+  fractional-clock webhook vectors, the untyped-409 scenario and the retried-DELETE 429 cases, and change the shared
+  `.gitattributes` and `.vale.ini` blocks, which `mise run sync-shared` copied.
 
 ### Fixed
 
+- Only a 409 whose JSON body has `status` `idempotency_key_in_progress` is waited out as the idempotency conflict;
+  `classify` checks the typed status. Any other 409 (HTML, JSON without that status) is never retried: it is an
+  `APIError`, or after a lost response a `SearchOutcomeUnknownError` with the generic message.
+- A retried DELETE's typed `not_found` is confirmed after any earlier lost or 5xx attempt, in either order with a 429
+  (`last_failure_retryable` is no longer reset by a 429).
 - A response with a `Content-Encoding` no decoder handles is an `UnexpectedResponseError` naming the encoding even
   when its raw bytes happen to be JSON (it returned the model before).
 - A redirect without a `Location` header says so instead of "redirected to None".

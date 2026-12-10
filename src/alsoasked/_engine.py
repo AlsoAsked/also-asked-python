@@ -251,7 +251,8 @@ class Engine:
 
     def _retry(self, action: Retry, response: ResponseLike) -> Generator[Effect, Cause, None]:
         call = self.call
-        call.last_failure_retryable = not action.rate_limited
+        if not action.rate_limited:
+            call.last_failure_retryable = True
         if action.ambiguous:
             call.mark_ambiguous()
             call.mark_async()
