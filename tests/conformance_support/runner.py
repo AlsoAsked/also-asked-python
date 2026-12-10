@@ -23,7 +23,7 @@ from conformance_support.checks import (
     real_time_failures,
 )
 from conformance_support.clients import build_client
-from conformance_support.inprocess import VirtualClock
+from conformance_support.inprocess import Cancelled, InProcessTransport, VirtualClock
 from conformance_support.normalise import camel_to_snake, missing, normalise_error
 from conformance_support.scenarios import (
     api_key,
@@ -330,7 +330,9 @@ def run_scenario(
         if unchecked:
             failures.append(f"unchecked {unchecked}")
     client.close()
-    return result(failures, pass_name)
+    if socket_pass:
+        return result(failures, pass_name)
+    return _result_with_trace(failures, pass_name, inprocess, started_at, elapsed, steps)
 
 
 async def _invoke_async(call: dict[str, Any], client: Any, steps: dict[str, Any]) -> Any:
@@ -349,6 +351,42 @@ def _invoke(call: dict[str, Any], client: Any, steps: dict[str, Any]) -> Any:
         return _call(client, call["call"], call.get("args", {}), steps)
     except BaseException as error:
         return error
+
+
+def _result_with_trace(
+    failures: list[str],
+    pass_name: str,
+    inprocess: InProcessTransport | None,
+    started_at: float,
+    elapsed: float,
+    steps: dict[str, Any],
+) -> dict[str, Any]:
+    """Return the result entry, with the normalised trace of an in-process run that passed."""
+    entry = result(failures, pass_name)
+    if failures or inprocess is None:
+        return entry
+    outcomes: dict[str, Any] = {}
+    for step_id, outcome in steps.items():
+        if isinstance(outcome, Cancelled):
+            outcomes[step_id] = {"cancelled": True}
+            continue
+        if not isinstance(outcome, BaseException):
+            outcomes[step_id] = {"ok": True}
+            continue
+        error = normalise_error(outcome)
+        outcomes[step_id] = {
+            "error": error["class"],
+            "retryable": error.get("retryable"),
+            "attempts": error.get("attempts"),
+        }
+    entry["trace"] = {
+        "elapsed": round(elapsed, 2),
+        "requests": [
+            {"request": request, "at": round(at - started_at, 2)} for request, at in inprocess.log
+        ],
+        "steps": outcomes,
+    }
+    return entry
 
 
 def run_async_scenario(
@@ -472,6 +510,8 @@ def run_async_scenario(
             if unchecked:
                 failures.append(f"unchecked {unchecked}")
         await client.close()
-        return result(failures, "socket" if socket_pass else "in-process")
+        if socket_pass:
+            return result(failures, "socket")
+        return _result_with_trace(failures, "in-process", inprocess, started_at, elapsed, steps)
 
     return asyncio.run(run())
