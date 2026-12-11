@@ -165,7 +165,7 @@ description = "Audit the lowest-direct resolution; advisory before 1.0.0"
 run = "uv run --locked pip-audit --strict --disable-pip --path .cache/lowest-direct/lib/python3.11/site-packages --progress-spinner off"
 
 [tasks.snippets]
-description = "Check that README and llms.txt snippets match their example regions"
+description = "Check that the README snippets match their example regions"
 depends = ["examples:sync"]
 run = "$PY conformance/tools/snippets.py check --language python"
 

@@ -8,6 +8,22 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 
 ### Changed
 
+- The README follows the new template of the conformance contract (v1.1.18): eleven short sections
+  led by tasks, about 190 lines shorter. The network and timeout notes, the blocking times, the large-body figures, the
+  webhook delivery facts, the framework table and the retry, serverless and queue-job recipes leave it for the SDK's
+  docs page and `examples/`; the supported versions and the release verification move to SECURITY.md.
+- Every runnable README block is still an example region. New: `core/search_options.py`, `core/catch_errors.py`,
+  `core/configuration.py` and `core/sign_webhook.py`. `core/idempotency_key.py` reads as the README's recipe, and the
+  Django webhook view keeps its deploy notes above the region, so the README shows the handler without them. The
+  examples the README copies keep their module docstring above the region for the same reason.
+- `llms.txt` is removed: nothing read it but the snippet sync.
+- The quick start matches the TypeScript SDK's: the term "how to brew coffee" with the language `en` and the region
+  `gb`, and the same printed lines (`status:` in lower case for a term that didn't succeed).
+- `core/catch_errors.py` searches "how to make cold brew", the term of the other SDKs' example.
+- SECURITY.md states the deprecation rule of plan section 4.9, as the PHP SDK's does: deprecated in a minor release,
+  removed only in a later major and at least six months later. It said one minor release.
+- The conformance submodule moves from contract-v1.1.17 to the contract-v1.1.18 tag, which holds this template, its
+  README check and the mock sessions of the new examples.
 - The blocking-time docs of `perform_search` and `start_search` (sync and async) and the README table give the
   contract's figures: about 2.8 minutes for `start_search`, and about 4.2 minutes for the POST of one term.
 - The sdist no longer carries `examples/` or `conformance-skips.json` (plan section 5: examples and conformance data

@@ -1,10 +1,12 @@
 # AlsoAsked Python SDK
 
-Package `alsoasked`, import `alsoasked`. The Python client for the [AlsoAsked API](https://developers.alsoasked.com) v1.1.
+[![PyPI version](https://img.shields.io/pypi/v/alsoasked)](https://pypi.org/project/alsoasked/)
+[![Licence](https://img.shields.io/pypi/l/alsoasked)](https://github.com/AlsoAsked/also-asked-python/blob/main/LICENSE)
 
-Status: pre-release; names may change before 1.0.0. `1.0.0b1` is the pilot beta. Install it with
-`pip install alsoasked`; until 1.0.0 it is the default version pip picks, so pin `alsoasked==1.0.0b1` if you
-need a reproducible environment.
+The official Python client for the [AlsoAsked API](https://developers.alsoasked.com). Give it a list of terms and get
+back the People Also Ask questions for each one, as a tree of typed objects.
+
+> Version 1 is a pre-release; names may change before 1.0.0.
 
 ## Install
 
@@ -12,255 +14,112 @@ need a reproducible environment.
 pip install alsoasked
 ```
 
-Needs Python 3.11 or later. It depends on httpx2 2.x and, on Python 3.11, typing-extensions
-4.4 or later; httpx2 3.x means a new SDK major.
-
-Create a sandbox key at <https://alsoasked.com/developer/keys> (any plan) and set `ALSOASKED_API_KEY`.
-
-```python
-from alsoasked import AlsoAskedClient
-
-client = AlsoAskedClient.from_env()
-```
-
-Use `AsyncAlsoAskedClient` from asyncio code; it has the same calls, awaited, and no `deadline` input.
+Requires Python 3.11 or later. The SDK sends requests through httpx2, which is installed with it.
 
 ## Quick start
+
+Create an API key at <https://alsoasked.com/developer/keys> and set it as `ALSOASKED_API_KEY`. Start with a sandbox
+key (`aa-sandbox-...`): any account can create one, and the sandbox API returns test results and uses separate sandbox
+credits. A live key (`aa-live-...`) calls the live API, which needs a Pro plan.
 
 <!-- snippet: quickstart -->
 ```python
 from alsoasked import AlsoAskedClient
 
 with AlsoAskedClient.from_env() as client:
-    search = client.perform_search(["how to grow broad beans"])
+    search = client.perform_search(["how to brew coffee"], language="en", region="gb")
 for query in search.queries:
     print(query.term)
-    if query.is_success:
-        for result in query.results_depth_first():
-            print(f"  {result.question}")
-    else:
-        print(f"  {query.status}")
+    if not query.is_success:
+        print(f"  status: {query.status}")
+    for result in query.results_depth_first():
+        print(f"  {result.question}")
 if search.meta is not None:
     print(f"Credits left: {search.meta.credits}")
 ```
 
-`perform_search` waits until the search is complete, typically 15 to 30 seconds. A complete search can still
-hold queries with the status `error`, so check each query. Match queries to your terms by `query.term`: the
-server trims each term and merges terms that are equal after trimming.
+Three things to know before you build on this:
 
-## Configuration
+- **`perform_search()` waits for the results**, typically 15 to 30 seconds. In a web request, use `start_search()` and
+  a [webhook](#webhooks) instead.
+- **Every term has its own status.** A search with the status `success` can still hold a term with `no_results` or
+  `error`, so check `query.is_success`.
+- **Results are a tree.** Each question has the questions that appeared under it:
 
-Every option is a keyword argument of `AlsoAskedClient(api_key, ...)` and `AlsoAskedClient.from_env(...)`.
-Durations are seconds, as `float`.
+```text
+Search          id, status, depth, language, region, created_at
+├─ meta         request_id, credits, rate_limit
+└─ queries[]    one Query per term: term, status
+   └─ results[]     Result: question, answer_excerpt, answer_href, answer_page_title, ai_overview, position
+      └─ results[]  the child questions, down to the search's depth
+```
 
-| Option | Default | Meaning |
+`results_depth_first()` on a search, query or result walks the whole tree in one loop.
+
+## What the client does
+
+| Call | What it does |
+|---|---|
+| `perform_search(terms, ...)` | Perform a search and wait until it is complete. Costs credits. |
+| `start_search(terms, ...)` | Start a search and return at once. Costs credits. |
+| `wait_for_search(search_id)` | Wait for a search you started, polling until it is complete. |
+| `get_search(search_id)` | Get a search and its results, in whatever state it is. |
+| `list_searches(page=, count=)` | Get one page of the search history, newest first. |
+| `iterate_searches()` | Loop over the whole search history. |
+| `delete_search(search_id)` | Delete a search from the search history. |
+| `get_account()` | Get the account, its plan and the credits left. |
+| `alsoasked.verify_webhook(raw_body, headers, signing_key)` | Check a webhook request is from AlsoAsked and read its event. |
+
+Every method has a docstring with an example and every field is documented, so your editor (or your coding assistant)
+shows the details where you need them. From asyncio code, use `AsyncAlsoAskedClient`: it has the same methods, awaited.
+
+## Search options
+
+<!-- snippet: search_options -->
+```python
+from alsoasked import AlsoAskedClient, Language, Region
+
+with AlsoAskedClient.from_env() as client:
+    search = client.perform_search(
+        ["When to plant out broad beans?", "How to grow broad beans?"],
+        language=Language.EN,
+        region=Region.GB,
+        depth=3,
+    )
+print(f"Search {search.id}: {search.status}")
+```
+
+| Option | API default | What it does |
 |---|---|---|
-| `environment` | from the key's prefix | `Environment.LIVE` or `Environment.SANDBOX`, checked against the key. Pass `Environment.SANDBOX` in tests. |
-| `base_url` | from the key's prefix | The origin plus `/v1.1`. `https` only, except to a loopback host. |
-| `request_timeout` | 130 for a synchronous `perform_search`, 30 otherwise | Seconds per attempt, in total, to the response headers. |
-| `max_retries` | 2 | Retries after no response, a 5xx or a 429. |
-| `max_retry_wait` | 60 | The longest 429 `Retry-After` the client sleeps for. |
-| `http_client` | none | An `httpx2.Client` (`httpx2.AsyncClient` for the async client) for the transport. An injected sync client limits each socket read, not the total time; see "Blocking times". |
-| `user_agent_suffix` | none | Text added to the User-Agent. |
+| `language`, `region` | `en`, `us` | Use the `Language` and `Region` constants: the codes are the API's own and case-sensitive. |
+| `depth` | 2 | Levels of child questions, 1 to 3. |
+| `fresh` | `False` | Fetch new results even when the API has stored results for a term. |
+| `coordinates` | none | A `Coordinates(latitude=, longitude=)` to search from. |
+| `notify_webhooks` | `True` | Send webhook events for this search. |
+| `idempotency_key` | generated | See [Retrying without paying twice](#retrying-without-paying-twice). |
 
-`from_env()` reads `ALSOASKED_API_KEY` and, if set, `ALSOASKED_BASE_URL`; a `base_url` you pass wins. The key is
-never read anywhere else. The client is immutable and safe to share across threads and tasks; create it in each
-worker process after a fork. Language and region codes are case-sensitive and are the API's codes (`iw`, not
-`he`, for Hebrew), so use the `Language` and `Region` constants.
+A term costs one credit at depth 1 or 2 and four at depth 3. Terms the API already has stored results for are free,
+unless you pass `fresh=True`.
 
-## Errors
+## Start now, collect later
 
-Catch errors through the package namespace, because other libraries use some of the same names (pydantic and
-Django both have a `ValidationError`).
+`start_search()` returns as soon as the search exists. Collect the results from a webhook, or wait for them yourself:
 
-<!-- snippet: handle_errors -->
+<!-- snippet: start_and_wait -->
 ```python
-import alsoasked
 from alsoasked import AlsoAskedClient
 
-
-def ids(error: alsoasked.AlsoAskedError) -> str:
-    return f"request ID {error.request_id}, Ray ID {error.ray_id}, retryable {error.retryable}"
-
-
-terms = ["how to grow broad beans"]
-try:
-    with AlsoAskedClient.from_env() as client:
-        search = client.perform_search(terms)
-        print(f"Search {search.id} is {search.status}")
-except alsoasked.ConfigurationError as error:
-    print(f"Fix the configuration: {error.message}")
-except alsoasked.InvalidArgumentError as error:
-    print(f"Fix the argument {error.argument}: {error.message}")
-except alsoasked.AuthenticationError as error:
-    print(f"Check ALSOASKED_API_KEY: {ids(error)}")
-except alsoasked.InsufficientPlanError as error:
-    print(f"The plan has no API access: {ids(error)}")
-except alsoasked.InsufficientCreditsError as error:
-    print(f"Not enough credits ({error.credits} left): {ids(error)}")
-except alsoasked.BadRequestError as error:
-    print(f"The server couldn't read the request: {ids(error)}")
-except alsoasked.NotFoundError as error:
-    print(f"The search isn't in the search history: {ids(error)}")
-except alsoasked.UnknownEndpointError as error:
-    print(f"Include /v1.1 in the base URL: {ids(error)}")
-except alsoasked.MethodNotAllowedError as error:
-    print(f"The endpoint allows {error.allow}: {ids(error)}")
-except alsoasked.ValidationError as error:
-    for field_error in error.field_errors:
-        print(f"{field_error.field}: {field_error.message}")
-except alsoasked.IdempotencyKeyMismatchError as error:
-    print(f"The key {error.idempotency_key} was used for another search: {ids(error)}")
-except alsoasked.RateLimitError as error:
-    print(f"Rate limited; retry after {error.retry_after} seconds: {ids(error)}")
-except alsoasked.ServerError as error:
-    print(f"The API failed; no search was charged: {ids(error)}")
-except alsoasked.APIError as error:
-    print(f"HTTP {error.status_code} ({error.type}): {error.body_excerpt} {ids(error)}")
-except alsoasked.UnexpectedResponseError as error:
-    print(f"Unexpected HTTP {error.status_code} to {error.location}: {ids(error)}")
-except alsoasked.APITimeoutError as error:
-    print(f"Timed out after {error.attempts} attempts: {ids(error)}")
-except alsoasked.APIConnectionError as error:
-    print(f"No response after {error.attempts} attempts: {error.__cause__!r} {ids(error)}")
-except alsoasked.SearchOutcomeUnknownError as error:
-    print(f"Resend with the same terms and key {error.idempotency_key} by {error.retry_before}")
-except alsoasked.SearchWaitTimeoutError as error:
-    print(f"Search {error.search_id} is still running; call wait_for_search again")
-except alsoasked.SearchDeletedError as error:
-    print(f"Search {error.search_id} was deleted: {ids(error)}")
-except alsoasked.AlsoAskedError as error:  # The default arm: a class added in a later version.
-    print(f"{type(error).__name__}: {error.message} {ids(error)}")
+with AlsoAskedClient.from_env() as client:
+    pending = client.start_search(["When to plant out broad beans?"])
+    print(f"Started {pending.id}")
+    search = client.wait_for_search(pending.id, wait_timeout=120)
+    print(f"{search.id}: {search.status}")
 ```
-
-`retryable` means sending the exact call again is safe. It is false on `SearchOutcomeUnknownError`, because
-calling `perform_search` again without the stored key generates a new one and can create and charge a second
-search. To get the search without paying twice, call `perform_search` again with the same terms in the same
-order, the same options and `idempotency_key=error.idempotency_key` before `error.retry_before`. A request body
-over 8 MB gets an HTML 413, raised as `APIError`. Sending on a closed client raises a plain `RuntimeError`, a
-programming error that the `AlsoAskedError` arm doesn't catch.
-
-## Retrying yourself
-
-<!-- snippet: safe_resend -->
-```python
-"""Resend an ambiguous POST with the same key and inputs after SearchOutcomeUnknownError."""
-
-import alsoasked
-from alsoasked import AlsoAskedClient
-
-terms = ["When to plant out broad beans?"]
-with AlsoAskedClient.from_env(max_retries=0) as client:
-    try:
-        search = client.perform_search(terms)
-    except alsoasked.SearchOutcomeUnknownError as error:
-        print("Outcome unknown; resending with the same key")
-        search = client.perform_search(
-            error.search_inputs.terms,
-            language=error.search_inputs.language,
-            region=error.search_inputs.region,
-            depth=error.search_inputs.depth,
-            fresh=error.search_inputs.fresh,
-            notify_webhooks=error.search_inputs.notify_webhooks,
-            coordinates=error.search_inputs.coordinates,
-            idempotency_key=error.idempotency_key,
-        )
-    print(f"Search {search.id}: {search.status}")
-```
-
-For your own retry loop, create the key once, outside the loop, with `client.new_idempotency_key()`, and pass
-`idempotency_key=` on every attempt with the same terms in the same order. A search exists under its key for
-24 hours, counted from the first request; the 24 hours restart when a request takes over a claim that was
-abandoned. Keys are per team member and per API (live or sandbox), and are shared across that member's API keys.
-The `retry_loop` and `queue_job` examples show the shape:
-
-<!-- snippet: retry_loop -->
-```python
-"""A caller's own retry loop, with the key created once outside it."""
-
-import time
-
-import alsoasked
-from alsoasked import AlsoAskedClient
-
-terms = ["When to plant out broad beans?"]
-with AlsoAskedClient.from_env(max_retries=0) as client:
-    key = client.new_idempotency_key()
-    search = None
-    for attempt in range(3):
-        try:
-            search = client.perform_search(terms, idempotency_key=key)
-            break
-        except alsoasked.SearchOutcomeUnknownError:
-            if attempt == 2:
-                raise
-            print(f"Attempt {attempt + 1} had an unknown outcome; resending with the same key")
-            time.sleep(2**attempt)
-        except alsoasked.APIError as error:
-            if not error.retryable or attempt == 2:
-                raise
-            print(f"Attempt {attempt + 1} failed; retryable={error.retryable}")
-            time.sleep(2**attempt)
-    if search is not None:
-        print(f"Search {search.id}: {search.status}")
-```
-
-<!-- snippet: queue_job -->
-```python
-"""A Celery task that keeps the idempotency key with the job, so a redelivery is safe."""
-
-from alsoasked import AlsoAskedClient
-from celery import Celery  # pyright: ignore[reportMissingTypeStubs]
-
-app = Celery("searches", broker="redis://localhost:6379/0")
-
-
-def run_search(terms: list[str], idempotency_key: str) -> str:
-    """Run a stored search; a redelivered task passes the same key, so it can't charge twice."""
-    with AlsoAskedClient.from_env(max_retries=0) as client:
-        search = client.perform_search(terms, idempotency_key=idempotency_key)
-        return f"{search.id}: {search.status}"
-
-
-# Celery's decorator and Task attributes are untyped (CONTRACT.md, job libraries).
-run_search_task = app.task(name="run_search")(run_search)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-
-
-def enqueue(terms: list[str]) -> None:
-    """Create the key before queueing, then store it with the job."""
-    with AlsoAskedClient.from_env() as client:
-        key = client.new_idempotency_key()
-    run_search_task.apply_async(args=[terms, key])  # pyright: ignore[reportUnknownMemberType, reportCallIssue]
-
-
-if __name__ == "__main__":
-    # The example scenario answers this one direct call.
-    with AlsoAskedClient.from_env() as client:
-        key = client.new_idempotency_key()
-    print(run_search(["When to plant out broad beans?"], key))  # pyright: ignore[reportCallIssue]
-```
-
-## Queue jobs
-
-Store the idempotency key with the job when you queue it, and pass it on every run, so a redelivered job gets
-the same search rather than a second one. The Celery example `jobs/celery_job.py` creates the key before
-`apply_async()` and takes it as a task argument.
 
 ## Webhooks
 
-Handlers read the webhook signing key from `ALSOASKED_WEBHOOK_SIGNING_KEY` and pass the raw request body as bytes.
-This Django handler answers 401 to a failed verification, 2xx and a log line to an unusable body, 413 to a body
-over Django's limit, and ignores an event from the other environment, because one signing key signs live and
-sandbox webhook events.
-
-A delivery can be hundreds of megabytes (a 1,000-term depth-3 search is about 250 MB). Django raises
-`RequestDataTooBig`, a 413, when anything reads `request.body` of a request over `DATA_UPLOAD_MAX_MEMORY_SIZE`, which is
-2,621,440 bytes by default, and that includes a middleware that parses every request's body before your view. Raise it
-in `settings.py`:
-
-```python
-DATA_UPLOAD_MAX_MEMORY_SIZE = 1024**3  # bytes: a webhook body can be hundreds of megabytes
-```
+`alsoasked.verify_webhook()` verifies the signature and the timestamp, then returns the event with its search. In
+Django:
 
 <!-- snippet: webhook_django -->
 ```python
@@ -297,7 +156,6 @@ def queue_search(search_id: str) -> None:
 @require_POST
 def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
     try:
-        # DATA_UPLOAD_MAX_MEMORY_SIZE (2.5 MB by default) caps request.body; settings.py raises it.
         event = alsoasked.verify_webhook(request.body, request.headers, signing_key)
     except RequestDataTooBig:
         logger.warning("Webhook body over DATA_UPLOAD_MAX_MEMORY_SIZE")
@@ -317,194 +175,142 @@ def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
     return HttpResponse(status=204)
 ```
 
-| Framework | Raw body | Default body limit and how to raise it |
-|---|---|---|
-| Django (above) | `request.body` | `DATA_UPLOAD_MAX_MEMORY_SIZE`, 2,621,440 bytes; raise it in settings. Needs `@csrf_exempt`. |
-| Flask | `request.get_data()` | `MAX_CONTENT_LENGTH` is `None`, no limit. |
-| FastAPI | `await request.body()` | None by default; `max_body_size` on the app or route sets one. |
+- The signing key is `ALSOASKED_WEBHOOK_SIGNING_KEY`, read here from the environment.
+- Pass the raw body, verify inside the request handler, answer with a 2xx within 30 seconds, and do the work in a
+  queued job.
+- Events can arrive when a search is created, when it starts and when it finishes, and one can be delivered more than
+  once. Deduplicate on `event.event_id`, and let the job check `is_complete` on the search it fetches.
+- One signing key signs live and sandbox events, so the handler ignores the events of the other environment.
+- An event carries the whole search, so a large search is a large request: about 250 MB for 1,000 terms at depth 3.
+  Django refuses a body over `DATA_UPLOAD_MAX_MEMORY_SIZE` (2.5 MB by default), and the handler answers 413. Raise it
+  in your settings, or pass `notify_webhooks=False` for large searches and collect them with `get_search()`.
+- In Django, keep `@csrf_exempt` on the view so CSRF protection doesn't reject the POST with a 403.
 
-The [Flask](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/webhooks/flask/flask_app.py) and
-[FastAPI](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/webhooks/fastapi/fastapi_app.py) handlers are in `examples/webhooks/`. Delivery facts:
+Complete handlers for [Django](https://github.com/AlsoAsked/also-asked-python/tree/main/examples/webhooks/django),
+[Flask](https://github.com/AlsoAsked/also-asked-python/tree/main/examples/webhooks/flask) and
+[FastAPI](https://github.com/AlsoAsked/also-asked-python/tree/main/examples/webhooks/fastapi) are in the examples.
 
-- AlsoAsked waits 30 seconds in total for each delivery, so receive, verify and answer within that time. For very
-  large searches, pass `notify_webhooks=False` and poll instead.
-- Answer with an empty or tiny body: a response body over 1 MiB fails the attempt. HTTPS endpoints need a valid
-  certificate from a public CA, with its full chain. Redirects aren't followed.
-- There are up to 10 attempts over about 45 minutes. Every retry has a new timestamp and signature and the same
-  `event_id`. Dedupe on `event.event_id`, process idempotently on `event.search.id` and `event.search.status`, and
-  branch on `event.search.status`, never on `event.type`.
-- Call `verify_webhook` inside the request handler, then queue the event or its `search.id`. Never queue the raw
-  request to verify later: the timestamp is only valid for 300 seconds.
-- Regenerating the webhook signing key replaces it at once; the retries over about 45 minutes cover the change.
+## Errors
 
-## Rate limits
+Everything the SDK raises extends `AlsoAskedError`. Catch the cases you handle differently, then the base class:
 
-The API allows 200 requests per rolling 5 minutes, per API key and per IP address, and every request counts,
-including retries and polls. A 429 is retried when its `Retry-After` is within `max_retry_wait`; beyond it the call
-raises `RateLimitError` with `retry_after`. Pace yourself with `meta.rate_limit`. Serverless handlers set
-`max_retry_wait=0`, bound each call with `deadline`, and use `start_search` with a webhook rather than
-`perform_search`.
-
-<!-- snippet: rate_limits -->
+<!-- snippet: catch_errors -->
 ```python
-"""Let the client wait out a short 429, then read the budget from the response headers."""
-
 import alsoasked
 from alsoasked import AlsoAskedClient
 
-with AlsoAskedClient.from_env(max_retry_wait=60) as client:
-    try:
-        account = client.get_account()
-    except alsoasked.RateLimitError as error:
-        print(f"Rate limited; retry after {error.retry_after} seconds")
-        raise
-    if account.meta.rate_limit is not None:
-        rate = account.meta.rate_limit
-        print(f"{rate.remaining} of {rate.limit} requests left")
-    print(f"Credits: {account.credits}")
+try:
+    with AlsoAskedClient.from_env() as client:
+        search = client.perform_search(["how to make cold brew"])
+    print(f"Search {search.id} is complete")
+except alsoasked.InsufficientCreditsError:
+    print("Out of credits")
+except alsoasked.RateLimitError as error:
+    print(f"Rate limited; retry after {error.retry_after} seconds")
+except alsoasked.ValidationError as error:
+    for field_error in error.field_errors:
+        print(f"{field_error.field}: {field_error.message}")
+except alsoasked.AlsoAskedError as error:
+    print(f"{error} (request ID {error.request_id})")
 ```
 
-The `iterate_searches` helper pages through the whole history and doesn't pace itself: after a
-`RateLimitError`, sleep for `error.retry_after` and resume at `error.page`, as
-[examples/core/iterate_searches.py](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/core/iterate_searches.py) does; see
-[examples/core/bulk_search.py](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/core/bulk_search.py) for large bodies. `list_searches` returns
-`meta.rate_limit` for one page.
+Catch through the `alsoasked` namespace, as above: names such as `ValidationError` also exist in Django and pydantic.
 
-## Large bodies
-
-A 1,000-term search is about 67 MB at depth 2 and about 250 MB at depth 3. API responses have no body cap. This
-SDK's measured budget on CPython 3.11 is **293 MiB of decode-only peak-RSS growth** (792 MiB peak in a
-process that already holds the 244 MB body) to decode the generated 1,000-term depth-3 body (244,421,168 bytes
-of JSON) into the model tree, taking about **1.5 to 2 seconds** (`mise run health:memory`). The Python process needs
-no special setting beyond enough memory; the figure is the baseline the other SDKs compare with. For bodies that
-large, pass `notify_webhooks=False` and poll, because a webhook handler must answer within 30 seconds.
-
-## Blocking times
-
-The worst-case time to the last response headers under the defaults:
-
-| Call | Worst case |
+| Exception | When |
 |---|---|
-| `get_account`, `get_search`, `delete_search`, `list_searches` | about 2.5 minutes |
-| `start_search` | about 2.8 minutes |
-| `perform_search` with one term, the POST | about 4.2 minutes |
-| `perform_search`, `wait_for_search`, the whole call | 20 minutes (`wait_timeout`) |
+| `APIError` | The API answered with an error; `status_code` has the HTTP status. Its subclasses include `AuthenticationError`, `InsufficientPlanError`, `InsufficientCreditsError`, `ValidationError`, `NotFoundError`, `RateLimitError` and `ServerError`. |
+| `APIConnectionError`, `APITimeoutError` | No response arrived. |
+| `SearchOutcomeUnknownError` | A search was sent but no answer came back, so it may exist. See the next section. |
+| `SearchWaitTimeoutError` | The search is still running. Carry on with `wait_for_search(error.search_id)`. |
+| `ConfigurationError`, `InvalidArgumentError` | The key, an option or an argument is wrong; nothing was sent. |
 
-Reading a large body adds time that `deadline` (sync) or `wait_timeout` (while waiting) bounds in total on the client
-the SDK creates; an asyncio timeout does the same for the async client. Pass `deadline=` in seconds on the sync
-client, or wrap an async call in `asyncio.timeout()`. Cancelling neither stops nor refunds a search.
+The SDK already retries connection failures, 5xx responses and short rate-limit waits, twice by default. The rate limit
+is 200 requests per rolling 5 minutes, per API key and per IP address. Every exception has `retryable` and, for
+support, `request_id`.
 
-The sync client the SDK creates holds `request_timeout`, `wait_timeout` and `deadline` in total, even against a
-server that sends response headers a few bytes at a time. A sync client you inject as `http_client` is never
-changed, so its `request_timeout` limits each socket read: headers that trickle in can take longer, and the SDK
-raises the timeout once they arrive. That holds for `deadline` and `wait_timeout` too, which an injected sync
-client checks between socket reads and not within one, while waiting for the headers and while reading the body:
-a body that sends a piece every 1.9 s against `deadline=2` overshoots it by up to one read. Use the client the SDK
-creates, or the async client, when you need the total bound.
+## Retrying without paying twice
 
-<!-- snippet: timeouts_and_cancellation -->
+A search costs credits, so never send one twice by accident. Create an idempotency key, keep it with the work (the
+queue job, the database row), and pass it every time that work runs:
+
+<!-- snippet: idempotency_key -->
 ```python
-"""Bound a call with a request timeout, and resend with the key you generated before it."""
-
-import alsoasked
 from alsoasked import AlsoAskedClient
 
 terms = ["When to plant out broad beans?"]
 with AlsoAskedClient.from_env() as client:
-    # Created before the call, so it survives a timeout or a cancel.
+    # Once, when you create the job. Store it with the job.
     key = client.new_idempotency_key()
-    # Production: leave request_timeout at its default; 0.001 exercises the timeout path here.
-    with AlsoAskedClient.from_env(request_timeout=0.001, max_retries=0) as impatient:
-        try:
-            impatient.perform_search(terms, idempotency_key=key)
-        except alsoasked.SearchOutcomeUnknownError as error:
-            print(f"Outcome unknown; the error carries the key: {error.idempotency_key == key}")
+
+    # Each time the job runs. A repeat returns the search the key created and doesn't charge again.
     search = client.perform_search(terms, idempotency_key=key)
-    print(f"Search {search.id}: {search.status}")
+print(f"Search {search.id}: {search.status}")
 ```
 
-<!-- snippet: serverless -->
-```python
-"""A Lambda-style handler: no retry wait, a deadline per call, and results by webhook."""
+A key works for 24 hours, and the terms (in the same order) and the options must be the same each time. If you didn't
+pass a key and get a `SearchOutcomeUnknownError`, the exception has the key the SDK generated: send the same search
+again with `error.idempotency_key` rather than starting a new one.
 
-import json
+The examples have a [safe resend](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/core/safe_resend.py)
+and a [Celery task](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/jobs/celery_job.py).
+
+## Configuration
+
+`from_env()` takes these as keyword arguments, and so does `AlsoAskedClient(api_key, ...)`. Durations are in seconds.
+
+<!-- snippet: configuration -->
+```python
+from alsoasked import AlsoAskedClient, Environment
+
+with AlsoAskedClient.from_env(environment=Environment.SANDBOX, max_retries=0) as client:
+    print(f"Credits: {client.get_account().credits}")
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `environment` | from the key | Insist on `Environment.SANDBOX` or `Environment.LIVE`; a key for the other one raises. Use it in tests. |
+| `request_timeout` | 30, or 130 for `perform_search()` | How long to wait for each response. |
+| `max_retries` | 2 | Automatic retries. 0 turns them off. |
+| `max_retry_wait` | 60 | The longest rate-limit wait the SDK sleeps through before it raises instead. |
+| `http_client` | created by the SDK | Your own `httpx2.Client` (`httpx2.AsyncClient` for the async client). The SDK turns redirects off on every request, so a redirect can't send your API key to another host. |
+| `base_url` | from the key | Another server, such as a mock. `from_env()` also reads `ALSOASKED_BASE_URL`. |
+| `user_agent_suffix` | none | Text added to the `User-Agent` header. |
+
+Every method that calls the API also takes `deadline=`, a number of seconds that bounds the whole call, retries
+included; the async client has none, so use `asyncio.timeout()` there. `perform_search()` and `wait_for_search()` take
+`wait_timeout=`, 20 minutes by default.
+
+## Testing
+
+Use a sandbox key and `environment=Environment.SANDBOX`, so a test can never spend live credits. To test without the
+network, pass an `httpx2.Client` built on an `httpx2.MockTransport` as `http_client`. To test your webhook handler,
+`alsoasked.testing.sign_webhook_for_testing()` signs a sample body the way AlsoAsked does:
+
+<!-- snippet: sign_webhook -->
+```python
+import time
 
 import alsoasked
-from alsoasked import AlsoAskedClient
+from alsoasked.testing import SAMPLE_WEBHOOK_BODY, sign_webhook_for_testing
 
+headers = sign_webhook_for_testing(SAMPLE_WEBHOOK_BODY, "a-test-signing-key", int(time.time()))
 
-def handler(event: dict[str, object], context: object) -> dict[str, object]:
-    """Start a search and let the webhook carry the result."""
-    _ = context
-    body = json.loads(str(event.get("body", "{}")))
-    terms_value: object = body.get("terms", ["When to plant out broad beans?"])
-    terms: list[str] = (
-        [str(item) for item in terms_value]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
-        if isinstance(terms_value, list)
-        else [str(terms_value)]
-    )
-    with AlsoAskedClient.from_env(max_retry_wait=0) as client:
-        try:
-            search = client.start_search(terms, notify_webhooks=True, deadline=10)
-        except alsoasked.RateLimitError as error:
-            return {"statusCode": 429, "body": str(error.retry_after)}
-        except alsoasked.AlsoAskedError as error:
-            return {"statusCode": 500, "body": error.message}
-    return {"statusCode": 202, "body": search.id}
-
-
-if __name__ == "__main__":
-    print(handler({}, None))
+event = alsoasked.verify_webhook(SAMPLE_WEBHOOK_BODY, headers, "a-test-signing-key")
+print(f"Event {event.event_id} for search {event.search.id}")
 ```
 
-## Network
+[`examples/testing_example.py`](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/testing_example.py)
+shows both.
 
-With its default `trust_env`, httpx2 reads `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and trusts the system's CA
-store (`SSL_CERT_FILE` and `SSL_CERT_DIR` override it). To change either, pass your own `httpx2.Client` as
-`http_client`, as `examples/core/custom_http_client.py` shows; the client still sets the URL, headers, timeouts
-and `follow_redirects=False` on every request. An injected client's own 5 s default is replaced per request.
-The proxy CONNECT wire case passes: a CONNECT tunnel to a loopback HTTPS mock returns the response, and a
-proxy that refuses CONNECT raises `APIConnectionError`.
+## More
 
-<!-- snippet: custom_http_client -->
-```python
-"""Inject an httpx2 client; the SDK still sets the URL, timeouts and no redirects."""
+- [API documentation](https://developers.alsoasked.com): the endpoints, webhooks, rate limits and credits in full
+- [Examples](https://github.com/AlsoAsked/also-asked-python/tree/main/examples): every call, plus Django, Flask,
+  FastAPI, a Celery task, serverless and bulk searches
+- [CHANGELOG.md](https://github.com/AlsoAsked/also-asked-python/blob/main/CHANGELOG.md)
+- Bugs and feature requests: [open an issue](https://github.com/AlsoAsked/also-asked-python/issues). Help with your
+  account: [alsoasked.com/contact](https://alsoasked.com/contact)
+- [SECURITY.md](https://github.com/AlsoAsked/also-asked-python/blob/main/SECURITY.md): reporting a security problem,
+  the supported versions and verifying a release
 
-import httpx2
-from alsoasked import AlsoAskedClient
-
-with httpx2.Client() as http_client, AlsoAskedClient.from_env(http_client=http_client) as client:
-    account = client.get_account()
-    print(f"Credits: {account.credits}")
-```
-
-## Verifying a release
-
-Releases carry PyPI attestations. Check a downloaded wheel with `gh attestation verify` (gh 2.102.0 or later):
-
-```sh
-gh attestation verify alsoasked-1.0.0-py3-none-any.whl \
-  --repo AlsoAsked/also-asked-python \
-  --signer-workflow AlsoAsked/also-asked-python/.github/workflows/release.yml \
-  --source-ref refs/tags/v1.0.0
-```
-
-Use the file and tag of the release you downloaded; `--source-ref` makes a wheel built from a branch or a
-rehearsal run fail the check.
-
-Don't pass `--deny-self-hosted-runners`: the builds run on AlsoAsked's own self-hosted runners, which that flag
-rejects. The same-bytes check in the release run compares the files on PyPI with the attested build.
-
-## Support policy
-
-The 1.x SDK targets the AlsoAsked API v1.1; this file was last checked against the changelog on 2026-12-07.
-Dropping a Python version after its end of life is a minor release (Python 3.11 after 2027-10-31). httpx2 3.x
-means a new SDK major. Only the latest major gets fixes. Semantic versioning applies from 1.0.0: a breaking change is a new major,
-and a deprecated name keeps working for one minor before removal, marked with a `DeprecationWarning`. Report
-security problems as [SECURITY.md](https://github.com/AlsoAsked/also-asked-python/blob/main/SECURITY.md) says.
-
-## Links
-
-- [API reference](https://developers.alsoasked.com) and its [llms.txt](https://developers.alsoasked.com/llms.txt)
-- [Examples](https://github.com/AlsoAsked/also-asked-python/tree/main/examples/) and this repo's [llms.txt](https://github.com/AlsoAsked/also-asked-python/blob/main/llms.txt)
-- [Changelog](https://github.com/AlsoAsked/also-asked-python/blob/main/CHANGELOG.md)
+This package follows semantic versioning and targets API v1.1. Only the latest major version gets fixes. MIT licence.

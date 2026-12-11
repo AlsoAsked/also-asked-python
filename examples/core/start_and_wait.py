@@ -1,6 +1,6 @@
-# snippet:start start_and_wait op.startSearch helper.waitForSearch
 """Start a search asynchronously, then wait for it with a bound."""
 
+# snippet:start start_and_wait op.startSearch helper.waitForSearch
 from alsoasked import AlsoAskedClient
 
 with AlsoAskedClient.from_env() as client:

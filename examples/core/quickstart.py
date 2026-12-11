@@ -2,14 +2,13 @@
 from alsoasked import AlsoAskedClient
 
 with AlsoAskedClient.from_env() as client:
-    search = client.perform_search(["how to grow broad beans"])
+    search = client.perform_search(["how to brew coffee"], language="en", region="gb")
 for query in search.queries:
     print(query.term)
-    if query.is_success:
-        for result in query.results_depth_first():
-            print(f"  {result.question}")
-    else:
-        print(f"  {query.status}")
+    if not query.is_success:
+        print(f"  status: {query.status}")
+    for result in query.results_depth_first():
+        print(f"  {result.question}")
 if search.meta is not None:
     print(f"Credits left: {search.meta.credits}")
 # snippet:end
