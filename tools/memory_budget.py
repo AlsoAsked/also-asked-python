@@ -44,7 +44,7 @@ def generated_body(terms: int = 1000, depth: int = 3) -> bytes:
 
 
 def main() -> int:
-    """Decode once and print the JSON figure the README and release runbook record."""
+    """Decode once and print the JSON figure the docs page and release runbook record."""
     body = generated_body()
     # ru_maxrss is a peak, so measure the decode in a fresh process to get the decode-only delta.
     baseline_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

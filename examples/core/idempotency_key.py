@@ -1,11 +1,14 @@
-# snippet:start idempotency_key helper.newIdempotencyKey
-"""Create the idempotency key before the call and keep it for safe retries."""
+"""Create the idempotency key once, keep it with the job, and pass it each time the job runs."""
 
+# snippet:start idempotency_key helper.newIdempotencyKey
 from alsoasked import AlsoAskedClient
 
+terms = ["When to plant out broad beans?"]
 with AlsoAskedClient.from_env() as client:
+    # Once, when you create the job. Store it with the job.
     key = client.new_idempotency_key()
-    print("Stored the key with the job")
-    search = client.perform_search(["When to plant out broad beans?"], idempotency_key=key)
-    print(f"Search {search.id}: {search.status}")
+
+    # Each time the job runs. A repeat returns the search the key created and doesn't charge again.
+    search = client.perform_search(terms, idempotency_key=key)
+print(f"Search {search.id}: {search.status}")
 # snippet:end

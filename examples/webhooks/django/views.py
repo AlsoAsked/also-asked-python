@@ -1,3 +1,10 @@
+# Before you deploy:
+# 1. Raise DATA_UPLOAD_MAX_MEMORY_SIZE in settings.py above your largest search. Over Django's default
+#    of 2,621,440 bytes (2.5 MB), reading request.body raises RequestDataTooBig and this handler
+#    answers 413.
+# 2. Keep @csrf_exempt on the view. Without it, Django answers the POST with 403.
+# 3. Replace is_our_search() with a lookup of the searches this app started, so the handler can accept
+#    a version 1 body for one of them, and queue_search() with your own background job.
 # snippet:start webhook_django helper.verifyWebhook
 import logging
 import os
@@ -32,7 +39,6 @@ def queue_search(search_id: str) -> None:
 @require_POST
 def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
     try:
-        # DATA_UPLOAD_MAX_MEMORY_SIZE (2.5 MB by default) caps request.body; settings.py raises it.
         event = alsoasked.verify_webhook(request.body, request.headers, signing_key)
     except RequestDataTooBig:
         logger.warning("Webhook body over DATA_UPLOAD_MAX_MEMORY_SIZE")

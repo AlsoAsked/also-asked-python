@@ -18,13 +18,16 @@ RUNNABLE = {
     "core/quickstart.py": "quickstart",
     "core/get_account.py": "get_account",
     "core/perform_search.py": "perform_search",
+    "core/search_options.py": "search_options",
     "core/start_and_wait.py": "start_and_wait",
     "core/get_search.py": "get_search",
     "core/delete_search.py": "delete_search",
     "core/list_searches.py": "list_searches",
     "core/idempotency_key.py": "idempotency_key",
     "core/custom_http_client.py": "custom_http_client",
+    "core/configuration.py": "configuration",
     "core/handle_errors.py": "handle_errors",
+    "core/catch_errors.py": "catch_errors",
     "core/safe_resend.py": "safe_resend",
     "core/retry_loop.py": "retry_loop",
     "core/wait_timeout.py": "wait_timeout",
@@ -33,6 +36,7 @@ RUNNABLE = {
     "core/bulk_search.py": "bulk_search",
     "core/iterate_searches.py": "iterate_searches",
     "core/verify_webhook.py": "verify_webhook",
+    "core/sign_webhook.py": "sign_webhook",
     "jobs/celery_job.py": "queue_job",
     "serverless/lambda_handler.py": "serverless",
     "testing_example.py": "testing",
@@ -55,7 +59,7 @@ def main() -> int:
             name,
             path,
         ]
-        if name in {"verify_webhook", "testing"}:
+        if name in {"verify_webhook", "sign_webhook", "testing"}:
             command = [
                 str(EXAMPLES_PYTHON),
                 str(RUNNER),
