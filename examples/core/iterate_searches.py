@@ -6,6 +6,8 @@ import time
 import alsoasked
 from alsoasked import AlsoAskedClient
 
+# Production: leave max_retry_wait at its default; 0 raises at the first rate limit to show
+# the resume below.
 with AlsoAskedClient.from_env(max_retry_wait=0) as client:
     page = 1
     seen: set[str] = set()

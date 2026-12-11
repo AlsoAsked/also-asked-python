@@ -5,6 +5,7 @@ import alsoasked
 from alsoasked import AlsoAskedClient
 
 terms = ["When to plant out broad beans?"]
+# Production: leave max_retries at its default; 0 shows the unknown outcome at once.
 with AlsoAskedClient.from_env(max_retries=0) as client:
     try:
         search = client.perform_search(terms)
