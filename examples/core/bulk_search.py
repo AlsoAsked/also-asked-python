@@ -1,12 +1,12 @@
 # snippet:start bulk_search op.performSearch helper.waitForSearch
-"""Perform about 1,000 terms in batches, and stop at the first rate limit."""
+"""Perform about 1,000 terms in batches, and stop at a rate limit longer than the SDK waits out."""
 
 import alsoasked
 from alsoasked import AlsoAskedClient
 
 terms = [f"how to grow broad beans {number}" for number in range(1000)]
 batch_size = 100
-with AlsoAskedClient.from_env(max_retry_wait=0) as client:
+with AlsoAskedClient.from_env() as client:
     for start in range(0, len(terms), batch_size):
         batch = terms[start : start + batch_size]
         try:

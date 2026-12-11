@@ -8,6 +8,11 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 
 ### Changed
 
+- Every example that turns retries off says why, because readers and the developer docs copy examples as the
+  recommended setup: `safe_resend` and `iterate_searches` say to keep the default in production, `retry_loop` that
+  its loop does the retrying, `serverless` that a function shouldn't sleep through a rate-limit wait, and
+  `configuration` (and so the README) what `max_retries=0` does. `bulk_search` and the Celery `queue_job` no longer
+  turn them off: their mock sessions never needed it, and a bulk or queued job should let the SDK retry.
 - The README follows the new template of the conformance contract (v1.1.18): eleven short sections
   led by tasks, about 190 lines shorter. The network and timeout notes, the blocking times, the large-body figures, the
   webhook delivery facts, the framework table and the retry, serverless and queue-job recipes leave it for the SDK's

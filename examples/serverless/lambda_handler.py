@@ -17,6 +17,7 @@ def handler(event: dict[str, object], context: object) -> dict[str, object]:
         if isinstance(terms_value, list)
         else [str(terms_value)]
     )
+    # A function shouldn't sleep through a rate-limit wait: raise at once and answer 429.
     with AlsoAskedClient.from_env(max_retry_wait=0) as client:
         try:
             search = client.start_search(terms, notify_webhooks=True, deadline=10)

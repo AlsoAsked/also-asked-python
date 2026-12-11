@@ -7,6 +7,7 @@ import alsoasked
 from alsoasked import AlsoAskedClient
 
 terms = ["When to plant out broad beans?"]
+# The loop below does the retrying, so the client's own retries are off.
 with AlsoAskedClient.from_env(max_retries=0) as client:
     key = client.new_idempotency_key()
     search = None
