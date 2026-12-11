@@ -50,7 +50,7 @@ run = [
   "tombi format --check",
   "$PY conformance/tools/sync_shared.py --check .",
   "$PY conformance/ci/release/check_template.py .",
-  "$PY conformance/tools/readme_check.py README.md --language python --pre-release",
+  "$PY conformance/tools/readme_check.py README.md --language python",
   "$PY conformance/tools/snippets.py check --language python --target README.md --no-coverage",
   "$PY tools/generate_locales.py --check",
   "uv lock --check",

@@ -6,6 +6,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-11
+
 ### Changed
 
 - A 409 on `POST /search` is retried as an idempotency conflict only when it is the API's typed
