@@ -56,6 +56,10 @@ direct dependencies.
 
 4. Install it in a clean virtual environment and run the quickstart.
 
+5. Sync the developer docs: in the spec repo, with this repo checked out at `vX.Y.Z`, run the `snippets.py docs`
+   command that `mise run release` prints. The CI docs check on `main` lists the blocks it changes. An example-only
+   fix later can be synced from a later commit on `main`, without a release.
+
 ## Notes
 
 - Use the pinned uv (`mise exec -- uv`); an older standalone uv can't build the sdist.

@@ -345,6 +345,8 @@ jobs:
         run: mise run examples:test
       - name: Snippet check
         run: mise run snippets
+      - name: Docs check
+        run: mise run docs:check
 
   smoke:
     name: sandbox smoke
