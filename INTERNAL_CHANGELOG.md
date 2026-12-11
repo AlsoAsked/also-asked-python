@@ -8,6 +8,9 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 
 ### Changed
 
+- The conformance submodule moves to contract-v1.1.19. The new `docs:check` task (in `mise run check`, and a CI
+  step after the snippet check) clones the spec repo and lists the developer docs blocks the next docs sync changes;
+  it fails only on a docs marker whose example region is gone. The release runbook's last step syncs the docs.
 - Every example that turns retries off says why, because readers and the developer docs copy examples as the
   recommended setup: `safe_resend` and `iterate_searches` say to keep the default in production, `retry_loop` that
   its loop does the retrying, `serverless` that a function shouldn't sleep through a rate-limit wait, and

@@ -101,7 +101,7 @@ run = [
 
 [tasks.check]
 description = "Run every check CI runs on a push, except the version matrix"
-depends = ["lint", "test", "coverage", "names", "results", "package", "package:quickstart", "examples:run", "examples:test", "snippets", "api-break", "audit", "lowest-direct"]
+depends = ["lint", "test", "coverage", "names", "results", "package", "package:quickstart", "examples:run", "examples:test", "snippets", "docs:check", "api-break", "audit", "lowest-direct"]
 
 [tasks.sync-shared]
 description = "Copy the shared blocks of mise.toml, .editorconfig and .gitattributes into this repo"
@@ -168,6 +168,10 @@ run = "uv run --locked pip-audit --strict --disable-pip --path .cache/lowest-dir
 description = "Check that the README snippets match their example regions"
 depends = ["examples:sync"]
 run = "$PY conformance/tools/snippets.py check --language python"
+
+[tasks."docs:check"]
+description = "List the developer docs blocks the next docs sync changes, and fail on a docs marker whose region is gone"
+run = '''tmp=$(mktemp -d) && git clone --quiet --depth 1 https://github.com/AlsoAsked/also-asked-api-specification.git "$tmp/spec" && $PY conformance/tools/snippets.py docs-check --language python --pages "$tmp/spec/docs"; status=$?; rm -rf "$tmp"; exit $status'''
 
 [tasks."lowest-direct"]
 description = "Install the lowest declared dependencies in a fresh venv and run the suite"
