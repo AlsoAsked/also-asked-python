@@ -12,7 +12,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
   `retry_after` of the request's last response, as the contract says, instead of `None`: an `APITimeoutError` or
   `APIConnectionError` after a `500` or a `429`, a `SearchOutcomeUnknownError` after a `500` then a lost response, and
   the timeout of a deadline or a wait that ends after an answered attempt. They come from that one response, so a
-  field it lacks stays `None` even when an earlier response had it.
+  field it lacks stays `None` even when an earlier response had it. The `APIConnectionError` or `APITimeoutError` an
+  outcome-unknown error carries as its `__cause__` carries them too.
+- A `SearchWaitTimeoutError` raised during a poll now carries that poll's metadata: none when no attempt of the poll
+  got a response, instead of the previous poll's, whose request ID wasn't among the error's `request_ids`.
 
 ## [1.0.1] - 2026-12-12
 

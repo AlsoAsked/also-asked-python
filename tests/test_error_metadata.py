@@ -110,6 +110,9 @@ def test_an_unknown_outcome_carries_the_metadata_of_the_last_response() -> None:
     assert error.request_id == "req_1"
     assert error.ray_id == "ray-1"
     assert error.credits == 995
+    cause = error.__cause__
+    assert isinstance(cause, alsoasked.APIConnectionError)
+    assert (cause.request_id, cause.ray_id, cause.credits) == ("req_1", "ray-1", 995)
 
 
 def test_a_wait_timeout_after_an_answered_poll_attempt_carries_that_polls_metadata() -> None:
@@ -120,3 +123,44 @@ def test_a_wait_timeout_after_an_answered_poll_attempt_carries_that_polls_metada
     assert error.request_id == "req_1"
     assert error.ray_id == "ray-1"
     assert error.credits == 995
+
+
+def test_a_deadline_after_an_answered_attempt_carries_its_metadata() -> None:
+    client = _client([httpx2.Response(500, content=INTERNAL, headers=ANSWERED)], reset_after=1.0)
+    with pytest.raises(alsoasked.APITimeoutError) as caught:
+        _ = client.get_account(deadline=2)
+    error = caught.value
+    assert error.request_id == "req_1"
+    assert error.ray_id == "ray-1"
+    assert error.credits == 995
+
+
+def test_a_wait_timeout_during_a_poll_that_got_no_response_carries_no_earlier_polls_metadata() -> (
+    None
+):
+    running = httpx2.Response(
+        200, content=b'{"id": "s1", "status": "running", "queries": []}', headers=ANSWERED
+    )
+    client = _client([running], reset_after=9.0)
+    with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught:
+        _ = client.wait_for_search("s1", wait_timeout=10)
+    error = caught.value
+    assert (error.request_id, error.ray_id, error.credits, error.rate_limit) == (
+        None,
+        None,
+        None,
+        None,
+    )
+
+
+def test_a_wait_timeout_before_the_next_polls_first_attempt_carries_the_last_polls_metadata() -> (
+    None
+):
+    running = httpx2.Response(
+        200, content=b'{"id": "s1", "status": "running", "queries": []}', headers=ANSWERED
+    )
+    client = _client([running, running])
+    with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught:
+        _ = client.wait_for_search("s1", wait_timeout=5)
+    error = caught.value
+    assert (error.request_id, error.ray_id, error.credits) == ("req_1", "ray-1", 995)

@@ -334,7 +334,9 @@ class Engine:
                 key=call.idempotency_key,
                 last_search=call.search_state.last_search if call.search_state else None,
                 identity=call.identity() if call.attempt_number else None,
-                meta=meta if meta is not None else state_meta,
+                # Before this request's first attempt the last response is the previous poll's;
+                # after one, it is this request's last, and a request that got none carries none.
+                meta=meta if call.attempt_number else state_meta,
                 retry_after=retry_after,
             )
         if response is not None and response.status == HTTPStatus.TOO_MANY_REQUESTS:
@@ -362,6 +364,7 @@ class Engine:
         call = self.call
         if call.is_post and call.search_state is not None and call.ambiguous:
             error_class = APITimeoutError if sent.timed_out else APIConnectionError
+            meta, retry_after = self._answer(sent.response, call.idempotency_key)
             error = error_class(
                 "The request timed out." + call.identity().suffix
                 if sent.timed_out
@@ -372,6 +375,11 @@ class Engine:
                 idempotency_key=call.idempotency_key,
                 search_id=call.search_state.search_id,
                 cause=sent.error,
+                request_id=meta.request_id if meta else None,
+                ray_id=meta.ray_id if meta else None,
+                credits=meta.credits if meta else None,
+                rate_limit=meta.rate_limit if meta else None,
+                retry_after=retry_after,
             )
             self._raise_outcome_unknown(sent.response, cause=error)
         self._raise_connection_error(sent)
