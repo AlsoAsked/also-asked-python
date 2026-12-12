@@ -135,6 +135,8 @@ class Engine:
             if response is not None:
                 call.record(response)
                 call.last_response_at = response.arrived_at
+                call.last_response_meta = self._meta(response, call.idempotency_key)
+                call.last_response_retry_after = self._retry_after(response)
                 self._remember_identity()
                 outcome = yield from self._handle_response(sent, response)
                 if outcome is True:
@@ -295,6 +297,25 @@ class Engine:
         response.attempts = call.attempt_number
         self._remember_identity()
 
+    def _answer(
+        self, response: ResponseLike | None, key: str | None
+    ) -> tuple[ResponseMeta | None, float | None]:
+        """Return the metadata and Retry-After an error carries.
+
+        They are those of the response the error ended on, or for an error without one, those of
+        the request's last response.
+
+        Args:
+            response: The response the error ended on, or ``None`` when none arrived.
+            key: The idempotency key the request sent.
+
+        Returns:
+            The metadata, or ``None`` when no attempt got a response, and the Retry-After.
+        """
+        if response is not None:
+            return self._meta(response, key), self._retry_after(response)
+        return self.call.last_response_meta, self.call.last_response_retry_after
+
     def _raise_if_bounded(self) -> None:
         for bound in (self.call.deadline, self.call.wait_deadline):
             if bound is not None and bound.expired():
@@ -305,8 +326,8 @@ class Engine:
         if call.search_state is not None and (call.search_state.ambiguous or call.ambiguous):
             self._raise_outcome_unknown(response)
         known_id = call.search_id or (call.search_state.search_id if call.search_state else None)
+        meta, retry_after = self._answer(response, call.idempotency_key)
         if known_id is not None:
-            meta = self._meta(response, call.idempotency_key) if response is not None else None
             state_meta = call.search_state.last_meta if call.search_state else None
             raise wait_timeout_error(
                 known_id,
@@ -314,11 +335,10 @@ class Engine:
                 last_search=call.search_state.last_search if call.search_state else None,
                 identity=call.identity() if call.attempt_number else None,
                 meta=meta if meta is not None else state_meta,
-                retry_after=self._retry_after(response) if response is not None else None,
+                retry_after=retry_after,
             )
         if response is not None and response.status == HTTPStatus.TOO_MANY_REQUESTS:
             self._raise_response_error(response)
-        meta = self._meta(response, call.idempotency_key) if response is not None else None
         message = (
             "The call's deadline passed before a response arrived."
             if response is None
@@ -335,6 +355,7 @@ class Engine:
             ray_id=meta.ray_id if meta else None,
             credits=meta.credits if meta else None,
             rate_limit=meta.rate_limit if meta else None,
+            retry_after=retry_after,
         )
 
     def _raise_connection(self, sent: Sent) -> NoReturn:
@@ -361,8 +382,7 @@ class Engine:
         message = (
             "The request timed out." if sent.timed_out else "No response from the AlsoAsked API."
         )
-        response = sent.response
-        meta = self._meta(response, call.idempotency_key) if response is not None else None
+        meta, retry_after = self._answer(sent.response, call.idempotency_key)
         message += call.identity().suffix
         raise cls(
             message,
@@ -377,6 +397,7 @@ class Engine:
             ray_id=meta.ray_id if meta else None,
             credits=meta.credits if meta else None,
             rate_limit=meta.rate_limit if meta else None,
+            retry_after=retry_after,
         )
 
     def _raise_outcome_unknown(
@@ -387,12 +408,12 @@ class Engine:
         if state is None:  # pragma: no cover - only called for search calls
             msg = "outcome-unknown needs search state"
             raise RuntimeError(msg)
-        meta = self._meta(response, state.idempotency_key) if response is not None else None
+        meta, retry_after = self._answer(response, state.idempotency_key)
         raise outcome_unknown_error(
             state,
             attempts=call.attempt_number,
             identity=call.identity(),
             meta=meta,
-            retry_after=self._retry_after(response) if response is not None else None,
+            retry_after=retry_after,
             cause=cause,
         )

@@ -177,6 +177,9 @@ class Call:
         ambiguous: Whether an attempt may have created and charged a search.
         last_attempt_at: When the last attempt was sent, as wall-clock seconds.
         last_response_at: When the last response arrived, as wall-clock seconds.
+        last_response_meta: The metadata of the request's last response, whole or not, which an
+            error without a response of its own carries.
+        last_response_retry_after: That response's ``Retry-After`` in seconds, read as it arrived.
     """
 
     method: str
@@ -205,6 +208,8 @@ class Call:
     ambiguous: bool = False
     last_attempt_at: float | None = None
     last_response_at: float | None = None
+    last_response_meta: ResponseMeta | None = None
+    last_response_retry_after: float | None = None
 
     def identity(self) -> RequestIdentity:
         """Return the facts that identify this call's request in an error message.
