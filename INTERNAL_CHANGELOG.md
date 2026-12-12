@@ -8,6 +8,8 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 
 ### Changed
 
+- The conformance submodule moves to contract-v1.1.21, whose snippet tooling also fills and records the tables of
+  this SDK's page in the developer docs. Nothing in this SDK changes.
 - The conformance submodule moves to contract-v1.1.20, whose snippet tooling also fills and records the developer
   docs' shared tables of SDKs and methods. Nothing in this SDK changes.
 - The conformance submodule moves to contract-v1.1.19. The new `docs:check` task (in `mise run check`, and a CI
