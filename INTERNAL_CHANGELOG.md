@@ -6,6 +6,8 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-12
+
 ### Changed
 
 - Encoding tests gate on what httpx2 asks for, as the API answers, not on what the SDK can decode: a gate on the
@@ -29,6 +31,11 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
   its loop does the retrying, `serverless` that a function shouldn't sleep through a rate-limit wait, and
   `configuration` (and so the README) what `max_retries=0` does. `bulk_search` and the Celery `queue_job` no longer
   turn them off: their mock sessions never needed it, and a bulk or queued job should let the SDK retry.
+
+## [1.0.0] - 2026-12-11
+
+### Changed
+
 - The README follows the new template of the conformance contract (v1.1.18): eleven short sections
   led by tasks, about 190 lines shorter. The network and timeout notes, the blocking times, the large-body figures, the
   webhook delivery facts, the framework table and the retry, serverless and queue-job recipes leave it for the SDK's
