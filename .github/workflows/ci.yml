@@ -124,6 +124,10 @@ jobs:
       - name: Leave brotli out of the free-threaded cells
         if: ${{ endsWith(matrix.python, 't') }}
         run: echo "UV_NO_GROUP=brotli" >> "$GITHUB_ENV"
+      # The other cells before 3.14 install backports.zstd, which makes httpx2 ask for zstd.
+      - name: Leave backports.zstd out of the 3.12 cell, so a runtime that doesn't ask for zstd is tested
+        if: ${{ startsWith(matrix.python, '3.12.') }}
+        run: echo "UV_NO_GROUP=zstd" >> "$GITHUB_ENV"
       - name: Test
         env:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}

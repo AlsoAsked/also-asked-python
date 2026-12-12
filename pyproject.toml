@@ -1,6 +1,6 @@
 [project]
 name = "alsoasked"
-version = "1.0.0"
+version = "1.0.1"
 description = "Python client for the AlsoAsked API. Package alsoasked, import alsoasked."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -58,6 +58,10 @@ dev = [
 brotli = ["brotli==1.2.1"]
 # The publish job's signing tool, exported by the build job with `uv export --only-group release`.
 release = ["pypi-attestations==0.0.32"]
+# backports.zstd makes httpx2 ask for zstd before Python 3.14, so the zstd conformance case and the
+# tests of each encoding httpx2 asks for run on every cell. The 3.12 CI cell leaves it out
+# (UV_NO_GROUP), so a runtime that asks for no zstd is tested too.
+zstd = ["backports-zstd==1.8.1; python_full_version < '3.14'"]
 
 [build-system]
 # The uv_build version is exact, so a rebuild is byte-identical; bump it with the pinned uv (mise.toml).
@@ -337,7 +341,7 @@ exclude = ["tests/typing_checks.py"]
 # The 7-day cooldown. Exempt a package for a security fix with
 # exclude-newer-package = { <package> = false } and a comment.
 exclude-newer = "7 days"
-default-groups = ["dev", "brotli"]
+default-groups = ["dev", "brotli", "zstd"]
 
 [tool.uv.build-backend]
 module-name = "alsoasked"

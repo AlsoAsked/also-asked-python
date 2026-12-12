@@ -1,3 +1,3 @@
 """The SDK version, the one constant the release task reads."""
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"

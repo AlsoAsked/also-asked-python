@@ -35,6 +35,7 @@ def main() -> int:
             "typing_extensions",
             "griffe==2.4.1",
             "brotli==1.2.1",
+            "backports-zstd==1.8.1; python_full_version < '3.14'",
         ],
         cwd=ROOT,
         env=env,
