@@ -8,6 +8,15 @@ Anything a user of the SDK needs to know about goes in [CHANGELOG.md](CHANGELOG.
 
 ### Changed
 
+- Encoding tests gate on what httpx2 asks for, as the API answers, not on what the SDK can decode: a gate on the
+  SDK's side can't fail, which is how 1.0.0 shipped a zstd decoder that missed `backports.zstd`. New tests check
+  that each encoding in httpx2's `Accept-Encoding` header has a decoder and decodes over a real socket (sync and
+  async); the conformance runner runs the `zstd` and `br` cases when httpx2 asks for them; the zstd body tests
+  compress with `compression.zstd` or `backports.zstd`. The mock transport hands back bodies httpx2 already
+  decoded, so only socket tests reach the SDK's decoder.
+- `backports.zstd` is a default dependency group before Python 3.14 (and in the lowest-direct and newest runs), so
+  the 3.11 and 3.13 CI cells ask for zstd; the 3.12 cell leaves it out, so a runtime that doesn't ask for zstd is
+  tested too.
 - The conformance submodule moves to contract-v1.1.21, whose snippet tooling also fills and records the tables of
   this SDK's page in the developer docs. Nothing in this SDK changes.
 - The conformance submodule moves to contract-v1.1.20, whose snippet tooling also fills and records the developer

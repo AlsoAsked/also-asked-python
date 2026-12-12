@@ -11,6 +11,7 @@ from typing_extensions import override
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+from accept_encoding import zstd_compress
 from transport_support import record_sleep, response, transport
 
 from alsoasked._body import BodyFailureError, BodyReader, BodyTimeoutError
@@ -119,14 +120,6 @@ def test_response_from_raw_without_a_request() -> None:
     assert response.status == 200
 
 
-def _runtime_has(module: str) -> bool:
-    try:
-        __import__(module)
-    except ImportError:
-        return False
-    return True
-
-
 def _deflate_body(payload: bytes) -> bytes:
     return zlib.compress(payload)
 
@@ -140,9 +133,9 @@ def test_stack_decoded_encodings_are_read_decoded() -> None:
         request=httpx2.Request("GET", "https://example.invalid/v1.1/search/x"),
     )
     assert BodyReader.read_body_bytes(raw) == payload
-    if _runtime_has("compression.zstd"):
-        zstd = __import__("compression.zstd", fromlist=["compress"])
-        compressed = zstd.compress(payload)
+    zstd = zstd_compress()
+    if zstd is not None:
+        compressed = zstd(payload)
         raw = httpx2.Response(
             200,
             headers={"Content-Encoding": "zstd"},

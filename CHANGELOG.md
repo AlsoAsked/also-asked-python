@@ -6,6 +6,14 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-12
+
+### Fixed
+
+- A response compressed with zstd decodes on Python 3.11 to 3.13 when the `backports.zstd` package is installed, for
+  example through `httpx2[zstd]`. httpx2 asks for zstd when that package imports, but the SDK decoded zstd only with
+  `compression.zstd` (Python 3.14 or later) or `zstandard`, so the response raised `UnexpectedResponseError`.
+
 ## [1.0.0] - 2026-12-11
 
 ### Changed

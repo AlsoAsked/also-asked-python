@@ -216,15 +216,17 @@ def synthetic_key(n: int) -> str:
 
 
 def runtime_requirement(requirement: str) -> bool:
-    """Return whether a case's runtime requirement holds."""
-    if "compression.zstd" in requirement:
-        try:
-            import compression.zstd  # type: ignore[import-not-found]  # noqa: F401
-        except ImportError:
-            return False
-        return True
+    """Return whether a case's runtime requirement holds.
+
+    An encoding case runs when httpx2 asks for that encoding, as the scenario says: the API sends
+    it only then, so a runtime that asks for an encoding the SDK can't decode fails the case.
+    """
+    from accept_encoding import asked_for  # the tests directory is on sys.path
+
+    if "zstd" in requirement:
+        return "zstd" in asked_for()
     if "brotli" in requirement:
-        return importlib.util.find_spec("brotli") is not None
+        return "br" in asked_for()
     return True
 
 

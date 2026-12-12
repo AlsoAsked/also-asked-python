@@ -104,6 +104,8 @@ def main() -> int:
             "anyio==4.16.0",
             "typing_extensions",
             "griffe==2.4.1",
+            # httpx2 asks for zstd when this imports; the suite checks the SDK decodes it.
+            "backports-zstd==1.8.1; python_full_version < '3.14'",
         ],
         cwd=ROOT,
         env=env,

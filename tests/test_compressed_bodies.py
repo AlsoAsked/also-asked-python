@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from accept_encoding import asked_for, zstd_compress
 from socket_server import http_response, serving
 
 from alsoasked import (
@@ -34,14 +35,7 @@ if TYPE_CHECKING:
 KEY = "aa-sandbox-" + "0" * 32
 PAYLOAD = json.dumps({"id": "abc", "status": "success", "deleted": False, "queries": []}).encode()
 HAS_BROTLI = importlib.util.find_spec("brotli") is not None
-
-
-def has_zstd() -> bool:
-    try:
-        _ = importlib.import_module("compression.zstd")
-    except ImportError:
-        return False
-    return True
+ZSTD = zstd_compress()
 
 
 @dataclass(frozen=True)
@@ -98,8 +92,10 @@ CODECS = [
         id="brotli",
     ),
     pytest.param(
-        Codec("zstd", compress_with("compression.zstd"), {"half": half, "no-end": without_tail(1)}),
-        marks=pytest.mark.skipif(not has_zstd(), reason="compression.zstd needs Python 3.14"),
+        Codec("zstd", ZSTD or bytes, {"half": half, "no-end": without_tail(1)}),
+        marks=pytest.mark.skipif(
+            ZSTD is None, reason="zstd needs Python 3.14 or later, or backports.zstd"
+        ),
         id="zstd",
     ),
 ]
@@ -132,6 +128,56 @@ def async_client(url: str) -> AsyncAlsoAskedClient:
 def test_a_whole_compressed_body_decodes(codec: Codec) -> None:
     with serving(respond(codec.compress(PAYLOAD), encoding=codec.encoding)) as server:
         assert sync_client(server.base_url).get_search("abc").id == "abc"
+
+
+def compressor(encoding: str) -> Callable[[bytes], bytes]:
+    """Return the compressor for an encoding that httpx2 asks for; fail if the tests have none."""
+    if encoding == "br":
+        for module in ("brotli", "brotlicffi"):
+            if importlib.util.find_spec(module) is not None:
+                return compress_with(module)
+    found = {"gzip": gzip.compress, "deflate": zlib.compress, "zstd": ZSTD}.get(encoding)
+    if found is None:
+        pytest.fail(f"httpx2 asks for {encoding!r}, and the tests have no compressor for it")
+    return found
+
+
+def answer_in(encoding: str) -> Callable[[socket.socket, bytes], None]:
+    """Answer in the encoding, as the API does, only if the request asked for it."""
+    body = compressor(encoding)(PAYLOAD)
+
+    def script(connection: socket.socket, request: bytes) -> None:
+        head = request.split(b"\r\n\r\n", 1)[0].decode("latin-1").lower()
+        asked = next(
+            (
+                line.split(":", 1)[1]
+                for line in head.split("\r\n")
+                if line.startswith("accept-encoding:")
+            ),
+            "",
+        )
+        assert encoding in [name.strip() for name in asked.split(",")], asked
+        headers = {"Content-Encoding": encoding, "Content-Type": "application/json"}
+        connection.sendall(http_response(200, headers, body))
+
+    return script
+
+
+@pytest.mark.parametrize("encoding", asked_for())
+def test_each_encoding_that_httpx2_asks_for_decodes(encoding: str) -> None:
+    # The API answers in an encoding only when the request asks for it. httpx2 builds the header
+    # from the decoders it can import (backports.zstd adds zstd before Python 3.14), and the SDK
+    # decodes the body itself, so each encoding asked for must decode.
+    with serving(answer_in(encoding)) as server:
+        assert sync_client(server.base_url).get_search("abc").id == "abc"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("encoding", asked_for())
+async def test_the_async_client_decodes_each_encoding_that_httpx2_asks_for(encoding: str) -> None:
+    with serving(answer_in(encoding)) as server:
+        async with async_client(server.base_url) as client:
+            assert (await client.get_search("abc")).id == "abc"
 
 
 @pytest.mark.parametrize("codec", CODECS)

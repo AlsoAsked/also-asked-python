@@ -274,10 +274,13 @@ def _brotli() -> _Stage | None:
 
 
 def _zstd() -> _Stage | None:
-    native = _import_optional("compression.zstd")
-    if native is not None:
-        module = cast("_ZstdModule", native)
-        return _Zstd(module.ZstdDecompressor(), module.ZstdError)
+    # httpx2 asks for zstd when compression.zstd (Python 3.14 or later) or backports.zstd
+    # imports, so both must decode it here; zstandard covers a server that sends zstd unasked.
+    for name in ("compression.zstd", "backports.zstd"):
+        native = _import_optional(name)
+        if native is not None:
+            module = cast("_ZstdModule", native)
+            return _Zstd(module.ZstdDecompressor(), module.ZstdError)
     package = _import_optional("zstandard")
     if package is not None:
         wrapped = cast("_ZstandardModule", package)

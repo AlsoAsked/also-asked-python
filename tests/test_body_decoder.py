@@ -9,6 +9,7 @@ import zlib
 from typing import TYPE_CHECKING, Protocol, cast, final
 
 import pytest
+from accept_encoding import asked_for
 
 from alsoasked import _decoding
 from alsoasked._decoding import BodyDecodeError, BodyDecoder, UnsupportedEncodingError
@@ -162,6 +163,22 @@ def test_brotlicffi_is_used_when_brotli_is_missing(monkeypatch: pytest.MonkeyPat
     corrupt = BodyDecoder("br")
     with pytest.raises(BodyDecodeError):
         _ = corrupt.feed(b"bad")
+
+
+@pytest.mark.parametrize("module", ["compression.zstd", "backports.zstd"])
+def test_the_zstd_modules_that_httpx2_asks_with_decode(
+    monkeypatch: pytest.MonkeyPatch, module: str
+) -> None:
+    monkeypatch.setattr(_decoding, "_import_optional", only({module: FakeZstd}))
+    assert decode("zstd", b"done", size=100) == b"done"
+    corrupt = BodyDecoder("zstd")
+    with pytest.raises(BodyDecodeError):
+        _ = corrupt.feed(b"bad")
+
+
+def test_each_encoding_that_httpx2_asks_for_has_a_decoder() -> None:
+    for name in asked_for():
+        _ = BodyDecoder(name)
 
 
 def test_the_zstandard_package_is_used_before_python_3_14(monkeypatch: pytest.MonkeyPatch) -> None:
