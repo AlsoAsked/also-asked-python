@@ -8,6 +8,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Changed
 
+- The `wait_timeout` example keeps the search `wait_for_search` returns: with `wait_timeout=0` it reads the search
+  once, so a complete search prints its status instead of the one `start_search` returned.
+- The `perform_search` and `start_search` doc comments say the server refuses identical terms with a
+  `ValidationError`, and merges only terms that become equal after its trimming. They said it merged terms that were
+  equal after trimming.
 - The examples handle what a real program meets. The bulk search waits the default 20 minutes for each batch, keeps a
   batch that is still running and moves on, and sends a batch with an unknown outcome once more with the same key. The
   Lambda handler takes the caller's `Idempotency-Key` header, returns the key, and answers an unknown outcome with
@@ -24,9 +29,36 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 - `verify_webhook` treats a signature or timestamp header that is empty after trimming as missing (`missing_header`),
   and refuses a signing key whose first or last character is a space, a control character or outside printable ASCII
   with `ConfigurationError`. A key with a leading byte order mark or a trailing U+001C used to pass.
+- Every 429 is a `RateLimitError`, retryable, whatever its body says: a 429 typed `not_found` or with an unknown type
+  was a `NotFoundError` or an `APIError` that said it wasn't retryable although the client retried it. Its `type`
+  keeps the body's own.
+- After `close()` every call raises `ConfigurationError`, saying the client is closed, before sending anything. A
+  client with an injected `http_client` used to keep sending, and one whose HTTP client was closed raised
+  `RuntimeError`.
+- `base_url` and `ALSOASKED_BASE_URL` are refused with `ConfigurationError` when they have whitespace at either end,
+  which used to be trimmed, or a path whose last segment is `v1`: the API serves v1 there, which this SDK doesn't
+  support, and the message says to use `/v1.1`. Plain `http` is allowed only to `localhost`, a four-part `127.x.y.z`
+  or `[::1]`, as written, so `http://127.1` and `http://[::ffff:127.0.0.1]` are refused.
+- An infinite `wait_timeout` or `deadline` is an `InvalidArgumentError`, as NaN already was.
 - A timestamp decodes only from an RFC 3339 date-time with `Z` or an offset, converted to UTC, its fraction truncated.
   A value without a zone, a date alone or another format decodes as missing (the Unix epoch, or `None` where the field
   is optional). It used to be read as UTC.
+- `meta.replayed` is `True` when `Idempotent-Replayed`, trimmed of spaces and tabs, is `true` in any case, so `True`
+  and `TRUE` count.
+- `Retry-After` is parsed without overflow and every delay is clamped to 31536000 seconds (365 days), as used and as
+  `retry_after`: a value too long to convert used to be ignored, so the client backed off and retried, and a date
+  years ahead was reported as it was. A date whose weekday isn't its date's, or whose date doesn't exist, is unusable.
+  A `Date` header that isn't a valid HTTP date now counts as absent, so the local clock measures a `Retry-After` date;
+  it used to make the `Retry-After` unusable.
+- A response header that occurs more than once counts as missing, and so does an `X-Request-Id` or `CF-Ray` that
+  holds a comma. The first value was used.
+- An untyped 403 without a `Content-Type` says `(403, no content type)` in its message, not `(403, None)`.
+- The first `GET` of `wait_for_search` isn't cut by `wait_timeout`: its time to the response headers is the request
+  timeout (30 seconds by default) and the `deadline`, and `wait_timeout` doesn't cut its body, so a short
+  `wait_timeout` still reads the search once. Every later attempt answers to `wait_timeout` as before.
+- A `SearchOutcomeUnknownError` raised when the `deadline`, the `wait_timeout` or the 409 budget ends the call has the
+  last attempt's error as its `__cause__`: the 429's `RateLimitError`, the 500's `ServerError` or the reset's
+  `APIConnectionError`. It had none.
 - `wait_for_search` with a `wait_timeout` of 0 now sends one `GET` and returns the search if it is complete, or raises
   `SearchWaitTimeoutError` with the last search. It used to raise without asking.
 - An attempt that ends the call, such as the last 429 or 5xx once `max_retries` is spent, no longer draws a jitter

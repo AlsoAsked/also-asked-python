@@ -113,17 +113,19 @@ def classify_response(
             typed_message=None,
         )
     raw_message = body.get("message") if body is not None else None
-    cls = _TYPED_ERRORS.get(body_type, APIError)
-    if body_type in {"rate_limit_exceeded", "internal_server"}:
+    # Every 429 is a RateLimitError, whatever its type; `type` keeps the body's own.
+    rate_limited = response.status == HTTPStatus.TOO_MANY_REQUESTS
+    cls = RateLimitError if rate_limited else _TYPED_ERRORS.get(body_type, APIError)
+    if rate_limited or body_type in {"rate_limit_exceeded", "internal_server"}:
         retryable = True
     elif cls is not APIError:
         retryable = False
     return _Classified(
         cls=cls,
         retryable=retryable,
-        allow=response.header("Allow") if body_type == "method_not_allowed" else None,
+        allow=response.header("Allow") if cls is MethodNotAllowedError else None,
         field_errors=decode_field_errors(body.get("errors") if body else None)
-        if body_type in {"validation", "idempotency_key_mismatch"}
+        if cls in {ValidationError, IdempotencyKeyMismatchError}
         else (),
         typed_message=raw_message if isinstance(raw_message, str) else None,
     )
@@ -343,7 +345,7 @@ class ResponseErrors:
         if body is not None:
             if isinstance(body.get("status"), int):
                 code = body.get("error_code", "unknown")
-                ray = response.header("CF-Ray") or body.get("ray_id") or "unknown"
+                ray = response.identifier("CF-Ray") or body.get("ray_id") or "unknown"
                 if status == HTTPStatus.TOO_MANY_REQUESTS and retry_after is not None:
                     return (
                         f"Cloudflare returned error {code} ({status}). Ray ID {ray}. "
@@ -361,7 +363,7 @@ class ResponseErrors:
         if status == HTTPStatus.FORBIDDEN:
             return (
                 "The request was blocked before it reached the AlsoAsked API "
-                f"({status}, {content_type})."
+                f"({status}, {content_type or 'no content type'})."
             )
         if content_type is None:
             return f"The AlsoAsked API returned {status} with an empty body."
@@ -518,7 +520,7 @@ class ResponseErrors:
         return response_meta(
             response,
             idempotency_key=idempotency_key,
-            replayed=response.header("Idempotent-Replayed") == "true",
+            replayed=response.replayed,
         )
 
     def body_json(self, response: Response) -> object:

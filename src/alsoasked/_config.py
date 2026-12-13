@@ -1,6 +1,5 @@
 """Client configuration and argument validation."""
 
-import ipaddress
 import math
 import platform
 import re
@@ -30,6 +29,7 @@ IDEMPOTENCY_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^[\x21\x23-\x2B\x2D-\x5B\x5D-\x7E]{1,255}$"
 )
 MAX_PORT: Final[int] = 65535
+MAX_OCTET: Final[int] = 255
 SEARCH_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9]+$")
 
 
@@ -127,10 +127,18 @@ def _check_base_path(path: str, candidate: str) -> None:
     if "//" in path or path.endswith("/"):
         msg = "The base URL's path must not contain empty segments."
         raise ConfigurationError(msg)
+    if path.rsplit("/", 1)[-1] == "v1":
+        msg = (
+            f"The base URL {candidate} points at API v1, which this SDK doesn't support. "
+            "Use /v1.1 instead, for example https://alsoaskedapi.com/v1.1."
+        )
+        raise ConfigurationError(msg)
 
 
 def validate_base_url(base_url: str) -> str:
-    """Validate and normalise an origin plus version path.
+    """Validate an origin plus version path, removing one trailing slash.
+
+    Leading or trailing whitespace is refused, never trimmed.
 
     Args:
         base_url: The base URL, including the API version.
@@ -144,45 +152,54 @@ def validate_base_url(base_url: str) -> str:
     if not _is_text(base_url):
         msg = "The base URL must be a string."
         raise ConfigurationError(msg)
-    candidate = base_url.strip()
-    if not candidate:
+    if not base_url:
         msg = "The base URL is empty. Include the API version, for example https://alsoaskedapi.com/v1.1."
         raise ConfigurationError(msg)
-    if _has_bad_key_characters(candidate) or not candidate.isascii():
+    if base_url.strip() != base_url:
+        msg = "The base URL has leading or trailing whitespace."
+        raise ConfigurationError(msg)
+    if _has_bad_key_characters(base_url) or not base_url.isascii():
         msg = "The base URL contains whitespace, control or non-ASCII characters."
         raise ConfigurationError(msg)
-    candidate = candidate.removesuffix("/")
+    candidate = base_url.removesuffix("/")
     try:
         parsed = urllib.parse.urlsplit(candidate)
         port = parsed.port
     except ValueError:
         msg = "The base URL isn't a valid URL."
         raise ConfigurationError(msg) from None
+    if "@" in parsed.netloc or "?" in candidate or "#" in candidate:
+        msg = "The base URL must not contain credentials, a query or a fragment."
+        raise ConfigurationError(msg)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         msg = "The base URL must be an https URL, except to a loopback host."
         raise ConfigurationError(msg)
-    if "@" in parsed.netloc or "?" in candidate or "#" in candidate:
-        msg = "The base URL must not contain credentials, a query or a fragment."
+    if port is not None and not 1 <= port <= MAX_PORT:
+        msg = "The base URL's port must be from 1 to 65535."
         raise ConfigurationError(msg)
     _check_base_path(parsed.path, candidate)
     if parsed.scheme == "http" and not _is_loopback(parsed.hostname):
         msg = "Plain http base URLs are allowed only to a loopback host."
         raise ConfigurationError(msg)
-    # urllib raises ValueError for ports above 65535 before this check; keep the guard explicit.
-    if port is not None and not 1 <= port <= MAX_PORT:  # pragma: no cover
-        msg = "The base URL has an invalid port."
-        raise ConfigurationError(msg)
     return candidate
 
 
+_LOOPBACK_IPV4 = re.compile(r"127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})")
+
+
 def _is_loopback(host: str) -> bool:
-    if host == "localhost":
+    """Whether a host, as written, is ``localhost``, a dotted-decimal ``127.x.y.z`` or ``::1``.
+
+    Args:
+        host: The URL's host, without brackets.
+
+    Returns:
+        True for those three forms only; ``127.1`` and ``::ffff:127.0.0.1`` are not loopback here.
+    """
+    if host in {"localhost", "::1"}:
         return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return address.is_loopback
+    match = _LOOPBACK_IPV4.fullmatch(host)
+    return match is not None and all(int(part) <= MAX_OCTET for part in match.groups())
 
 
 def _infer_environment(api_key: str) -> Environment | None:
@@ -380,7 +397,7 @@ def validate_search_options(
 
 
 def validate_seconds(name: str, value: object, *, optional: bool = False) -> None:
-    """Reject a duration that isn't a number of seconds, at least zero.
+    """Reject a duration that isn't a finite number of seconds, at least zero.
 
     Args:
         name: The option's name.
@@ -388,12 +405,12 @@ def validate_seconds(name: str, value: object, *, optional: bool = False) -> Non
         optional: Whether ``None`` means no bound.
 
     Raises:
-        InvalidArgumentError: If it isn't a number, is NaN or is negative.
+        InvalidArgumentError: If it isn't a number, is NaN or infinite, or is negative.
     """
     if value is None and optional:
         return
-    if not _is_number(value) or math.isnan(cast("float", value)) or cast("float", value) < 0:
-        msg = f"{name} must be a number of seconds, at least zero."
+    if not _is_number(value) or not math.isfinite(cast("float", value)) or cast("float", value) < 0:
+        msg = f"{name} must be a finite number of seconds, at least zero."
         raise InvalidArgumentError(name, msg)
 
 

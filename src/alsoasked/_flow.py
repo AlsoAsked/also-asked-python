@@ -167,7 +167,7 @@ def search_meta(meta: ResponseMeta, key: str, response: Response) -> ResponseMet
         credits=meta.credits,
         rate_limit=meta.rate_limit,
         idempotency_key=key,
-        replayed=response.header("Idempotent-Replayed") == "true",
+        replayed=response.replayed,
     )
 
 

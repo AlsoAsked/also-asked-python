@@ -1,7 +1,6 @@
 """A received response and what its headers say."""
 
 import datetime as dt
-import email.utils
 import re
 from dataclasses import dataclass
 
@@ -33,19 +32,43 @@ class Response:
     unsupported_encoding: str | None = None
 
     def header(self, name: str) -> str | None:
-        """Return the first header value, case-insensitively.
+        """Return a header's value, case-insensitively, when it occurs exactly once.
+
+        A header the response repeats counts as missing (CONTRACT.md, "Responses").
 
         Args:
             name: The header name.
 
         Returns:
-            The header's value, or ``None`` when it is absent.
+            The header's value, or ``None`` when it is absent or repeated.
         """
         lower = name.lower()
-        for key, value in self.headers:
-            if key.lower() == lower:
-                return value
-        return None
+        values = [value for key, value in self.headers if key.lower() == lower]
+        return values[0] if len(values) == 1 else None
+
+    def identifier(self, name: str) -> str | None:
+        """Return an ``X-Request-Id`` or ``CF-Ray`` value, which never holds a comma.
+
+        A value with a comma is several values joined, so it counts as missing.
+
+        Args:
+            name: The header name.
+
+        Returns:
+            The header's value, or ``None`` when it is absent, repeated or joined.
+        """
+        value = self.header(name)
+        return None if value is None or "," in value else value
+
+    @property
+    def replayed(self) -> bool:
+        """Whether ``Idempotent-Replayed``, trimmed of spaces and tabs, is ``true`` in any case.
+
+        Returns:
+            True only for that value; any other value or no header is False.
+        """
+        value = self.header("Idempotent-Replayed")
+        return value is not None and value.isascii() and value.strip(" \t").lower() == "true"
 
 
 # 2^53 - 1 and 9999-12-31T23:59:59Z: the largest values every language holds exactly or formats.
@@ -53,17 +76,51 @@ _MAX_COUNT = 9007199254740991
 _MAX_RESET = 253402300799
 
 
-def _header_datetime(value: str | None) -> dt.datetime | None:
+_MONTHS: dict[str, int] = {
+    name: number
+    for number, name in enumerate(
+        ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1
+    )
+}
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_IMF_FIXDATE = re.compile(
+    r"(?P<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?P<day>[0-9]{2}) "
+    r"(?P<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?P<year>[0-9]{4}) "  # pyright: ignore[reportImplicitStringConcatenation]
+    r"(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2}) GMT"
+)
+# The longest delay the SDK uses or reports: 365 days (CONTRACT.md, "Rate limits").
+MAX_RETRY_AFTER = 31536000
+
+
+def imf_fixdate(value: str | None) -> float | None:
+    """Parse a strict IMF-fixdate whose date exists and whose weekday is its date's.
+
+    Args:
+        value: The header value, if any.
+
+    Returns:
+        The time as epoch seconds, or ``None`` when the value isn't such a date.
+    """
     if value is None:
         return None
-    try:
-        parsed = email.utils.parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+    match = _IMF_FIXDATE.fullmatch(value)
+    if match is None:
         return None
-    # parse_retry_after's HTTP-date regex only admits GMT, which is already aware.
-    if parsed.tzinfo is None:  # pragma: no cover
-        parsed = parsed.replace(tzinfo=dt.UTC)
-    return parsed
+    try:
+        moment = dt.datetime(
+            int(match["year"]),
+            _MONTHS[match["month"]],
+            int(match["day"]),
+            int(match["hour"]),
+            int(match["minute"]),
+            int(match["second"]),
+            tzinfo=dt.UTC,
+        )
+    except ValueError:
+        return None
+    if _WEEKDAYS[moment.weekday()] != match["weekday"]:
+        return None
+    return moment.timestamp()
 
 
 def _integer(text: str | None, *, maximum: int) -> int | None:
@@ -85,23 +142,30 @@ def _integer(text: str | None, *, maximum: int) -> int | None:
     return value if value <= maximum else None
 
 
-def _seconds(digits: str) -> float | None:
-    """Convert ASCII digits to seconds.
+def _clamped(seconds: float) -> float:
+    return float(min(max(0.0, seconds), MAX_RETRY_AFTER))
+
+
+def _delta_seconds(digits: str) -> float:
+    """Convert ASCII digits of any length to seconds, clamped to a year, without overflow.
 
     Args:
         digits: The digits of a Retry-After value.
 
     Returns:
-        The seconds, or ``None`` when the number is too large.
+        The seconds, at most ``MAX_RETRY_AFTER``.
     """
-    try:
-        return float(int(digits))
-    except (OverflowError, ValueError):
-        return None
+    significant = digits.lstrip("0")
+    if len(significant) > len(str(MAX_RETRY_AFTER)):
+        return float(MAX_RETRY_AFTER)
+    return _clamped(int(significant or "0"))
 
 
 def parse_retry_after(response: Response, *, now: float) -> float | None:
-    """Parse Retry-After as seconds or an HTTP date relative to the response Date.
+    """Parse Retry-After as delta-seconds or an IMF-fixdate relative to the response Date.
+
+    Either form is clamped to 0 to 31536000 seconds. A ``Date`` header that isn't a valid
+    IMF-fixdate counts as absent, so the local clock measures the wait.
 
     Args:
         response: The response the server sent.
@@ -114,23 +178,13 @@ def parse_retry_after(response: Response, *, now: float) -> float | None:
     if value is None:
         return None
     if re.fullmatch(r"[0-9]+", value):
-        return _seconds(value)
-    date_header = response.header("Date")
-    if date_header is not None and _header_datetime(date_header) is None:
-        return None
-    if not re.fullmatch(
-        r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} "
-        r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
-        r"[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT",  # pyright: ignore[reportImplicitStringConcatenation]
-        value,
-    ):
-        return None
-    retry_at = _header_datetime(value)
+        return _delta_seconds(value)
+    retry_at = imf_fixdate(value)
     if retry_at is None:
         return None
-    date = _header_datetime(date_header)
-    base = date.timestamp() if date is not None else now
-    return max(0.0, retry_at.timestamp() - base)
+    date = imf_fixdate(response.header("Date"))
+    base = date if date is not None else now
+    return _clamped(retry_at - base)
 
 
 def response_meta(
@@ -146,8 +200,8 @@ def response_meta(
     Returns:
         The response's metadata.
     """
-    request_id = response.header("X-Request-Id")
-    ray_id = response.header("CF-Ray")
+    request_id = response.identifier("X-Request-Id")
+    ray_id = response.identifier("CF-Ray")
     credits_text = response.header("X-AlsoAsked-Credits")
     credit_balance = _integer(credits_text, maximum=_MAX_COUNT)
     limit = _integer(response.header("X-RateLimit-Limit"), maximum=_MAX_COUNT)

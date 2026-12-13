@@ -20,6 +20,7 @@ from alsoasked import (
     APITimeoutError,
     AsyncAlsoAskedClient,
     Environment,
+    SearchOutcomeUnknownError,
     SearchWaitTimeoutError,
     _bounded,
 )
@@ -93,9 +94,20 @@ def test_sync_deadline_bounds_trickled_headers() -> None:
 def test_sync_wait_timeout_bounds_trickled_headers() -> None:
     with serving(trickle(TRICKLE_SECONDS)) as server:
         started = time.monotonic()
-        with pytest.raises(SearchWaitTimeoutError):
-            _ = client(server.base_url).wait_for_search("abc", wait_timeout=LIMIT)
+        with pytest.raises(SearchOutcomeUnknownError):
+            _ = client(server.base_url).perform_search("a", wait_timeout=LIMIT)
         assert time.monotonic() - started < LIMIT + SLACK
+
+
+def test_request_timeout_not_wait_timeout_bounds_the_first_get_of_wait_for_search() -> None:
+    with serving(trickle(TRICKLE_SECONDS)) as server:
+        started = time.monotonic()
+        with pytest.raises(SearchWaitTimeoutError):
+            _ = client(server.base_url, request_timeout=LIMIT).wait_for_search(
+                "abc", wait_timeout=0
+            )
+        elapsed = time.monotonic() - started
+        assert LIMIT <= elapsed < LIMIT + SLACK
 
 
 @pytest.mark.anyio
@@ -111,9 +123,21 @@ async def test_async_request_timeout_bounds_trickled_headers() -> None:
 async def test_async_wait_timeout_bounds_trickled_headers() -> None:
     with serving(trickle(TRICKLE_SECONDS)) as server:
         started = time.monotonic()
-        with pytest.raises(SearchWaitTimeoutError):
-            _ = await async_client(server.base_url).wait_for_search("abc", wait_timeout=LIMIT)
+        with pytest.raises(SearchOutcomeUnknownError):
+            _ = await async_client(server.base_url).perform_search("a", wait_timeout=LIMIT)
         assert time.monotonic() - started < LIMIT + SLACK
+
+
+@pytest.mark.anyio
+async def test_async_request_timeout_not_wait_timeout_bounds_the_first_get() -> None:
+    with serving(trickle(TRICKLE_SECONDS)) as server:
+        started = time.monotonic()
+        with pytest.raises(SearchWaitTimeoutError):
+            _ = await async_client(server.base_url, request_timeout=LIMIT).wait_for_search(
+                "abc", wait_timeout=0
+            )
+        elapsed = time.monotonic() - started
+        assert LIMIT <= elapsed < LIMIT + SLACK
 
 
 def test_an_injected_sync_client_keeps_its_own_per_read_limit_and_stays_usable() -> None:

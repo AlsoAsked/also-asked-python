@@ -179,7 +179,7 @@ def test_header_error_ray_and_post_headers() -> None:
     call.record(response(500, headers={"CF-Ray": "ray-header"}))
     engine = client._engine_for(call)
     with pytest.raises(APIConnectionError) as caught:
-        engine._raise_connection_error(
+        engine._raise_connection(
             Sent(None, timed_out=False, error=httpx2.ConnectError("no"), sent_at=0)
         )
     assert caught.value.ray_ids == ("ray-header",)
@@ -241,3 +241,47 @@ def test_header_and_outcome_branch_variants() -> None:
             idempotency_key=None,
             search_state=None,
         )
+
+
+def _ambiguous_post() -> Call:
+    state = SearchState(
+        idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
+        search_inputs=SearchInputs(
+            terms=("a",),
+            language=None,
+            region=None,
+            depth=None,
+            fresh=None,
+            notify_webhooks=None,
+            coordinates=None,
+        ),
+        first_sent_at=dt.datetime(2026, 12, 1, tzinfo=dt.UTC),
+        ambiguous=True,
+    )
+    return Call(
+        method="POST",
+        path="/search",
+        is_post=True,
+        idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
+        search_state=state,
+        attempt_number=1,
+        ambiguous=True,
+    )
+
+
+def test_an_outcome_unknown_error_chains_its_last_attempts_error() -> None:
+    from alsoasked._engine import Sent
+
+    internal = json.dumps({"status": "internal_server", "message": "boom"}).encode()
+    engine = transport()._engine_for(_ambiguous_post())
+    # Before any attempt there is nothing to chain.
+    assert engine._last_attempt_cause(None) is None
+    # The last attempt's whole response gives its own error, unwrapped from the outcome rule.
+    engine._last_sent = Sent(response(500, body=internal), timed_out=False, error=None, sent_at=0)
+    assert isinstance(engine._last_attempt_cause(None), ServerError)
+    # A reset gives the connection error.
+    engine._last_sent = Sent(None, timed_out=False, error=httpx2.ReadError("reset"), sent_at=0)
+    assert isinstance(engine._last_attempt_cause(None), APIConnectionError)
+    # A response that isn't wrapped, outside a search, is chained as it is.
+    plain = transport()._engine_for(Call(method="GET", path="/account", attempt_number=1))
+    assert isinstance(plain._last_attempt_cause(response(500, body=internal)), ServerError)

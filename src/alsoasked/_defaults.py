@@ -25,19 +25,33 @@ IDEMPOTENCY_KEY_CLAIM_TIMEOUT: Final[float] = 360.0
 ITERATE_SEARCHES_COUNT: Final[int] = 100
 
 
-def defaults_dump() -> dict[str, object]:
-    """Return the values the conformance construction check compares with ``defaults.json``.
+def defaults_dump(
+    *,
+    request_timeout: float | None,
+    max_retries: int,
+    max_retry_wait: float,
+    body_inactivity_limit: float,
+) -> dict[str, object]:
+    """Return a client's resolved options, which the conformance construction check compares.
+
+    Args:
+        request_timeout: The client's configured time-to-headers limit, if any.
+        max_retries: The client's retry budget.
+        max_retry_wait: The client's longest 429 sleep, in seconds.
+        body_inactivity_limit: The client's longest gap without body bytes, in seconds.
 
     Returns:
-        The defaults keyed by their contract names.
+        The options and limits keyed by their contract names.
     """
     return {
         "requestTimeout": {
-            "synchronousPerformSearchPost": REQUEST_TIMEOUT_SYNC_POST,
-            "other": REQUEST_TIMEOUT_OTHER,
+            "synchronousPerformSearchPost": (
+                REQUEST_TIMEOUT_SYNC_POST if request_timeout is None else request_timeout
+            ),
+            "other": REQUEST_TIMEOUT_OTHER if request_timeout is None else request_timeout,
         },
-        "maxRetries": MAX_RETRIES,
-        "maxRetryWait": MAX_RETRY_WAIT,
+        "maxRetries": max_retries,
+        "maxRetryWait": max_retry_wait,
         "waitTimeout": WAIT_TIMEOUT,
         "backoffBase": BACKOFF_BASE,
         "backoffCap": BACKOFF_CAP,
@@ -45,7 +59,7 @@ def defaults_dump() -> dict[str, object]:
         "conflictMinimumWait": CONFLICT_MINIMUM_WAIT,
         "conflictIntervalCap": CONFLICT_INTERVAL_CAP,
         "startSearchConflictBudget": START_SEARCH_CONFLICT_BUDGET,
-        "bodyInactivityLimit": BODY_INACTIVITY_LIMIT,
+        "bodyInactivityLimit": body_inactivity_limit,
         "serverSynchronousWait": SERVER_SYNCHRONOUS_WAIT,
         "asyncFirstMargin": ASYNC_FIRST_MARGIN,
         "pollGaps": list(POLL_GAPS),

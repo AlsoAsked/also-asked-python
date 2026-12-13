@@ -76,8 +76,8 @@ def test_sync_deadline_bounds_a_body_that_stalls() -> None:
 def test_sync_wait_timeout_bounds_a_body_that_stalls() -> None:
     with serving(slow_body(SEARCH)) as server:
         started = time.monotonic()
-        with pytest.raises(SearchWaitTimeoutError):
-            _ = sync_client(server.base_url).wait_for_search("abc", wait_timeout=BOUND)
+        with pytest.raises(SearchOutcomeUnknownError):
+            _ = sync_client(server.base_url).perform_search("a", wait_timeout=BOUND)
         assert time.monotonic() - started < BOUND + SLACK
 
 
@@ -85,9 +85,28 @@ def test_sync_wait_timeout_bounds_a_body_that_stalls() -> None:
 async def test_async_wait_timeout_bounds_a_body_that_stalls() -> None:
     with serving(slow_body(SEARCH)) as server:
         started = time.monotonic()
-        with pytest.raises(SearchWaitTimeoutError):
-            _ = await async_client(server.base_url).wait_for_search("abc", wait_timeout=BOUND)
+        with pytest.raises(SearchOutcomeUnknownError):
+            _ = await async_client(server.base_url).perform_search("a", wait_timeout=BOUND)
         assert time.monotonic() - started < BOUND + SLACK
+
+
+def test_wait_timeout_does_not_cut_the_body_of_the_first_get_of_wait_for_search() -> None:
+    with serving(slow_body(SEARCH)) as server:
+        started = time.monotonic()
+        with pytest.raises(SearchWaitTimeoutError) as caught:
+            _ = sync_client(server.base_url).wait_for_search("abc", wait_timeout=BOUND)
+        assert time.monotonic() - started >= GAP
+        assert caught.value.last_search is not None
+
+
+@pytest.mark.anyio
+async def test_the_async_first_get_body_is_not_cut_by_wait_timeout_either() -> None:
+    with serving(slow_body(SEARCH)) as server:
+        started = time.monotonic()
+        with pytest.raises(SearchWaitTimeoutError) as caught:
+            _ = await async_client(server.base_url).wait_for_search("abc", wait_timeout=BOUND)
+        assert time.monotonic() - started >= GAP
+        assert caught.value.last_search is not None
 
 
 def test_a_redirect_with_a_cut_off_body_is_a_redirect_error_and_is_not_retried() -> None:

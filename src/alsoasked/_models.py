@@ -207,7 +207,7 @@ class Query:
     """The results of one term of a search.
 
     Match queries to your terms by ``term``, not by position: the server trims each term and
-    merges terms that are equal after trimming, so a search can have fewer queries than terms.
+    merges terms that have become equal, so a search can have fewer queries than terms.
 
     Attributes:
         term: The term as the server stored it, with whitespace and invisible characters

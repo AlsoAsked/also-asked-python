@@ -104,13 +104,23 @@ class ResponseLike(Protocol):
     arrived_at: float
 
     def header(self, name: str) -> str | None:
-        """Return the first header value, case-insensitively.
+        """Return a header's value, case-insensitively, when it occurs exactly once.
 
         Args:
             name: The header name.
 
         Returns:
-            The value, or ``None`` when absent.
+            The value, or ``None`` when absent or repeated.
+        """
+
+    def identifier(self, name: str) -> str | None:
+        """Return an ``X-Request-Id`` or ``CF-Ray`` value that holds no comma.
+
+        Args:
+            name: The header name.
+
+        Returns:
+            The value, or ``None`` when absent, repeated or joined.
         """
 
 
@@ -130,6 +140,8 @@ class CallOptions(TypedDict, total=False):
         conflict_deadline: The 409 budget bound.
         delete_search_id: The search a DELETE targets.
         wait_deadline: The wait-timeout bound.
+        first_attempt_unbounded_by_wait: Whether the wait-timeout bound leaves the first
+            attempt's time to headers and body read alone, as for ``wait_for_search``'s first GET.
     """
 
     body: dict[str, object] | None
@@ -144,6 +156,7 @@ class CallOptions(TypedDict, total=False):
     conflict_deadline: Deadline | None
     delete_search_id: str | None
     wait_deadline: Deadline | None
+    first_attempt_unbounded_by_wait: bool
 
 
 @dataclass(slots=True)
@@ -166,6 +179,7 @@ class Call:
         async_decider: Decides whether a retry sends ``async``.
         conflict_deadline: The 409 budget bound.
         wait_deadline: The wait-timeout bound.
+        first_attempt_unbounded_by_wait: Whether ``wait_deadline`` leaves the first attempt alone.
         deadline: The overall call bound, sync only.
         delete_search_id: The search a DELETE targets.
         request_ids: Every request ID seen.
@@ -197,6 +211,7 @@ class Call:
     async_decider: Callable[[float], bool] | None = None
     conflict_deadline: Deadline | None = None
     wait_deadline: Deadline | None = None
+    first_attempt_unbounded_by_wait: bool = False
     deadline: Deadline | None = None
     delete_search_id: str | None = None
     request_ids: list[str] = field(default_factory=list)
@@ -226,14 +241,30 @@ class Call:
             last_attempt_at=self.last_attempt_at,
         )
 
+    def wait_bound(self, attempt: int) -> Deadline | None:
+        """Return the wait-timeout bound of an attempt.
+
+        ``wait_for_search``'s first GET isn't capped by the wait timeout: its first attempt's time
+        to headers and body read answer only to the request timeout and the deadline.
+
+        Args:
+            attempt: The 1-based attempt number.
+
+        Returns:
+            The bound, or ``None`` when it doesn't apply to the attempt.
+        """
+        if self.first_attempt_unbounded_by_wait and attempt <= 1:
+            return None
+        return self.wait_deadline
+
     def record(self, response: ResponseLike) -> None:
         """Record a response's request and Ray IDs.
 
         Args:
             response: A response with ``header``.
         """
-        request_id = response.header("X-Request-Id")
-        ray_id = response.header("CF-Ray")
+        request_id = response.identifier("X-Request-Id")
+        ray_id = response.identifier("CF-Ray")
         if request_id:
             self.request_ids.append(request_id)
         if ray_id:

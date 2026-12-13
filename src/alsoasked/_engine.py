@@ -17,7 +17,12 @@ from alsoasked._call import (
     ResponseLike,
 )
 from alsoasked._defaults import REQUEST_TIMEOUT_OTHER
-from alsoasked._errors import APIConnectionError, APITimeoutError
+from alsoasked._errors import (
+    AlsoAskedError,
+    APIConnectionError,
+    APITimeoutError,
+    SearchOutcomeUnknownError,
+)
 from alsoasked._failures import outcome_unknown_error, wait_timeout_error
 from alsoasked._models import ResponseMeta
 from alsoasked._policy import Done, Raise, Retry, backoff, bounded_delay, classify
@@ -113,6 +118,7 @@ class Engine:
         self._retry_after: Callable[[ResponseLike], float | None] = retry_after
         self._meta: Callable[[ResponseLike, str | None], ResponseMeta] = meta
         self._raise_response_error: Callable[[ResponseLike], NoReturn] = raise_response_error
+        self._last_sent: Sent | None = None
 
     def run(self) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta]]:
         """Drive the request to a result or raise the contract's error.
@@ -137,6 +143,7 @@ class Engine:
                 raise TypeError(msg)
             response = sent.response
             last = response
+            self._last_sent = sent
             call.last_attempt_at = sent.sent_at
             if response is not None:
                 call.record(response)
@@ -220,7 +227,7 @@ class Engine:
         call = self.call
         limits = [
             remaining
-            for bound in (call.deadline, call.wait_deadline)
+            for bound in (call.deadline, call.wait_bound(call.attempt_number))
             if bound is not None and (remaining := bound.remaining()) is not None
         ]
         remaining = max(0.0, min(limits)) if limits else None
@@ -332,7 +339,8 @@ class Engine:
         return self.call.last_response_meta, self.call.last_response_retry_after
 
     def _raise_if_bounded(self, last: ResponseLike | None = None) -> None:
-        for bound in (self.call.deadline, self.call.wait_deadline):
+        call = self.call
+        for bound in (call.deadline, call.wait_bound(call.attempt_number + 1)):
             if bound is not None and bound.expired():
                 rate_limited = last is not None and last.status == HTTPStatus.TOO_MANY_REQUESTS
                 self._raise_deadline_expired(last if rate_limited else None)
@@ -376,40 +384,48 @@ class Engine:
             retry_after=retry_after,
         )
 
-    def _raise_connection(self, sent: Sent) -> NoReturn:
-        call = self.call
-        if call.is_post and call.search_state is not None and call.ambiguous:
-            error_class = APITimeoutError if sent.timed_out else APIConnectionError
-            meta, retry_after = self._answer(sent.response, call.idempotency_key)
-            error = error_class(
-                "The request timed out." + call.identity().suffix
-                if sent.timed_out
-                else "No response from the AlsoAsked API." + call.identity().suffix,
-                request_ids=tuple(call.request_ids),
-                ray_ids=tuple(call.ray_ids),
-                attempts=call.attempt_number,
-                idempotency_key=call.idempotency_key,
-                search_id=call.search_state.search_id,
-                cause=sent.error,
-                request_id=meta.request_id if meta else None,
-                ray_id=meta.ray_id if meta else None,
-                credits=meta.credits if meta else None,
-                rate_limit=meta.rate_limit if meta else None,
-                retry_after=retry_after,
-            )
-            self._raise_outcome_unknown(sent.response, cause=error)
-        self._raise_connection_error(sent)
+    def _last_attempt_cause(self, response: ResponseLike | None) -> BaseException | None:
+        """Return the error of the call's last attempt, to chain as a cause.
 
-    def _raise_connection_error(self, sent: Sent) -> NoReturn:
+        Args:
+            response: The response the error ends on, if any.
+
+        Returns:
+            The last response's own error, the connection error of an attempt that got none, or
+            ``None`` before any attempt.
+        """
+        sent = self._last_sent
+        if response is None and sent is not None:
+            response = sent.response
+            if response is None or sent.error is not None:
+                return self._connection_error(sent)
+        if response is None:
+            return None
+        try:
+            self._raise_response_error(response)
+        except SearchOutcomeUnknownError as wrapped:
+            # After an ambiguous attempt the response's error comes wrapped; its cause is it.
+            return wrapped.__cause__
+        except AlsoAskedError as error:
+            return error
+
+    def _connection_error(self, sent: Sent) -> APIConnectionError | APITimeoutError:
+        """Return the error of an attempt that got no complete response.
+
+        Args:
+            sent: The attempt result.
+
+        Returns:
+            An ``APITimeoutError`` for a timeout, else an ``APIConnectionError``.
+        """
         call = self.call
         cls = APITimeoutError if sent.timed_out else APIConnectionError
         message = (
             "The request timed out." if sent.timed_out else "No response from the AlsoAsked API."
         )
         meta, retry_after = self._answer(sent.response, call.idempotency_key)
-        message += call.identity().suffix
-        raise cls(
-            message,
+        return cls(
+            message + call.identity().suffix,
             request_ids=tuple(call.request_ids),
             ray_ids=tuple(call.ray_ids),
             attempts=call.attempt_number,
@@ -424,6 +440,13 @@ class Engine:
             retry_after=retry_after,
         )
 
+    def _raise_connection(self, sent: Sent) -> NoReturn:
+        call = self.call
+        error = self._connection_error(sent)
+        if call.is_post and call.search_state is not None and call.ambiguous:
+            self._raise_outcome_unknown(sent.response, cause=error)
+        raise error
+
     def _raise_outcome_unknown(
         self, response: ResponseLike | None, *, cause: BaseException | None = None
     ) -> NoReturn:
@@ -433,6 +456,8 @@ class Engine:
             msg = "outcome-unknown needs search state"
             raise RuntimeError(msg)
         meta, retry_after = self._answer(response, state.idempotency_key)
+        if cause is None:
+            cause = self._last_attempt_cause(response)
         raise outcome_unknown_error(
             state,
             attempts=call.attempt_number,

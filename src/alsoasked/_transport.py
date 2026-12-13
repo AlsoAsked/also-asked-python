@@ -43,6 +43,7 @@ from alsoasked._engine import (
 )
 from alsoasked._errors import (
     AlsoAskedError,
+    ConfigurationError,
 )
 from alsoasked._models import ResponseMeta
 from alsoasked._response import Response, parse_retry_after
@@ -112,12 +113,17 @@ class Transport:
         return validate_idempotency_key(self.key_factory())
 
     def defaults_dump(self) -> dict[str, object]:
-        """Return the defaults the conformance construction check reads.
+        """Return this client's resolved options, which the conformance construction check reads.
 
         Returns:
-            The defaults keyed by their contract names.
+            The options and limits keyed by their contract names.
         """
-        return defaults_dump()
+        return defaults_dump(
+            request_timeout=self.config.request_timeout,
+            max_retries=self.config.max_retries,
+            max_retry_wait=self.config.max_retry_wait,
+            body_inactivity_limit=self.body.inactivity_limit,
+        )
 
     def _url(self, path: str) -> str:
         return self.config.base_url + path
@@ -192,6 +198,7 @@ class Transport:
             async_decider=options.get("async_decider"),
             conflict_deadline=options.get("conflict_deadline"),
             wait_deadline=options.get("wait_deadline"),
+            first_attempt_unbounded_by_wait=options.get("first_attempt_unbounded_by_wait", False),
             deadline=deadline,
             delete_search_id=options.get("delete_search_id"),
         )
@@ -294,14 +301,14 @@ class Transport:
             The attempt's result.
 
         Raises:
-            RuntimeError: If the HTTP client is closed.
+            ConfigurationError: If the HTTP client is closed.
             httpx2.ReadTimeout: If the response headers arrive after the request timeout.
         """  # noqa: DOC503 - re-raised into the transport error boundary
         sent_at = self.clock.now()
         started = self.clock.monotonic()
         if client.is_closed:
             msg = "Cannot send a request: the HTTP client is closed."
-            raise RuntimeError(msg)
+            raise ConfigurationError(msg)
         # Building the request is local: a failure here is a defect in the arguments, not a
         # network failure, so it is neither retried nor reported as an ambiguous send.
         http_request = client.build_request(
@@ -331,7 +338,7 @@ class Transport:
             response = self.body.read_response(
                 raw,
                 deadline=call.deadline,
-                wait_deadline=call.wait_deadline,
+                wait_deadline=call.wait_bound(call.attempt_number),
             )
         except BodyTimeoutError as exc:
             return Sent(exc.response, timed_out=True, error=exc.cause, sent_at=sent_at)
@@ -396,12 +403,12 @@ class Transport:
             The attempt's result.
 
         Raises:
-            RuntimeError: If the HTTP client is closed.
+            ConfigurationError: If the HTTP client is closed.
         """
         sent_at = self.clock.now()
         if client.is_closed:
             msg = "Cannot send a request: the HTTP client is closed."
-            raise RuntimeError(msg)
+            raise ConfigurationError(msg)
         http_request = client.build_request(
             call.method,
             self._url(call.path),
@@ -429,7 +436,7 @@ class Transport:
         try:
             response = await self.body.read_response_async(
                 raw,
-                wait_deadline=call.wait_deadline,
+                wait_deadline=call.wait_bound(call.attempt_number),
             )
         except BodyTimeoutError as exc:
             return Sent(exc.response, timed_out=True, error=exc.cause, sent_at=sent_at)

@@ -97,7 +97,9 @@ class AsyncAlsoAskedClient:
                 key's prefix. Pass ``Environment.SANDBOX`` in tests, so a live key fails locally.
             base_url: The API's origin plus version path, for example a mock server's
                 ``http://127.0.0.1:8080/v1.1``. It turns off the prefix inference. ``https`` is
-                required, except to a loopback host.
+                required, except to ``localhost``, ``127.x.y.z`` or ``[::1]``. A URL whose path
+                ends in ``/v1`` (API v1, which this SDK doesn't support), or that has whitespace
+                at either end, credentials, a query or a fragment, raises ``ConfigurationError``.
             request_timeout: Seconds per attempt, to the response headers. Leave it out for 130
                 seconds on a synchronous ``POST /search`` and 30 seconds elsewhere; when set, it
                 applies to every request.
@@ -207,7 +209,10 @@ class AsyncAlsoAskedClient:
         return self._transport.defaults_dump()
 
     async def close(self) -> None:
-        """Close the HTTP client this client created; an injected ``http_client`` stays open."""
+        """Close the HTTP client this client created; an injected ``http_client`` stays open.
+
+        After ``close`` every call raises ``ConfigurationError`` before sending anything.
+        """
         if not self._closed:
             self._closed = True
             if self._owns_http:
@@ -247,6 +252,9 @@ class AsyncAlsoAskedClient:
         path: str,
         **options: Unpack[CallOptions],
     ) -> tuple[Response, ResponseMeta]:
+        if self._closed:
+            msg = "The client is closed: create a new client to make more calls."
+            raise ConfigurationError(msg)
         options["request_timeout"] = self._transport.resolve_request_timeout(
             options.get("request_timeout")
         )
@@ -485,7 +493,8 @@ class AsyncAlsoAskedClient:
 
         One credit per unique term without stored results at depth 1 or 2, four at depth 3, and
         ``fresh`` charges every term. On the sandbox every term costs sandbox credits whatever
-        ``fresh`` is, and terms that are equal after the server's trimming count once.
+        ``fresh`` is, and terms that become equal after the server's trimming count once; identical
+        terms are refused with a ``ValidationError``.
 
         Unlike the API's operation, this waits: one term is a synchronous request, several terms
         are polled. It typically takes 15 to 30 seconds and can block for up to 20 minutes; the
@@ -505,8 +514,9 @@ class AsyncAlsoAskedClient:
 
         Args:
             terms: One term, or an ordered sequence of terms; a ``set`` is rejected, because its
-                order changes between processes. The SDK sends them as given; the server trims
-                them and merges terms that are equal after trimming.
+                order changes between processes. The SDK sends them as given. The server refuses
+                identical terms with a ``ValidationError``, then trims each term and merges
+                terms that have become equal.
             language: A ``Language`` constant or a raw code. The server's default is ``en``.
             region: A ``Region`` constant or a raw code. The server's default is ``us``.
             depth: The depth of the results tree, 1 to 3. The server's default is 2. Depth 3
@@ -560,7 +570,8 @@ class AsyncAlsoAskedClient:
 
         One credit per unique term without stored results at depth 1 or 2, four at depth 3, and
         ``fresh`` charges every term. On the sandbox every term costs sandbox credits whatever
-        ``fresh`` is, and terms that are equal after the server's trimming count once.
+        ``fresh`` is, and terms that become equal after the server's trimming count once; identical
+        terms are refused with a ``ValidationError``.
 
         Get the results from a webhook event or ``wait_for_search``. If it raises
         ``SearchOutcomeUnknownError``, the search may have been created and charged. To get it
@@ -573,8 +584,9 @@ class AsyncAlsoAskedClient:
 
         Args:
             terms: One term, or an ordered sequence of terms; a ``set`` is rejected, because its
-                order changes between processes. The SDK sends them as given; the server trims
-                them and merges terms that are equal after trimming.
+                order changes between processes. The SDK sends them as given. The server refuses
+                identical terms with a ``ValidationError``, then trims each term and merges
+                terms that have become equal.
             language: A ``Language`` constant or a raw code. The server's default is ``en``.
             region: A ``Region`` constant or a raw code. The server's default is ``us``.
             depth: The depth of the results tree, 1 to 3. The server's default is 2. Depth 3
@@ -623,7 +635,8 @@ class AsyncAlsoAskedClient:
         Args:
             search_id: The search ID, ASCII letters and digits.
             wait_timeout: The overall bound, in seconds; 20 minutes by default. Past it the call
-                raises ``SearchWaitTimeoutError``.
+                raises ``SearchWaitTimeoutError``. It doesn't cut the first poll, so 0 reads the
+                search once and returns it if it is complete.
 
         Returns:
             The complete search.
@@ -671,13 +684,11 @@ class AsyncAlsoAskedClient:
             )
             configured = self._config.request_timeout
             default_timeout = REQUEST_TIMEOUT_OTHER if configured is None else configured
-            poll_wait = wait_deadline
-            if first and wait_deadline.expired():
-                # wait_for_search sends one GET even when wait_timeout is 0.
-                poll_wait = Deadline(default_timeout, self._transport.clock.monotonic)
-            if poll_wait.expired():
+            # wait_for_search's first GET isn't capped by wait_timeout, so a wait_timeout of 0
+            # still reads one search; every later attempt is.
+            if not first and wait_deadline.expired():
                 raise wait_timed_out(state, search_id)
-            remaining = poll_wait.remaining()
+            remaining = None if first else wait_deadline.remaining()
             response, meta = await self._request(
                 "GET",
                 f"/search/{search_id}",
@@ -690,7 +701,8 @@ class AsyncAlsoAskedClient:
                 search_id=search_id,
                 idempotency_key=state.idempotency_key,
                 poll=True,
-                wait_deadline=poll_wait,
+                wait_deadline=wait_deadline,
+                first_attempt_unbounded_by_wait=first,
             )
             completed = polled_search(response, meta, state, search_id)
             if completed is not None:

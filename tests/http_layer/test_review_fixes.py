@@ -142,9 +142,9 @@ def test_local_failures_are_not_retried_or_reported_as_network_failures() -> Non
             ),
         )
     client._http.close()
-    with pytest.raises(RuntimeError, match="closed"):
+    with pytest.raises(alsoasked.ConfigurationError, match="closed"):
         client.get_account()
-    with pytest.raises(RuntimeError, match="closed"):
+    with pytest.raises(alsoasked.ConfigurationError, match="closed"):
         client.perform_search(["a"])
     assert log == []
 
@@ -209,8 +209,9 @@ def test_odd_header_values_decode_as_absent() -> None:
     rate_limit = response_meta(reset_ok).rate_limit
     assert rate_limit is not None
     assert rate_limit.reset_at == dt.datetime.fromtimestamp(1796126400, tz=dt.UTC)
-    assert parse_retry_after(response(headers={"Retry-After": "9" * 5000}), now=0.0) is None
-    assert parse_retry_after(response(headers={"Retry-After": "9" * 400}), now=0.0) is None
+    # Any number of digits parses without overflow, clamped to a year.
+    assert parse_retry_after(response(headers={"Retry-After": "9" * 5000}), now=0.0) == 31536000
+    assert parse_retry_after(response(headers={"Retry-After": "9" * 400}), now=0.0) == 31536000
     assert response_meta(response(headers={"X-AlsoAsked-Credits": "9" * 5000})).credits is None
 
 
@@ -288,7 +289,7 @@ async def test_a_closed_async_http_client_is_not_a_network_failure() -> None:
         KEY, base_url="http://127.0.0.1:9/v1.1", http_client=http
     )
     await http.aclose()
-    with pytest.raises(RuntimeError, match="closed"):
+    with pytest.raises(alsoasked.ConfigurationError, match="closed"):
         await client.get_account()
 
 
