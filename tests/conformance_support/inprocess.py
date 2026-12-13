@@ -288,12 +288,13 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
             encoding = reply["encoding"]
             body_bytes = (CONFORMANCE / "scenarios" / encoding["file"]).read_bytes()
             headers_list.append(("Content-Encoding", encoding["contentEncoding"]))
-        return httpx2.Response(
-            int(reply.get("status", 200)),
-            headers=headers_list,
-            content=body_bytes,
-            request=request,
-        )
+        status = int(reply.get("status", 200))
+        if any(name.lower() == "content-encoding" for name, _ in headers_list):
+            # A real stack hands the SDK the raw bytes to decode, or to refuse.
+            return httpx2.Response(
+                status, headers=headers_list, stream=httpx2.ByteStream(body_bytes), request=request
+            )
+        return httpx2.Response(status, headers=headers_list, content=body_bytes, request=request)
 
 
 class CutStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
