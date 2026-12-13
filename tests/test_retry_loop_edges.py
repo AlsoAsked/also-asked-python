@@ -19,6 +19,11 @@ BASE = "http://127.0.0.1:9/v1.1"
 JSON = {"Content-Type": "application/json"}
 RATE_LIMITED = json.dumps({"status": "rate_limit_exceeded", "message": "slow down"}).encode()
 INTERNAL = json.dumps({"status": "internal_server", "message": "x"}).encode()
+SEARCH_ID = "9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba"
+
+
+def _search(status: str) -> bytes:
+    return json.dumps({"id": SEARCH_ID, "status": status, "queries": []}).encode()
 
 
 def _seam(
@@ -52,7 +57,7 @@ def _async(handler: Callable[[httpx2.Request], httpx2.Response]) -> alsoasked.As
     return alsoasked.AsyncAlsoAskedClient(KEY, base_url=BASE, http_client=http)
 
 
-def _rate_limited(request: httpx2.Request) -> httpx2.Response:
+def _rate_limited(_request: httpx2.Request) -> httpx2.Response:
     return httpx2.Response(
         429, content=RATE_LIMITED, headers={**JSON, "Retry-After": "10", "Request-Id": "req_1"}
     )
@@ -99,3 +104,39 @@ def test_an_attempt_that_ends_the_call_draws_no_jitter() -> None:
     with pytest.raises(alsoasked.ServerError):
         _ = client.get_account()
     assert clock.sleeps == [1.0, 0.5]
+
+
+def _poll_handler(status: str, sent: list[str]) -> Callable[[httpx2.Request], httpx2.Response]:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.method)
+        return httpx2.Response(200, content=_search(status), headers=JSON)
+
+    return handler
+
+
+def test_a_zero_wait_timeout_sends_one_get_and_returns_a_complete_search() -> None:
+    sent: list[str] = []
+    client = _sync(_poll_handler("success", sent))
+    _ = _seam(client, [0.0])
+    assert client.wait_for_search(SEARCH_ID, wait_timeout=0).id == SEARCH_ID
+    assert sent == ["GET"]
+
+
+def test_a_zero_wait_timeout_raises_with_the_last_search_when_it_is_still_running() -> None:
+    sent: list[str] = []
+    client = _sync(_poll_handler("running", sent))
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught:
+        _ = client.wait_for_search(SEARCH_ID, wait_timeout=0)
+    assert sent == ["GET"]
+    assert caught.value.last_search is not None
+
+
+@pytest.mark.anyio
+async def test_the_async_zero_wait_timeout_sends_one_get() -> None:
+    sent: list[str] = []
+    client = _async(_poll_handler("running", sent))
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.SearchWaitTimeoutError):
+        _ = await client.wait_for_search(SEARCH_ID, wait_timeout=0)
+    assert sent == ["GET"]

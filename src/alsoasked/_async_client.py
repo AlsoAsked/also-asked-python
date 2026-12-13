@@ -659,6 +659,7 @@ class AsyncAlsoAskedClient:
         immediate: bool = False,
     ) -> Search:
         while True:
+            first = immediate
             if immediate:
                 gap = 0.0
                 immediate = False
@@ -668,11 +669,15 @@ class AsyncAlsoAskedClient:
             await self._transport._async_sleep(  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
                 bounded_sleep(gap, Deadline(None, self._transport.clock.monotonic), wait_deadline)
             )
-            if wait_deadline.expired():
-                raise wait_timed_out(state, search_id)
-            remaining = wait_deadline.remaining()
             configured = self._config.request_timeout
             default_timeout = REQUEST_TIMEOUT_OTHER if configured is None else configured
+            poll_wait = wait_deadline
+            if first and wait_deadline.expired():
+                # wait_for_search sends one GET even when wait_timeout is 0.
+                poll_wait = Deadline(default_timeout, self._transport.clock.monotonic)
+            if poll_wait.expired():
+                raise wait_timed_out(state, search_id)
+            remaining = poll_wait.remaining()
             response, meta = await self._request(
                 "GET",
                 f"/search/{search_id}",
@@ -685,7 +690,7 @@ class AsyncAlsoAskedClient:
                 search_id=search_id,
                 idempotency_key=state.idempotency_key,
                 poll=True,
-                wait_deadline=wait_deadline,
+                wait_deadline=poll_wait,
             )
             completed = polled_search(response, meta, state, search_id)
             if completed is not None:

@@ -694,6 +694,7 @@ class AlsoAskedClient:
         immediate: bool = False,
     ) -> Search:
         while True:
+            first = immediate
             if immediate:
                 gap = 0.0
                 immediate = False
@@ -704,16 +705,20 @@ class AlsoAskedClient:
             self._transport._sleep(  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
                 sleep
             )
-            if wait_deadline.expired() or (deadline.remaining() is not None and deadline.expired()):
+            configured = self._config.request_timeout
+            default_timeout = REQUEST_TIMEOUT_OTHER if configured is None else configured
+            poll_wait = wait_deadline
+            if first and wait_deadline.expired():
+                # wait_for_search sends one GET even when wait_timeout is 0.
+                poll_wait = Deadline(default_timeout, self._transport.clock.monotonic)
+            if poll_wait.expired() or (deadline.remaining() is not None and deadline.expired()):
                 raise wait_timed_out(state, search_id)
             remaining = [
                 value
-                for value in (deadline.remaining(), wait_deadline.remaining())
+                for value in (deadline.remaining(), poll_wait.remaining())
                 if value is not None
             ]
             poll_bound = max(0.0, min(remaining)) if remaining else None
-            configured = self._config.request_timeout
-            default_timeout = REQUEST_TIMEOUT_OTHER if configured is None else configured
             response, meta = self._request(
                 "GET",
                 f"/search/{search_id}",
@@ -725,7 +730,7 @@ class AlsoAskedClient:
                 search_id=search_id,
                 idempotency_key=state.idempotency_key,
                 poll=True,
-                wait_deadline=wait_deadline,
+                wait_deadline=poll_wait,
             )
             completed = polled_search(response, meta, state, search_id)
             if completed is not None:
