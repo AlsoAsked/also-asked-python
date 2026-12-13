@@ -76,7 +76,10 @@ def test_apply_body_timeout_and_confirm_deleted_non_dict() -> None:
     http = httpx2.Client(
         transport=httpx2.MockTransport(lambda _request: httpx2.Response(200, json=[]))
     )
-    assert client._confirm_deleted_sync(http, "abc", request_timeout=1, deadline=None) is False
+    assert (
+        client._confirm_deleted_sync(http, "abc", request_timeout=1, deadline=None, max_retries=0)
+        is False
+    )
     http.close()
 
 

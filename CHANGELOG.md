@@ -16,6 +16,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- The `GET` that confirms a `delete_search` after a retried `404 not_found` is now retried like any other `GET`, with
+  its own `max_retries` budget, instead of being sent once. A `5xx` or a lost connection on it no longer turns a
+  deleted search into a `NotFoundError`.
 - An `UnknownEndpointError` no longer adds its own sentence about including the API version in the base URL: the API's
   own message already says so, and it appeared twice.
 - A `request_timeout` of zero, below zero or not finite is a `ConfigurationError` when the client is built. The client

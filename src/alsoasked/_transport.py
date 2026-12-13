@@ -344,6 +344,7 @@ class Transport:
                 call.delete_search_id or "",
                 request_timeout=effect.timeout,
                 deadline=call.deadline,
+                max_retries=call.max_retries,
             )
             return Sent(
                 response, timed_out=False, error=None, sent_at=sent_at, confirmed_deleted=confirmed
@@ -440,6 +441,7 @@ class Transport:
                 client,
                 call.delete_search_id or "",
                 request_timeout=effect.timeout,
+                max_retries=call.max_retries,
             )
             return Sent(
                 response, timed_out=False, error=None, sent_at=sent_at, confirmed_deleted=confirmed
@@ -470,14 +472,16 @@ class Transport:
         *,
         request_timeout: float,
         deadline: Deadline | None,
+        max_retries: int,
     ) -> bool:
-        """After a retried DELETE's typed not_found, confirm deletion with one GET.
+        """After a retried DELETE's typed not_found, confirm deletion with a GET.
 
         Args:
             client: The httpx2 client to send with.
             search_id: The ID of the search the call is about.
             request_timeout: The per-attempt time-to-headers limit in seconds.
             deadline: The call's overall deadline, if any.
+            max_retries: The GET's own retry budget, the DELETE's.
 
         Returns:
             True when the search is confirmed deleted.
@@ -489,7 +493,7 @@ class Transport:
                 f"/search/{search_id}",
                 request_timeout=request_timeout,
                 deadline=deadline,
-                max_retries=0,
+                max_retries=max_retries,
             )
             wire = self.errors.body_json(response)
             if not isinstance(wire, dict):
@@ -505,6 +509,7 @@ class Transport:
         search_id: str,
         *,
         request_timeout: float,
+        max_retries: int,
     ) -> bool:
         """Async form of ``_confirm_deleted_sync``.
 
@@ -512,6 +517,7 @@ class Transport:
             client: The httpx2 client to send with.
             search_id: The ID of the search the call is about.
             request_timeout: The per-attempt time-to-headers limit in seconds.
+            max_retries: The GET's own retry budget, the DELETE's.
 
         Returns:
             True when the search is confirmed deleted.
@@ -522,7 +528,7 @@ class Transport:
                 "GET",
                 f"/search/{search_id}",
                 request_timeout=request_timeout,
-                max_retries=0,
+                max_retries=max_retries,
             )
             wire = self.errors.body_json(response)
             if not isinstance(wire, dict):

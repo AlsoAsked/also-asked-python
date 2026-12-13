@@ -123,21 +123,30 @@ def test_confirm_deleted_false_paths() -> None:
             lambda _request: httpx2.Response(200, json={"deleted": False})
         )
     )
-    assert client._confirm_deleted_sync(http, "abc", request_timeout=1, deadline=None) is False
+    assert (
+        client._confirm_deleted_sync(http, "abc", request_timeout=1, deadline=None, max_retries=0)
+        is False
+    )
     http.close()
 
     def bad(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, content=b"not json")
 
     http = httpx2.Client(transport=httpx2.MockTransport(bad))
-    assert client._confirm_deleted_sync(http, "abc", request_timeout=1, deadline=None) is False
+    assert (
+        client._confirm_deleted_sync(http, "abc", request_timeout=1, deadline=None, max_retries=0)
+        is False
+    )
     http.close()
 
     def failing(request: httpx2.Request) -> httpx2.Response:
         raise RuntimeError("boom")
 
     http = httpx2.Client(transport=httpx2.MockTransport(failing))
-    assert client._confirm_deleted_sync(http, "abc", request_timeout=1, deadline=None) is False
+    assert (
+        client._confirm_deleted_sync(http, "abc", request_timeout=1, deadline=None, max_retries=0)
+        is False
+    )
     http.close()
 
 
@@ -176,7 +185,12 @@ async def test_async_request_and_confirm_paths() -> None:
     )
     account = await client.get_account()
     assert account.id == "abc123"
-    assert await client._transport._confirm_deleted_async(http, "abc", request_timeout=1) is False
+    assert (
+        await client._transport._confirm_deleted_async(
+            http, "abc", request_timeout=1, max_retries=0
+        )
+        is False
+    )
     await client.close()
     await http.aclose()
 
@@ -530,7 +544,9 @@ async def test_async_confirm_deleted_non_dict(monkeypatch: pytest.MonkeyPatch) -
         )
     )
     monkeypatch.setattr(client.errors, "body_json", lambda _response: [])
-    assert await client._confirm_deleted_async(http, "abc", request_timeout=1) is False
+    assert (
+        await client._confirm_deleted_async(http, "abc", request_timeout=1, max_retries=0) is False
+    )
     await http.aclose()
 
 
