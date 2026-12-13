@@ -10,7 +10,7 @@ from conformance_support import scenarios
 from conformance_support.matchers import vector_failure
 from conformance_support.normalise import match, missing
 from conformance_support.runner import run_vector
-from conformance_support.scenarios import CONFORMANCE, vector_names
+from conformance_support.scenarios import CONFORMANCE, owed_vector_names, vector_names
 
 CHECKER_VECTORS = cast(
     "list[dict[str, object]]",
@@ -20,14 +20,16 @@ CHECKER_VECTORS = cast(
 )
 
 
-@pytest.mark.parametrize("name", vector_names())
+@pytest.mark.parametrize("name", owed_vector_names())
 def test_webhook_vector(name: str) -> None:
-    outcome = run_vector(name)
-    assert outcome["status"] in {"passed", "not-applicable"}, outcome
+    assert run_vector(name)["status"] == "passed"
 
 
-def test_every_vector_file_is_walked() -> None:
-    assert vector_names() == sorted(cast("list[str]", scenarios.MANIFEST["vectors"]))
+def test_the_manifest_lists_every_vector_file() -> None:
+    names = [
+        str(item["name"]) for item in cast("list[dict[str, object]]", scenarios.MANIFEST["vectors"])
+    ]
+    assert vector_names() == sorted(names)
 
 
 @pytest.mark.parametrize(

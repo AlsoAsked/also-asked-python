@@ -63,7 +63,9 @@ def expected_results() -> list[tuple[str, dict[str, Any], dict[str, Any] | None,
 
 def run_vectors() -> dict[str, Any]:
     """Run every file of ``webhooks/vectors/``, as the manifest lists them, and key the results."""
-    return {f"webhook-vector/{name}": runner.run_vector(name) for name in scenarios.vector_names()}
+    return {
+        f"webhook-vector/{name}": runner.run_vector(name) for name in scenarios.owed_vector_names()
+    }
 
 
 def run_pass(mode: str, client: str) -> dict[str, Any]:

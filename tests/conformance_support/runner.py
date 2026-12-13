@@ -504,17 +504,9 @@ def run_async_scenario(
 
 
 def run_vector(name: str) -> dict[str, Any]:
-    """Run one webhook vector through ``verify_webhook`` and return its result entry.
-
-    Python has only the raw-bytes form, so a vector that needs the body cap of the stream and
-    request forms, or that names another language, has nothing to run here.
-    """
+    """Run one webhook vector Python owes through ``verify_webhook`` and return its result entry."""
     vector = load_vector(name)
     expect = vector["expect"]
-    if "python" not in vector.get("onlyFor", ["python"]):
-        return _vector_not_applicable("the vector is for other languages")
-    if "raw" not in vector.get("forms", ["raw"]) and "event" not in expect:
-        return _vector_not_applicable("the vector needs the stream or request form's body cap")
     try:
         actual: Any = verify_vector(vector)
     except Exception as error:
@@ -527,7 +519,3 @@ def run_vector(name: str) -> dict[str, Any]:
     else:
         failures = missing(normalise_value(actual), expect["event"], name)
     return result(failures, "in-process")
-
-
-def _vector_not_applicable(reason: str) -> dict[str, Any]:
-    return {"status": "not-applicable", "reason": reason, "pass": ["in-process"]}

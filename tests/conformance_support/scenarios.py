@@ -90,8 +90,15 @@ def vector_signing_key(vector: dict[str, Any]) -> str:
 
 
 def vector_names() -> list[str]:
-    """Return the name of every webhook vector in the corpus, whatever the scenarios name."""
+    """Return the name of every webhook vector file in the corpus."""
     return sorted(path.stem for path in (CONFORMANCE / "webhooks/vectors").glob("*.json"))
+
+
+def owed_vector_names() -> list[str]:
+    """Return the vectors Python reports: those the manifest doesn't limit to other languages."""
+    return sorted(
+        item["name"] for item in MANIFEST["vectors"] if "python" in item.get("onlyFor", ["python"])
+    )
 
 
 def scenario_secrets(scenario: dict[str, Any]) -> list[str]:
