@@ -50,7 +50,12 @@ _TYPED_ERRORS: dict[str, type[APIError]] = {
 # Cloudflare's 525 and 526 are origin TLS failures: a retry can't help.
 _CLOUDFLARE_TLS = frozenset({525, 526})
 _PROVES_NO_SEARCH = frozenset(
-    {"invalid_body", "insufficient_credits", "validation", "idempotency_key_mismatch"}
+    {
+        (HTTPStatus.BAD_REQUEST, "invalid_body"),
+        (HTTPStatus.PAYMENT_REQUIRED, "insufficient_credits"),
+        (HTTPStatus.UNPROCESSABLE_ENTITY, "validation"),
+        (HTTPStatus.UNPROCESSABLE_ENTITY, "idempotency_key_mismatch"),
+    }
 )
 
 
@@ -227,12 +232,12 @@ class ResponseErrors:
             allow=classified.allow,
             field_errors=classified.field_errors,
         )
-        # Only typed invalid_body / insufficient_credits / validation prove no search exists.
+        # Only a typed 400 invalid_body, 402 insufficient_credits or 422 proves no search exists.
         if (
             search_state is not None
             and search_state.ambiguous
             and idempotency_key is not None
-            and body_type not in _PROVES_NO_SEARCH
+            and (status, body_type) not in _PROVES_NO_SEARCH
         ):
             self.raise_outcome_unknown(
                 search_state,

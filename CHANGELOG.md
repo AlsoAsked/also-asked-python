@@ -16,6 +16,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- After a lost `POST /search`, a typed error body proves that no search exists only on the status that carries it: 400
+  `invalid_body`, 402 `insufficient_credits` and 422. `start_search` and `perform_search` used to raise the typed class
+  for `invalid_body` on a 503 or `insufficient_credits` on a 404 too, which invited a resend under a new key while the
+  first search might exist. They now raise `SearchOutcomeUnknownError`.
 - An `X-RateLimit-Limit`, `X-RateLimit-Remaining` or `X-AlsoAsked-Credits` header above 9007199254740991 (2^53 - 1), or
   an `X-RateLimit-Reset` above 253402300799 (9999-12-31T23:59:59Z), now counts as missing like any other unusable
   value: `rate_limit` or `credits` is `None` instead of an out-of-range number. A negative `X-AlsoAsked-Credits` is
