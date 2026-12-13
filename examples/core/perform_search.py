@@ -16,7 +16,6 @@ with AlsoAskedClient.from_env() as client:
         fresh=False,
         notify_webhooks=True,
         coordinates=Coordinates(latitude=51.5072, longitude=-0.1276),
-        idempotency_key=client.new_idempotency_key(),
     )
 for query in search.queries:
     print(f"{query.term}: {query.status}")

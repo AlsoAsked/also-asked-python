@@ -2,7 +2,7 @@
 """A Celery task that keeps the idempotency key with the job, so a redelivery is safe."""
 
 from alsoasked import AlsoAskedClient
-from celery import Celery  # pyright: ignore[reportMissingTypeStubs]
+from celery import Celery
 
 app = Celery("searches", broker="redis://localhost:6379/0")
 
@@ -14,20 +14,18 @@ def run_search(terms: list[str], idempotency_key: str) -> str:
         return f"{search.id}: {search.status}"
 
 
-# Celery's decorator and Task attributes are untyped (CONTRACT.md, job libraries).
-run_search_task = app.task(name="run_search")(run_search)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+run_search_task = app.task(name="run_search")(run_search)
 
 
 def enqueue(terms: list[str]) -> None:
     """Create the key before queueing, then store it with the job."""
     with AlsoAskedClient.from_env() as client:
         key = client.new_idempotency_key()
-    run_search_task.apply_async(args=[terms, key])  # pyright: ignore[reportUnknownMemberType, reportCallIssue]
+    run_search_task.apply_async(args=[terms, key])
 
 
 if __name__ == "__main__":
-    # The example scenario answers this one direct call.
     with AlsoAskedClient.from_env() as client:
         key = client.new_idempotency_key()
-    print(run_search(["When to plant out broad beans?"], key))  # pyright: ignore[reportCallIssue]
+    print(run_search(["When to plant out broad beans?"], key))
 # snippet:end

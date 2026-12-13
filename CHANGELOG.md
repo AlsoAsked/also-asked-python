@@ -6,6 +6,14 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ## [Unreleased]
 
+### Changed
+
+- The examples handle what a real program meets. The bulk search waits the default 20 minutes for each batch, keeps a
+  batch that is still running and moves on, and sends a batch with an unknown outcome once more with the same key. The
+  Lambda handler takes the caller's `Idempotency-Key` header, returns the key, and answers an unknown outcome with
+  `503` so the caller sends the same request again. `perform_search` no longer makes a key inline, which protected
+  nothing, and the Celery job has no type-checker comments.
+
 ### Fixed
 
 - An error for a call whose last attempt got no response now carries the `ray_id`, `credits`, `rate_limit` and
