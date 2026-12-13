@@ -467,7 +467,7 @@ class AlsoAskedClient:
         )
         state.async_first = (not wait) or len(values) > 1
         bound = Deadline(deadline, self._transport.clock.monotonic)
-        wait_bound = Deadline(wait_timeout, self._transport.clock.monotonic)
+        wait_bound = Deadline(wait_timeout if wait else None, self._transport.clock.monotonic)
         conflict_bound = (
             None
             if wait

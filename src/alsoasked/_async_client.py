@@ -440,7 +440,7 @@ class AsyncAlsoAskedClient:
             first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
         )
         state.async_first = (not wait) or len(values) > 1
-        wait_bound = Deadline(wait_timeout, self._transport.clock.monotonic)
+        wait_bound = Deadline(wait_timeout if wait else None, self._transport.clock.monotonic)
         conflict_bound = (
             None
             if wait

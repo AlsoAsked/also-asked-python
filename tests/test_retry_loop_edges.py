@@ -88,6 +88,35 @@ async def test_the_async_late_429_sleep_raises_the_rate_limit_error_too() -> Non
     assert caught.value.attempts == 1
 
 
+def _long_retry_after_then_accepted() -> Callable[[httpx2.Request], httpx2.Response]:
+    replies = iter(
+        [
+            httpx2.Response(429, content=RATE_LIMITED, headers={**JSON, "Retry-After": "1500"}),
+            httpx2.Response(202, content=_search("running"), headers=JSON),
+        ]
+    )
+    return lambda _request: next(replies)
+
+
+def test_start_search_waits_out_a_retry_after_longer_than_the_wait_timeout() -> None:
+    http = httpx2.Client(transport=httpx2.MockTransport(_long_retry_after_then_accepted()))
+    client = alsoasked.AlsoAskedClient(KEY, base_url=BASE, http_client=http, max_retry_wait=3600.0)
+    clock = _seam(client, [0.0])
+    assert client.start_search("beans").id == SEARCH_ID
+    assert clock.sleeps == [1500.0]
+
+
+@pytest.mark.anyio
+async def test_the_async_start_search_waits_out_a_long_retry_after_too() -> None:
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(_long_retry_after_then_accepted()))
+    client = alsoasked.AsyncAlsoAskedClient(
+        KEY, base_url=BASE, http_client=http, max_retry_wait=3600.0
+    )
+    clock = _seam(client, [0.0])
+    assert (await client.start_search("beans")).id == SEARCH_ID
+    assert clock.sleeps == [1500.0]
+
+
 def test_an_attempt_that_ends_the_call_draws_no_jitter() -> None:
     replies = iter(
         [
