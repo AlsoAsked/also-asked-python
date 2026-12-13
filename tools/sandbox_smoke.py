@@ -177,16 +177,14 @@ def _check_free_402(client: AlsoAskedClient, counter: Counter) -> None:
     _expect(counter.count == 1, f"402 case sent {counter.count} requests, expected 1")
 
 
-def _check_terms_and_iterator(client: AlsoAskedClient) -> None:
+def _check_terms_and_iterator(client: AlsoAskedClient, slow_id: str) -> None:
     for term in ("[error]", "[no_results]", "[delay 1]"):
         client.start_search(term)
-    started = client.start_search("[timeout]")
-    # The sandbox finishes [timeout] 120 s after the POST; leave headroom for scheduling.
-    waited = client.wait_for_search(started.id, wait_timeout=150)
-    _expect(waited.is_complete, "[timeout] eventually completes")
     for seen, _summary in enumerate(client.iterate_searches(count=100), start=1):
         if seen >= MAX_PAGES:
             break
+    waited = client.wait_for_search(slow_id, wait_timeout=150)
+    _expect(waited.is_complete, "[timeout] eventually completes")
 
 
 def _threshold_skip(release: bool, credit_balance: int, remaining: int) -> int | None:  # noqa: FBT001
@@ -239,10 +237,13 @@ def main() -> int:
     counter = Counter()
     try:
         with _client(key, http_client=counter.http) as client:
+            # [timeout] finishes 120 s after its POST, so it starts first and is waited for
+            # last, with headroom for scheduling; the other checks run inside those 120 s.
+            slow = client.start_search("[timeout]")
             _check_error_terms(key, client, counter)
             _check_replay(client)
             _check_free_402(client, counter)
-            _check_terms_and_iterator(client)
+            _check_terms_and_iterator(client, slow.id)
     finally:
         counter.close()
     sys.stdout.write("sandbox smoke suite passed\n")
