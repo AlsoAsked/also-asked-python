@@ -16,6 +16,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- A `request_timeout` of zero, below zero or not finite is a `ConfigurationError` when the client is built. The client
+  accepted `0`, which no attempt could finish within.
 - After a lost `POST /search`, a typed error body proves that no search exists only on the status that carries it: 400
   `invalid_body`, 402 `insufficient_credits` and 422. `start_search` and `perform_search` used to raise the typed class
   for `invalid_body` on a 503 or `insufficient_credits` on a 404 too, which invited a resend under a new key while the

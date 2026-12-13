@@ -80,6 +80,8 @@ def test_make_config_and_argument_validation() -> None:
         {"environment": "live"},
         {"base_url": "https://example.com", "environment": "live"},
         {"request_timeout": -1},
+        {"request_timeout": 0},
+        {"request_timeout": float("nan")},
         {"request_timeout": float("inf")},
         {"max_retries": -1},
         {"max_retry_wait": -1},

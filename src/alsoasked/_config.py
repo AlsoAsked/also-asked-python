@@ -222,9 +222,11 @@ def make_config(  # noqa: C901 - one check per option
     """
     validate_api_key(api_key)
     if request_timeout is not None and (
-        not _is_number(request_timeout) or not math.isfinite(request_timeout) or request_timeout < 0
+        not _is_number(request_timeout)
+        or not math.isfinite(request_timeout)
+        or request_timeout <= 0
     ):
-        msg = "request_timeout must be a finite number of seconds, at least zero."
+        msg = "request_timeout must be a finite number of seconds, greater than zero."
         raise ConfigurationError(msg)
     if not _is_integer(max_retries) or max_retries < 0:
         msg = "max_retries must be a non-negative integer."

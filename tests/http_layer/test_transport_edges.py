@@ -771,8 +771,8 @@ def test_sync_retry_state_is_per_call() -> None:
     assert isinstance(outcome[0], alsoasked.NotFoundError), outcome
 
 
-def test_explicit_zero_request_timeout_is_not_the_default() -> None:
-    """An explicit 0 stays an immediate bound; only None selects the 30 s default."""
+def test_a_small_request_timeout_is_not_the_default() -> None:
+    """A set value is used as is; only None selects the 30 s default."""
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
@@ -812,7 +812,7 @@ def test_explicit_zero_request_timeout_is_not_the_default() -> None:
 
     assert observed(None) == 30.0
     assert observed(45.0) == 45.0
-    assert observed(0.0) == pytest.approx(0.001)
+    assert observed(0.001) == 0.001
 
 
 def test_sync_header_timeout_closes_the_response() -> None:
