@@ -419,6 +419,9 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
         raise DecodeError(msg)
     body_object = cast("JsonObject", body)
     is_v1 = "event_id" not in body_object
+    if not is_v1 and not isinstance(body_object["event_id"], str):
+        msg = "event_id isn't a JSON string"
+        raise DecodeError(msg)
     if is_v1:
         body_object = normalise_v1(body_object)
     try:

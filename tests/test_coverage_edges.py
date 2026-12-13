@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import json
 import pickle
 from typing import Any, cast
 
@@ -104,6 +105,28 @@ def test_decode_webhook_rejects_bad_bodies() -> None:
     for raw in (b"", b"not json", b"[]", b'{"event_id":"e"}'):
         with pytest.raises(DecodeError):
             decode_webhook(raw)
+
+
+def test_decode_webhook_rejects_an_event_id_that_is_not_a_string() -> None:
+    body = json.loads(SAMPLE_WEBHOOK_BODY)
+    for event_id in (12345, None, ["e"]):
+        with pytest.raises(DecodeError):
+            decode_webhook(json.dumps({**body, "event_id": event_id}).encode())
+
+
+def test_a_signature_joined_with_another_by_a_comma_uses_its_first_element(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(webhooks, "_now", lambda: float(NOW))
+    signed = _signed(SAMPLE_WEBHOOK_BODY, NOW)
+    joined = {**signed, "x-alsoasked-signature": signed["x-alsoasked-signature"] + ", " + "0" * 96}
+    assert webhooks.verify_webhook(SAMPLE_WEBHOOK_BODY, joined, KEY).event_id
+    wrong_first = {
+        **signed,
+        "x-alsoasked-signature": "0" * 96 + ", " + signed["x-alsoasked-signature"],
+    }
+    with pytest.raises(WebhookVerificationError):
+        webhooks.verify_webhook(SAMPLE_WEBHOOK_BODY, wrong_first, KEY)
 
 
 def _signed(body: bytes, timestamp: int, key: str = KEY) -> dict[str, str]:

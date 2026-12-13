@@ -40,6 +40,10 @@ def _normalise_headers(headers: Mapping[object, object]) -> dict[str, object]:
     return normalised
 
 
+def _first_element(text: str) -> str:
+    return text.partition(",")[0].strip(" \t")
+
+
 def _header(headers: Mapping[str, object], name: str) -> str | None:
     lower = name.lower()
     for key, value in headers.items():
@@ -47,15 +51,15 @@ def _header(headers: Mapping[str, object], name: str) -> str | None:
             continue
         raw = value
         if isinstance(raw, bytes):
-            return raw.decode("latin-1").strip(" \t")
+            return _first_element(raw.decode("latin-1"))
         if isinstance(raw, str):
-            return raw.strip(" \t")
+            return _first_element(raw)
         values = cast("Sequence[object]", raw)
         first = values[0] if values else None
         if isinstance(first, bytes):
-            return first.decode("latin-1").strip(" \t")
+            return _first_element(first.decode("latin-1"))
         if isinstance(first, str):
-            return first.strip(" \t")
+            return _first_element(first)
         return None
     return None
 
@@ -88,7 +92,8 @@ def verify_webhook(
             ``request.get_data()``, Starlette ``await request.body()``). A parsed or re-encoded
             body fails with the reason ``signature_mismatch``.
         headers: The request headers. Names are matched case-insensitively, and a list-valued
-            header uses its first value.
+            header uses its first value, as does a single value that joins several with a comma
+            (``sig, other`` is ``sig``).
         signing_key: The webhook signing key, usually from ``ALSOASKED_WEBHOOK_SIGNING_KEY``. It
             never appears in a message.
 

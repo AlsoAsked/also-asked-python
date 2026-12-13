@@ -16,6 +16,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- A webhook body whose `event_id` is not a JSON string is now a `WebhookMalformedBodyError`, not an event without an
+  event ID. A signature or timestamp header that joins several values with a comma, as Fetch's `Headers` does for a
+  repeated header, uses its first element, as a list-valued header already did.
 - The `GET` that confirms a `delete_search` after a retried `404 not_found` is now retried like any other `GET`, with
   its own `max_retries` budget, instead of being sent once. A `5xx` or a lost connection on it no longer turns a
   deleted search into a `NotFoundError`.
