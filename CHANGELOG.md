@@ -16,6 +16,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- A call whose `wait_timeout` or `deadline` has passed by the time the next attempt would start, because a 429 sleep
+  returned late, now raises that 429's `RateLimitError` instead of an `APITimeoutError`.
 - A webhook body whose `event_id` is not a JSON string is now a `WebhookMalformedBodyError`, not an event without an
   event ID. A signature or timestamp header that joins several values with a comma, as Fetch's `Headers` does for a
   repeated header, uses its first element, as a list-valued header already did.

@@ -1,0 +1,82 @@
+"""Edges of the retry loop: a late 429 sleep, jitter draws, and a zero wait timeout."""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+import httpx2
+import pytest
+from conformance_support.inprocess import VirtualClock
+
+import alsoasked
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+KEY = "aa-sandbox-" + "0" * 32
+BASE = "http://127.0.0.1:9/v1.1"
+JSON = {"Content-Type": "application/json"}
+RATE_LIMITED = json.dumps({"status": "rate_limit_exceeded", "message": "slow down"}).encode()
+
+
+def _seam(
+    client: alsoasked.AlsoAskedClient | alsoasked.AsyncAlsoAskedClient,
+    draws: list[float],
+    overrun: float = 0.0,
+) -> VirtualClock:
+    clock = VirtualClock(1_796_126_400.0, sleep_overrun=overrun)
+    transport = client._transport  # pyright: ignore[reportPrivateUsage]
+    transport.clock.now, transport.clock.monotonic = clock.now, clock.monotonic
+    transport.clock.sleep = clock.sleep
+    remaining = iter(draws)
+    transport.random = lambda: next(remaining, draws[-1])
+    transport._async_sleep_seam = lambda seconds: _async_sleep(clock, seconds)  # pyright: ignore[reportPrivateUsage]
+    return clock
+
+
+async def _async_sleep(clock: VirtualClock, seconds: float) -> None:
+    clock.sleep(seconds)
+
+
+def _sync(
+    handler: Callable[[httpx2.Request], httpx2.Response], max_retries: int = 2
+) -> alsoasked.AlsoAskedClient:
+    http = httpx2.Client(transport=httpx2.MockTransport(handler))
+    return alsoasked.AlsoAskedClient(KEY, base_url=BASE, http_client=http, max_retries=max_retries)
+
+
+def _async(handler: Callable[[httpx2.Request], httpx2.Response]) -> alsoasked.AsyncAlsoAskedClient:
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    return alsoasked.AsyncAlsoAskedClient(KEY, base_url=BASE, http_client=http)
+
+
+def _rate_limited(request: httpx2.Request) -> httpx2.Response:
+    return httpx2.Response(
+        429, content=RATE_LIMITED, headers={**JSON, "Retry-After": "10", "Request-Id": "req_1"}
+    )
+
+
+def test_a_429_sleep_returning_late_past_the_wait_timeout_raises_the_rate_limit_error() -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.method)
+        return _rate_limited(request)
+
+    client = _sync(handler)
+    clock = _seam(client, [0.5], overrun=0.005)
+    with pytest.raises(alsoasked.RateLimitError) as caught:
+        _ = client.perform_search("beans", wait_timeout=10.502)
+    assert caught.value.attempts == 1
+    assert sent == ["POST"]
+    assert clock.sleeps == [10.505]
+
+
+@pytest.mark.anyio
+async def test_the_async_late_429_sleep_raises_the_rate_limit_error_too() -> None:
+    client = _async(_rate_limited)
+    _ = _seam(client, [0.5], overrun=0.005)
+    with pytest.raises(alsoasked.RateLimitError) as caught:
+        _ = await client.perform_search("beans", wait_timeout=10.502)
+    assert caught.value.attempts == 1

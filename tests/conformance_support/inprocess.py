@@ -25,10 +25,14 @@ class Cancelled(BaseException):
 class VirtualClock:
     """A virtual wall clock, monotonic clock and sleep function for one scenario."""
 
-    def __init__(self, start: float, server_offset: float = 0.0) -> None:
+    def __init__(
+        self, start: float, server_offset: float = 0.0, sleep_overrun: float = 0.0
+    ) -> None:
         self.wall = start
         self.mono = 0.0
         self.server_offset = server_offset
+        self.sleep_overrun = sleep_overrun
+        self.bound_ends: list[float] = []
         self.sleeps: list[float] = []
         self.cancel_at: float | None = None
         self._lock = threading.Lock()
@@ -39,9 +43,20 @@ class VirtualClock:
     def monotonic(self) -> float:
         return self.mono
 
+    def watch_bounds(self, calls: list[dict[str, Any]]) -> None:
+        """Note where the wait and deadline bounds of the calls about to start end."""
+        for call in calls:
+            for name in ("waitTimeout", "deadline"):
+                value = call.get("args", {}).get(name)
+                if isinstance(value, dict) and "seconds" in value:
+                    self.bound_ends.append(self.mono + float(value["seconds"]))
+
     def sleep(self, seconds: float) -> None:
         seconds = max(0.0, seconds)
         with self._lock:
+            ends_at_bound = any(abs(self.mono + seconds - end) < 1e-9 for end in self.bound_ends)
+            if seconds > 0.0 and not ends_at_bound:
+                seconds += self.sleep_overrun
             self.sleeps.append(seconds)
             if self.cancel_at is not None and self.mono < self.cancel_at <= self.mono + seconds:
                 elapsed = self.cancel_at - self.mono

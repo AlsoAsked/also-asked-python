@@ -193,7 +193,11 @@ def run_scenario(
     scenario = load_scenario(scenario_id, case)
     clock_spec = scenario.get("clock", {})
     start = parse_time(clock_spec.get("start", "2026-12-01T12:00:00Z"))
-    clock = VirtualClock(start, float(clock_spec.get("serverOffset", 0)))
+    clock = VirtualClock(
+        start,
+        float(clock_spec.get("serverOffset", 0)),
+        float(clock_spec.get("sleepOverrun", 0)),
+    )
     transport: httpx2.BaseTransport | None = None
     http_client: httpx2.Client | None = None
     session_id: str | None = None
@@ -249,6 +253,7 @@ def run_scenario(
         while cancel_index < len(cancel_events) and cancel_events[cancel_index]["at"] <= clock.mono:
             cancel_index += 1
         calls = step.get("parallel", [step])
+        clock.watch_bounds(calls)
         results: dict[str, Any] = {}
         cancelled_call = next(
             (event for event in cancel_events if event["cancel"] in {call["id"] for call in calls}),
@@ -387,7 +392,11 @@ def run_async_scenario(
         scenario = load_scenario(scenario_id, case)
         clock_spec = scenario.get("clock", {})
         start = parse_time(clock_spec.get("start", "2026-12-01T12:00:00Z"))
-        clock = VirtualClock(start, float(clock_spec.get("serverOffset", 0)))
+        clock = VirtualClock(
+            start,
+            float(clock_spec.get("serverOffset", 0)),
+            float(clock_spec.get("sleepOverrun", 0)),
+        )
         transport: httpx2.AsyncBaseTransport | httpx2.BaseTransport | None = None
         http_client: httpx2.AsyncClient | None = None
         session_id: str | None = None
@@ -449,6 +458,7 @@ def run_async_scenario(
             if "cancel" in step:
                 continue
             calls = step.get("parallel", [step])
+            clock.watch_bounds(calls)
             cancelled = next(
                 (
                     event

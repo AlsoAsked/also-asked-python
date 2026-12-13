@@ -123,14 +123,16 @@ class Engine:
             TypeError: If a driver returns anything other than ``Sent``.
         """
         call = self.call
+        last: ResponseLike | None = None
         while True:
-            self._raise_if_bounded()
+            self._raise_if_bounded(last)
             call.attempt_number += 1
             sent = yield self._send_effect()
             if not isinstance(sent, Sent):
                 msg = "the driver must return Sent"
                 raise TypeError(msg)
             response = sent.response
+            last = response
             call.last_attempt_at = sent.sent_at
             if response is not None:
                 call.record(response)
@@ -316,10 +318,11 @@ class Engine:
             return self._meta(response, key), self._retry_after(response)
         return self.call.last_response_meta, self.call.last_response_retry_after
 
-    def _raise_if_bounded(self) -> None:
+    def _raise_if_bounded(self, last: ResponseLike | None = None) -> None:
         for bound in (self.call.deadline, self.call.wait_deadline):
             if bound is not None and bound.expired():
-                self._raise_deadline_expired(None)
+                rate_limited = last is not None and last.status == HTTPStatus.TOO_MANY_REQUESTS
+                self._raise_deadline_expired(last if rate_limited else None)
 
     def _raise_deadline_expired(self, response: ResponseLike | None) -> NoReturn:
         call = self.call
