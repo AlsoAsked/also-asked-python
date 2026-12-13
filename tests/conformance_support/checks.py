@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
+import json
+import pickle
 import re
+import traceback
 from typing import Any
 
 import alsoasked
 from conformance_support.clients import KeySeam
 from conformance_support.inprocess import Cancelled
+from conformance_support.matchers import (
+    message_not_contains_failure,
+    secret_failure,
+    string_forms_failure,
+)
 from conformance_support.normalise import camel, match, missing, normalise_error, normalise_value
-from conformance_support.scenarios import api_key, fill_placeholder
+from conformance_support.scenarios import CONFORMANCE, fill_placeholder, scenario_secrets
+
+_SCHEMA = json.loads(
+    (CONFORMANCE / "scenarios" / "schema" / "scenario.schema.json").read_text(encoding="utf-8")
+)
+ERROR_KEYS = frozenset(_SCHEMA["$defs"]["errorExpectation"]["properties"])
+OUTCOME_KEYS = frozenset(_SCHEMA["$defs"]["outcome"]["properties"])
 
 
 def repeated_sentences(message: str) -> list[str]:
@@ -47,82 +61,105 @@ def key_failures(client: Any) -> list[str]:
     return seam.failures() if isinstance(seam, KeySeam) else []
 
 
+def string_forms(value: object) -> list[str]:
+    """Return every string form of a value or an error that a secret must stay out of."""
+    forms = [str(value), repr(value)]
+    if isinstance(value, BaseException):
+        forms.append("".join(traceback.format_exception(value)))
+    try:
+        forms.append(repr(pickle.loads(pickle.dumps(value))))  # noqa: S301
+    except Exception:
+        pass
+    return forms
+
+
+def error_failures(
+    prefix: str, actual: object, want: dict[str, Any], scenario: dict[str, Any]
+) -> list[str]:
+    """Compare an error with an error expectation; each failure opens with the key it failed."""
+    if not isinstance(actual, BaseException):
+        return [f"{prefix}: expected error {want['class']}, got {type(actual).__name__}"]
+    failures = [
+        f"{prefix}: unknown expectation key {key!r}" for key in want if key not in ERROR_KEYS
+    ]
+    error = normalise_error(actual)
+    if error.get("class") != want["class"]:
+        failures.append(f"{prefix}: error {error.get('class')} != {want['class']}")
+    for key, value in want.items():
+        if key == "bodyExcerptLength":
+            length = len(error.get("bodyExcerpt") or "")
+            if length != value:
+                failures.append(f"{prefix}: bodyExcerptLength {length} != {value}")
+        elif key == "argument":
+            expected_value = fill_placeholder(value, scenario)
+            if error.get("argument") != expected_value:
+                failures.append(
+                    f"{prefix}: argument {error.get('argument')!r} != {expected_value!r}"
+                )
+        elif key == "fields":
+            for name, field in value.items():
+                if not match(error.get(camel(name)), field):
+                    failures.append(f"{prefix}: fields.{name} mismatch")
+        elif key == "present":
+            failures.extend(
+                f"{prefix}: present {name} is missing"
+                for name in value
+                if error.get(camel(name)) is None
+            )
+        elif key == "absent":
+            failures.extend(
+                f"{prefix}: absent {name} is set"
+                for name in value
+                if error.get(camel(name)) is not None
+            )
+        elif key not in {"class", "messageContains", "messageNotContains", "secretsAbsent"}:
+            mapped = camel(key)
+            if not match(error.get(mapped), value):
+                failures.append(f"{prefix}: {mapped} {error.get(mapped)!r} != {value!r}")
+    message = str(error.get("message", ""))
+    failures.extend(
+        f"{prefix}: message lacks {text!r}"
+        for text in (fill_placeholder(item, scenario) for item in want.get("messageContains", []))
+        if text not in message
+    )
+    forbidden = [fill_placeholder(item, scenario) for item in want.get("messageNotContains", [])]
+    problem = message_not_contains_failure(forbidden, message)
+    if problem:
+        failures.append(f"{prefix}: message {problem.removeprefix('the message ')}")
+    failures.extend(f"{prefix}: {problem}" for problem in repeated_sentences(message))
+    if want.get("secretsAbsent"):
+        problem = secret_failure(scenario_secrets(scenario), string_forms(actual))
+        if problem:
+            failures.append(f"{prefix}: secretsAbsent: {problem}")
+    return failures
+
+
 def check_outcome(
     step_id: str, actual: Any, expected: dict[str, Any], scenario: dict[str, Any]
 ) -> list[str]:
-    failures: list[str] = []
+    failures = [
+        f"{step_id}: unknown expectation key {key!r}" for key in expected if key not in OUTCOME_KEYS
+    ]
     if "error" in expected:
-        want = expected["error"]
-        if not isinstance(actual, BaseException):
-            return [f"{step_id}: expected error {want['class']}, got {type(actual).__name__}"]
-        actual_error = normalise_error(actual)
-        if actual_error.get("class") != want["class"]:
-            failures.append(f"{step_id}: error {actual_error.get('class')} != {want['class']}")
-        for key, value in want.items():
-            if key == "bodyExcerptLength":
-                if len(actual_error.get("bodyExcerpt") or "") != value:
-                    failures.append(f"{step_id}: bodyExcerpt length != {value}")
-                continue
-            if key in {
-                "class",
-                "messageContains",
-                "messageNotContains",
-                "present",
-                "absent",
-                "fields",
-                "secretsAbsent",
-            }:
-                continue
-            if key == "argument":
-                expected_value = fill_placeholder(value, scenario)
-                if actual_error.get("argument") != expected_value:
-                    failures.append(
-                        f"{step_id}: argument {actual_error.get('argument')!r} "
-                        f"!= {expected_value!r}"
-                    )
-                continue
-            mapped = camel(key)
-            if not match(actual_error.get(mapped), value):
-                failures.append(f"{step_id}: {mapped} {actual_error.get(mapped)!r} != {value!r}")
-        for present in want.get("present", []):
-            if actual_error.get(camel(present)) is None:
-                failures.append(f"{step_id}: {present} missing")
-        for absent in want.get("absent", []):
-            if actual_error.get(camel(absent)) is not None:
-                failures.append(f"{step_id}: {absent} present")
-        message = str(actual_error.get("message", ""))
-        for text in want.get("messageContains", []):
-            text = fill_placeholder(text, scenario)
-            if text not in message:
-                failures.append(f"{step_id}: message lacks {text!r}")
-        for text in want.get("messageNotContains", []):
-            if fill_placeholder(text, scenario) in message:
-                failures.append(f"{step_id}: message contains {text!r}")
-        failures.extend(f"{step_id}: {problem}" for problem in repeated_sentences(message))
-        if want.get("secretsAbsent"):
-            secret = api_key(scenario)
-            forms = [str(actual), repr(actual)]
-            try:
-                forms.append(__import__("traceback").format_exception(actual))
-            except Exception as exc:
-                failures.append(f"{step_id}: secret forms failed: {exc}")
-            try:
-                forms.append(repr(__import__("pickle").loads(__import__("pickle").dumps(actual))))
-            except Exception:
-                # Pickle support is asserted by a dedicated test; the scenario only requires
-                # that any successful serialisation omits the key.
-                pass
-            if any(secret in str(form) for form in forms):
-                failures.append(f"{step_id}: API key appears in error forms")
-        for key, value in want.get("fields", {}).items():
-            if not match(actual_error.get(camel(key)), value):
-                failures.append(f"{step_id}: field {key} mismatch")
-        return failures
+        return failures + error_failures(step_id, actual, expected["error"], scenario)
     value = normalise_value(actual)
     if "cancelled" in expected:
         if not isinstance(actual, Cancelled):
             failures.append(f"{step_id}: expected cancellation, got {type(actual).__name__}")
         return failures
+    if expected.get("secretsAbsent"):
+        problem = secret_failure(scenario_secrets(scenario), string_forms(actual))
+        if problem:
+            failures.append(f"{step_id}: secretsAbsent: {problem}")
+    if "stringFormsOmit" in expected:
+        omitted = [
+            str(value[name])
+            for name in expected["stringFormsOmit"]
+            if isinstance(value, dict) and value.get(name) is not None
+        ]
+        problem = string_forms_failure(omitted, string_forms(actual))
+        if problem:
+            failures.append(f"{step_id}: stringFormsOmit: {problem}")
     if "meta" in expected:
         if not isinstance(
             actual,

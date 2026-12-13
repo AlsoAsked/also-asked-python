@@ -61,6 +61,11 @@ def expected_results() -> list[tuple[str, dict[str, Any], dict[str, Any] | None,
     return expected
 
 
+def run_vectors() -> dict[str, Any]:
+    """Run every file of ``webhooks/vectors/``, as the manifest lists them, and key the results."""
+    return {f"webhook-vector/{name}": runner.run_vector(name) for name in scenarios.vector_names()}
+
+
 def run_pass(mode: str, client: str) -> dict[str, Any]:
     """Run every applicable scenario for one transport mode and client kind."""
     results: dict[str, Any] = {}
@@ -129,6 +134,8 @@ def main(argv: list[str] | None = None) -> int:
         document = json.loads(args.output.read_text(encoding="utf-8"))
     for client in clients:
         merge(document, run_pass(args.mode, client))
+    if args.mode == "in-process":
+        merge(document, run_vectors())
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     failed = [

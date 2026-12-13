@@ -77,9 +77,8 @@ def load_vector(name: str) -> dict[str, Any]:
     )
 
 
-def verify_vector(vector: dict[str, Any]) -> Any:
-    body = base64.b64decode(vector["body"]["base64"])
-    headers = {name: value for name, value in vector["headers"]}
+def vector_signing_key(vector: dict[str, Any]) -> str:
+    """Return a vector's signing key, resolving the synthetic key IDs."""
     key = vector["signingKey"]
     if isinstance(key, dict):
         key = key["key"]
@@ -87,6 +86,36 @@ def verify_vector(vector: dict[str, Any]) -> Any:
             key = synthetic_key(1)
         elif key == "synthetic-2":
             key = synthetic_key(2)
+    return cast("str", key)
+
+
+def vector_names() -> list[str]:
+    """Return the name of every webhook vector in the corpus, whatever the scenarios name."""
+    return sorted(path.stem for path in (CONFORMANCE / "webhooks/vectors").glob("*.json"))
+
+
+def scenario_secrets(scenario: dict[str, Any]) -> list[str]:
+    """Return the API key and the signing key of every webhook vector the scenario's steps use."""
+    secrets = [api_key(scenario)]
+    stack = list(scenario.get("steps", []))
+    while stack:
+        step = stack.pop()
+        stack.extend(step.get("parallel", []))
+        name = step.get("args", {}).get("vector")
+        if isinstance(name, str):
+            secrets.append(vector_signing_key(load_vector(name)))
+    return [secret for secret in secrets if secret.strip()]
+
+
+def verify_vector(vector: dict[str, Any]) -> Any:
+    body = base64.b64decode(vector["body"]["base64"])
+    grouped: dict[str, list[str]] = {}
+    for name, value in vector["headers"]:
+        grouped.setdefault(name, []).append(value)
+    headers: dict[str, Any] = {
+        name: values[0] if len(values) == 1 else values for name, values in grouped.items()
+    }
+    key = vector_signing_key(vector)
     # The vector's `now` is the scenario clock's fixed instant.
     import alsoasked._webhooks as webhooks
 

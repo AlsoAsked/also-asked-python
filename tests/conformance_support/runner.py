@@ -19,19 +19,21 @@ import alsoasked
 from conformance_support.checks import (
     check_outcome,
     distinct_key_failures,
+    error_failures,
     key_failures,
     real_time_failures,
+    string_forms,
 )
-from conformance_support.clients import build_client
+from conformance_support.clients import build_client, make_http
 from conformance_support.inprocess import Cancelled, InProcessTransport, VirtualClock
-from conformance_support.normalise import camel_to_snake, missing, normalise_error
+from conformance_support.matchers import secret_failure
+from conformance_support.normalise import camel_to_snake, missing, normalise_error, normalise_value
 from conformance_support.scenarios import (
-    api_key,
-    fill_placeholder,
     load_scenario,
     load_vector,
     parse_time,
     result,
+    scenario_secrets,
     synthetic_key,
     verify_vector,
 )
@@ -154,47 +156,28 @@ def _run_construct(
     Construction never needs a socket: the socket pass runs the steps of a scenario that also
     checks construction, while this check always runs in process.
     """
-    failures: list[str] = []
     try:
         client, _ = build_client(scenario, clock, transport)
     except BaseException as error:
         if "error" not in expected:
             return [f"unexpected construction error {error}"]
-        actual = normalise_error(error)
-        want = expected["error"]
-        if actual.get("class") != want["class"]:
-            failures.append(f"construct class {actual.get('class')} != {want['class']}")
-        message = str(actual.get("message", ""))
-        for text in want.get("messageContains", []):
-            if fill_placeholder(text, scenario) not in message:
-                failures.append(f"construct message lacks {text!r}")
-        if want.get("secretsAbsent"):
-            secret = api_key(scenario)
-            forms = [str(error), repr(error)]
-            try:
-                forms.append(__import__("traceback").format_exception(error))
-            except Exception as exc:
-                failures.append(f"construct secret forms failed: {exc}")
-            try:
-                forms.append(repr(__import__("pickle").loads(__import__("pickle").dumps(error))))
-            except Exception as exc:
-                failures.append(f"pickle form failed: {exc}")
-            if secret and any(secret in str(form) for form in forms):
-                failures.append("API key appears in construction error")
-        return failures
+        return error_failures("c1", error, expected["error"], scenario)
     if "error" in expected:
-        return ["construction succeeded"]
+        return [f"c1: expected error {expected['error']['class']}, construction succeeded"]
     value = {
         "environment": None if client.environment is None else str(client.environment),
         "baseUrl": client._base_url,
         "defaults": client._defaults(),
     }
-    failures = missing(value, expected["value"], "construct")
+    failures = missing(value, expected["value"], "c1")
     if expected.get("secretsAbsent"):
-        secret = api_key(scenario)
-        forms = [repr(client), repr(client._transport)]
-        if secret and any(secret in form for form in forms):
-            failures.append("API key appears in client")
+        problem = secret_failure(scenario_secrets(scenario), string_forms(client))
+        if problem:
+            failures.append(f"c1: secretsAbsent: {problem}")
+        transport_forms = [repr(client._transport)]
+        problem = secret_failure(scenario_secrets(scenario), transport_forms)
+        if problem:
+            failures.append(f"c1: secretsAbsent: {problem}")
     client.close()
     return failures
 
@@ -229,7 +212,7 @@ def run_scenario(
                 if isinstance(options.get("baseUrl"), str):
                     options["baseUrl"] = options["baseUrl"].replace(placeholder, value)
         transport = httpx2.HTTPTransport()
-        http_client = httpx2.Client(transport=transport)
+        http_client = cast("httpx2.Client", make_http(scenario, transport, async_client=False))
     expected = scenario["expect"]
     pass_name = "socket" if socket_pass else "in-process"
     if "construct" in expected and not scenario.get("steps"):
@@ -422,7 +405,9 @@ def run_async_scenario(
                     if isinstance(options.get("baseUrl"), str):
                         options["baseUrl"] = options["baseUrl"].replace(placeholder, value)
             transport = httpx2.AsyncHTTPTransport()
-            http_client = httpx2.AsyncClient(transport=transport)
+            http_client = cast(
+                "httpx2.AsyncClient", make_http(scenario, transport, async_client=True)
+            )
         expected = scenario["expect"]
         if "construct" in expected and not scenario.get("steps"):
             # Construction is shared with the sync client.
@@ -516,3 +501,33 @@ def run_async_scenario(
         return _result_with_trace(failures, "in-process", inprocess, started_at, elapsed, steps)
 
     return asyncio.run(run())
+
+
+def run_vector(name: str) -> dict[str, Any]:
+    """Run one webhook vector through ``verify_webhook`` and return its result entry.
+
+    Python has only the raw-bytes form, so a vector that needs the body cap of the stream and
+    request forms, or that names another language, has nothing to run here.
+    """
+    vector = load_vector(name)
+    expect = vector["expect"]
+    if "python" not in vector.get("onlyFor", ["python"]):
+        return _vector_not_applicable("the vector is for other languages")
+    if "raw" not in vector.get("forms", ["raw"]) and "event" not in expect:
+        return _vector_not_applicable("the vector needs the stream or request form's body cap")
+    try:
+        actual: Any = verify_vector(vector)
+    except Exception as error:
+        actual = error
+    if "error" in expect:
+        scenario = {"steps": [{"id": "v", "args": {"vector": name}}]}
+        failures = error_failures(name, actual, expect["error"], scenario)
+    elif isinstance(actual, BaseException):
+        failures = [f"{name}: unexpected {type(actual).__name__}: {actual}"]
+    else:
+        failures = missing(normalise_value(actual), expect["event"], name)
+    return result(failures, "in-process")
+
+
+def _vector_not_applicable(reason: str) -> dict[str, Any]:
+    return {"status": "not-applicable", "reason": reason, "pass": ["in-process"]}

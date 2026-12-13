@@ -253,7 +253,10 @@ def match(actual: Any, expected: Any) -> bool:
     if isinstance(expected, dict):
         if not isinstance(actual, dict):
             return False
-        return all(key in actual and match(actual[key], value) for key, value in expected.items())
+        return all(
+            match(actual.get(key), value) if key in actual else value == "$absent"
+            for key, value in expected.items()
+        )
     if isinstance(expected, list):
         return (
             isinstance(actual, list)
@@ -280,7 +283,8 @@ def missing(actual: Any, expected: Any, path: str = "value") -> list[str]:
     if isinstance(expected, dict) and isinstance(actual, dict):
         for key, value in expected.items():
             if key not in actual:
-                out.append(f"{path}.{key} missing")
+                if value != "$absent":
+                    out.append(f"{path}.{key} missing")
             else:
                 out.extend(missing(actual[key], value, f"{path}.{key}"))
     elif isinstance(expected, list) and isinstance(actual, list):

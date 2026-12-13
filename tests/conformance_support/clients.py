@@ -7,6 +7,7 @@ import uuid
 from typing import Any, cast
 
 import httpx2
+from typing_extensions import override
 
 import alsoasked
 from alsoasked import AlsoAskedClient
@@ -61,6 +62,49 @@ class KeySeam:
         return []
 
 
+class MarkerTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
+    """The stack's transport wrapped so each request it sends carries ``X-Injected-Client: 1``."""
+
+    def __init__(self, inner: httpx2.BaseTransport | httpx2.AsyncBaseTransport) -> None:
+        self.inner = inner
+
+    @override
+    def handle_request(self, request: httpx2.Request) -> httpx2.Response:
+        request.headers["X-Injected-Client"] = "1"
+        return cast("httpx2.BaseTransport", self.inner).handle_request(request)
+
+    @override
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        request.headers["X-Injected-Client"] = "1"
+        return await cast("httpx2.AsyncBaseTransport", self.inner).handle_async_request(request)
+
+
+def make_http(
+    scenario: dict[str, Any],
+    transport: httpx2.BaseTransport | httpx2.AsyncBaseTransport | None,
+    *,
+    async_client: bool,
+) -> httpx2.Client | httpx2.AsyncClient:
+    """Build the HTTP client the scenario's ``httpClient`` option names, on the given transport.
+
+    ``sdk``, ``default`` and ``readme-form`` are httpx2's plain client, the form the README and the
+    examples show; the others configure it as the option says.
+    """
+    named = scenario.get("client", {}).get("options", {}).get("httpClient", "sdk")
+    kwargs: dict[str, Any] = {}
+    if named == "marker-header":
+        transport = None if transport is None else MarkerTransport(transport)
+    elif named == "default-with-headers":
+        kwargs["headers"] = {"User-Agent": "injected-client/1.0", "Accept": "text/html"}
+    elif named == "default-timeout-2s":
+        kwargs["timeout"] = 2.0
+    if async_client:
+        return httpx2.AsyncClient(
+            transport=cast("httpx2.AsyncBaseTransport | None", transport), **kwargs
+        )
+    return httpx2.Client(transport=cast("httpx2.BaseTransport | None", transport), **kwargs)
+
+
 def build_client(
     scenario: dict[str, Any],
     clock: VirtualClock,
@@ -106,12 +150,7 @@ def build_client(
             scenario, clock, base_path=base_path(base_url or "http://127.0.0.1/v1.1")
         )
     cls = alsoasked.AsyncAlsoAskedClient if async_client else AlsoAskedClient
-    if async_client:
-        http: httpx2.AsyncClient | httpx2.Client = httpx2.AsyncClient(
-            transport=cast("httpx2.AsyncBaseTransport | None", transport)
-        )
-    else:
-        http = httpx2.Client(transport=cast("httpx2.BaseTransport | None", transport))
+    http = make_http(scenario, transport, async_client=async_client)
     construct = client_spec.get("construct")
     # A scenario with a real-time ceiling runs on the SDK's own HTTP client, which holds the total.
     injected = None if own_http else cast("Any", http)
