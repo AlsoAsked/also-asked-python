@@ -76,6 +76,10 @@ Cause = Sent | Slept
 _RETRIED: Final = True
 
 
+def _no_draw() -> float:
+    return 0.0
+
+
 @final
 class Engine:
     """Run one logical request through the retry policy."""
@@ -237,6 +241,15 @@ class Engine:
 
     def _classify(self, response: ResponseLike) -> Done | Retry | Raise:
         call = self.call
+        draw = self.draw
+        retry_spent = (
+            call.retry_number >= call.max_retries
+            and response.status != HTTPStatus.CONFLICT
+            and not (call.poll and response.status == HTTPStatus.TOO_MANY_REQUESTS)
+        )
+        if retry_spent:
+            # The attempt ends the call, so it draws no jitter; its delay is never slept.
+            draw = _no_draw
         return classify(
             response.status,
             typed_status=self._typed_status(response),
@@ -246,7 +259,7 @@ class Engine:
             retry_number=call.retry_number + 1,
             conflict_attempt=call.conflict_attempt + 1,
             max_retry_wait=call.max_retry_wait,
-            draw=self.draw,
+            draw=draw,
         )
 
     def _retry(self, action: Retry, response: ResponseLike) -> Generator[Effect, Cause, None]:

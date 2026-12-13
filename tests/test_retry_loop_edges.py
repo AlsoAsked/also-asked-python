@@ -18,6 +18,7 @@ KEY = "aa-sandbox-" + "0" * 32
 BASE = "http://127.0.0.1:9/v1.1"
 JSON = {"Content-Type": "application/json"}
 RATE_LIMITED = json.dumps({"status": "rate_limit_exceeded", "message": "slow down"}).encode()
+INTERNAL = json.dumps({"status": "internal_server", "message": "x"}).encode()
 
 
 def _seam(
@@ -80,3 +81,21 @@ async def test_the_async_late_429_sleep_raises_the_rate_limit_error_too() -> Non
     with pytest.raises(alsoasked.RateLimitError) as caught:
         _ = await client.perform_search("beans", wait_timeout=10.502)
     assert caught.value.attempts == 1
+
+
+def test_an_attempt_that_ends_the_call_draws_no_jitter() -> None:
+    replies = iter(
+        [
+            httpx2.Response(429, content=RATE_LIMITED, headers={**JSON, "Retry-After": "1"}),
+            httpx2.Response(429, content=RATE_LIMITED, headers={**JSON, "Retry-After": "2"}),
+            httpx2.Response(500, content=INTERNAL, headers=JSON),
+            httpx2.Response(500, content=INTERNAL, headers=JSON),
+        ]
+    )
+    client = _sync(lambda _request: next(replies), max_retries=1)
+    clock = _seam(client, [0.0, 0.0, 0.5])
+    with pytest.raises(alsoasked.RateLimitError):
+        _ = client.get_account()
+    with pytest.raises(alsoasked.ServerError):
+        _ = client.get_account()
+    assert clock.sleeps == [1.0, 0.5]

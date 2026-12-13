@@ -16,6 +16,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- An attempt that ends the call, such as the last 429 or 5xx once `max_retries` is spent, no longer draws a jitter
+  value it never sleeps. The next sleep of a later call now gets that draw.
 - A call whose `wait_timeout` or `deadline` has passed by the time the next attempt would start, because a 429 sleep
   returned late, now raises that 429's `RateLimitError` instead of an `APITimeoutError`.
 - A webhook body whose `event_id` is not a JSON string is now a `WebhookMalformedBodyError`, not an event without an
