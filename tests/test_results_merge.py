@@ -64,10 +64,13 @@ def test_exactly_the_deadline_scenarios_skip_the_async_lane() -> None:
         if scenarios.is_deadline_scenario(scenario_id, case["name"] if case else None)
     }
     assert flagged == {
+        "faults/deadline-after-answered-attempt#429-sleep",
+        "faults/deadline-after-answered-attempt#typed-500-backoff",
         "lifecycle/deadline-ends-429-sleep-after-ambiguous",
         "lifecycle/deadline-ends-429-sleep-before-ambiguous",
         "lifecycle/deadline-option-error-carries-key#poll-sleep",
         "lifecycle/deadline-option-error-carries-key#rate-limit-sleep",
         "lifecycle/deadline-option-error-carries-key#synchronous-post",
+        "lifecycle/typed-500-deadline-cut",
         "requests/deadline-below-request-timeout",
     }
