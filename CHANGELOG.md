@@ -6,11 +6,6 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ## [Unreleased]
 
-### Fixed
-
-- `start_search` no longer stops a retry at 20 minutes: its 429 and 409 retries are bounded by `max_retry_wait`, the 409
-  budget and `max_retries`, never by the default `wait_timeout`.
-
 ### Changed
 
 - The `wait_timeout` example keeps the search `wait_for_search` returns: with `wait_timeout=0` it reads the search
@@ -26,6 +21,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- `start_search` no longer stops a retry at 20 minutes: its 429 and 409 retries are bounded by `max_retry_wait`, the 409
+  budget and `max_retries`, never by the default `wait_timeout`.
 - A v1 webhook body of a successful search keeps every query, as the API sends them: a query with results has the
   status `success`, and one without has the status `""` and no results, because v1 can't tell `error` from
   `no_results`. Such a search used to arrive as `success` with no queries when any term failed or had no results.
