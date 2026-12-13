@@ -289,7 +289,7 @@ class ResponseErrors:
         body: dict[str, object] | None,
         retry_after: float | None,
     ) -> str:
-        """Return what follows a message: the base-URL hint or the wait the client advises.
+        """Return what follows a message: the wait the client advises for a 429.
 
         Args:
             cls: The error class chosen for the response.
@@ -301,8 +301,6 @@ class ResponseErrors:
         Returns:
             The sentence to append, with its leading space, or an empty string.
         """
-        if cls is UnknownEndpointError:
-            return " Check that the base URL includes the API version, for example https://alsoaskedapi.com/v1.1."
         if cls is not RateLimitError or (
             typed_message is None and self.states_wait(response, body, retry_after)
         ):
