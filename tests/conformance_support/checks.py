@@ -12,8 +12,12 @@ import alsoasked
 from conformance_support.clients import KeySeam
 from conformance_support.inprocess import Cancelled
 from conformance_support.matchers import (
+    has_cause_failure,
     message_not_contains_failure,
+    search_inputs_omit_failure,
     secret_failure,
+    serialised_drops_failure,
+    serialised_keeps_failure,
     string_forms_failure,
 )
 from conformance_support.normalise import camel, match, missing, normalise_error, normalise_value
@@ -73,6 +77,17 @@ def string_forms(value: object) -> list[str]:
     return forms
 
 
+def serialised_form(error: BaseException) -> dict[str, Any]:
+    """Return the error's ``pickle`` round trip by concept name, without null fields.
+
+    ``cause`` is the restored error's ``__cause__`` (the ``errorField.cause`` row).
+    """
+    restored = pickle.loads(pickle.dumps(error))  # noqa: S301 - the runner's own error
+    fields = normalise_error(restored)
+    fields["cause"] = restored.__cause__
+    return {name: value for name, value in fields.items() if value is not None}
+
+
 def error_failures(
     prefix: str, actual: object, want: dict[str, Any], scenario: dict[str, Any]
 ) -> list[str]:
@@ -90,6 +105,10 @@ def error_failures(
             length = len(error.get("bodyExcerpt") or "")
             if length != value:
                 failures.append(f"{prefix}: bodyExcerptLength {length} != {value}")
+        elif key == "argument" and isinstance(value, dict):
+            argument = error.get("argument")
+            if not isinstance(argument, str) or re.search(value["pattern"], argument) is None:
+                failures.append(f"{prefix}: argument {argument!r} !~ {value['pattern']!r}")
         elif key == "argument":
             expected_value = fill_placeholder(value, scenario)
             if error.get("argument") != expected_value:
@@ -112,6 +131,21 @@ def error_failures(
                 for name in value
                 if error.get(camel(name)) is not None
             )
+        elif key == "hasCause":
+            problem = has_cause_failure(actual.__cause__) if value else None
+            if problem:
+                failures.append(f"{prefix}: hasCause: {problem}")
+        elif key in {"serialisedKeeps", "serialisedDrops"}:
+            check = (
+                serialised_keeps_failure if key == "serialisedKeeps" else serialised_drops_failure
+            )
+            problem = check(serialised_form(actual), value)
+            if problem:
+                failures.append(f"{prefix}: {key}: {problem}")
+        elif key == "searchInputsOmit":
+            problem = search_inputs_omit_failure(error.get("searchInputs") or {}, value)
+            if problem:
+                failures.append(f"{prefix}: searchInputsOmit: {problem}")
         elif key not in {"class", "messageContains", "messageNotContains", "secretsAbsent"}:
             mapped = camel(key)
             if not match(error.get(mapped), value):

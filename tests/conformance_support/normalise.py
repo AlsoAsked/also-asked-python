@@ -156,10 +156,12 @@ def camel_to_snake(name: str) -> str:
 
 
 def rfc3339(value: dt.datetime) -> str:
+    """Return a time in UTC with ``Z``, truncated to milliseconds, without trailing zeros."""
     moment = value.astimezone(dt.UTC)
     text = moment.strftime("%Y-%m-%dT%H:%M:%S")
-    if moment.microsecond:
-        text += f".{moment.microsecond:06d}".rstrip("0")
+    millis = moment.microsecond // 1000
+    if millis:
+        text += f".{millis:03d}".rstrip("0")
     return text + "Z"
 
 

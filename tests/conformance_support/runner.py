@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import threading
 import time
 from typing import TYPE_CHECKING, Any, cast
@@ -64,7 +65,7 @@ def _resolve_arg(value: Any, steps: dict[str, Any]) -> Any:
         if "$frozenset" in value:
             return frozenset(value["$frozenset"])
         if "seconds" in value:
-            return value["seconds"]
+            return _resolve_arg(value["seconds"], steps)
         return {key: _resolve_arg(item, steps) for key, item in value.items()}
     if isinstance(value, list):
         return [_resolve_arg(item, steps) for item in value]
@@ -94,9 +95,9 @@ async def _call_async(client: Any, call: str, args: dict[str, Any], steps: dict[
         return [item async for item in client.iterate_searches(**args)]
     if call == "helper.newIdempotencyKey":
         return client.new_idempotency_key()
-    if call == "helper.verifyWebhook":
-        return verify_vector(load_vector(args["vector"]))
-    if call == "helper.signWebhookForTesting":
+    if call == "method.close":
+        return await client.close()
+    if call in {"helper.verifyWebhook", "helper.signWebhookForTesting", "helper.sampleWebhookBody"}:
         return _call(client, call, args, steps)
     msg = f"unknown call {call}"
     raise AssertionError(msg)
@@ -125,6 +126,10 @@ def _call(client: Any, call: str, args: dict[str, Any], steps: dict[str, Any]) -
         return list(client.iterate_searches(**args))
     if call == "helper.newIdempotencyKey":
         return client.new_idempotency_key()
+    if call == "method.close":
+        return client.close()
+    if call == "helper.sampleWebhookBody":
+        return {"sha256": hashlib.sha256(alsoasked.testing.SAMPLE_WEBHOOK_BODY).hexdigest()}
     if call == "helper.verifyWebhook":
         vector = load_vector(args["vector"])
         return verify_vector(vector)
@@ -295,7 +300,7 @@ def run_scenario(
         bounds = expected["elapsed"]
         if not bounds.get("min", 0) <= elapsed <= bounds.get("max", float("inf")):
             failures.append(f"elapsed {elapsed} outside {bounds}")
-    if inprocess is not None and not cancel_events:
+    if inprocess is not None:
         if inprocess.remaining:
             failures.append(f"unconsumed exchanges: {inprocess.remaining}")
         for exchange in inprocess.exchanges:
@@ -305,9 +310,7 @@ def run_scenario(
         assert server is not None
         verdict = server.verdict(session_id)
         failures.extend(verdict.get("failures", []))
-        if verdict.get("unconsumed") and not (
-            cancel_events and all(event["at"] <= 0 for event in cancel_events)
-        ):
+        if verdict.get("unconsumed"):
             failures.append(f"unconsumed {verdict['unconsumed']}")
         unchecked = [
             item
@@ -483,7 +486,7 @@ def run_async_scenario(
             bounds = expected["elapsed"]
             if not bounds.get("min", 0) <= elapsed <= bounds.get("max", float("inf")):
                 failures.append(f"elapsed {elapsed} outside {bounds}")
-        if inprocess is not None and not cancel_events:
+        if inprocess is not None:
             if inprocess.remaining:
                 failures.append(f"unconsumed exchanges: {inprocess.remaining}")
             for exchange in inprocess.exchanges:
@@ -493,9 +496,7 @@ def run_async_scenario(
             assert server is not None
             verdict = server.verdict(session_id)
             failures.extend(verdict.get("failures", []))
-            if verdict.get("unconsumed") and not (
-                cancel_events and all(event["at"] <= 0 for event in cancel_events)
-            ):
+            if verdict.get("unconsumed"):
                 failures.append(f"unconsumed {verdict['unconsumed']}")
             unchecked = [
                 item

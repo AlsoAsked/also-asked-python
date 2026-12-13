@@ -352,9 +352,9 @@ jobs:
       - name: Docs check
         run: mise run docs:check
 
+  # A manual run has the sandbox secret too, so the job always runs and `ci-passed` never reads a skip as a failure.
   smoke:
     name: sandbox smoke
-    if: ${{ github.event_name == 'push' }}
     environment: sandbox
     # BEGIN template: runner
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
@@ -514,5 +514,6 @@ jobs:
       - lowest-direct
       - package
       - examples
+      - smoke
       - api-break
       - audit

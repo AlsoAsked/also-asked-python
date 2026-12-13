@@ -13,8 +13,9 @@ from typing import Any
 def merge(into: dict[str, Any], new: dict[str, Any]) -> None:
     """Merge one pass or client lane into a results document.
 
-    The pass names combine. A scenario whose runs end differently is a failure: no lane's pass
-    is hidden behind another lane's skip, and no skip is hidden behind another lane's pass.
+    The pass names combine, and so do the passes a runtime condition left out (``notApplicable``).
+    A scenario whose runs end differently is a failure: no lane's pass is hidden behind another
+    lane's skip, and no skip is hidden behind another lane's pass.
     """
     target = into.setdefault("results", {})
     for key, result in new.items():
@@ -33,6 +34,9 @@ def merge(into: dict[str, Any], new: dict[str, Any]) -> None:
             existing["status"] = "failed"
             existing["reason"] = reason
         existing["pass"] = sorted(set(existing.get("pass", [])) | set(result.get("pass", [])))
+        left_out = {**existing.get("notApplicable", {}), **result.get("notApplicable", {})}
+        if left_out:
+            existing["notApplicable"] = left_out
 
 
 def main(argv: list[str]) -> int:

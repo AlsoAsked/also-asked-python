@@ -68,6 +68,35 @@ def run_vectors() -> dict[str, Any]:
     }
 
 
+def unmet_conditions(mode: str, entry: dict[str, Any], case: dict[str, Any] | None) -> list[str]:
+    """Return the scenario's and the case's ``requires`` that don't hold for this pass.
+
+    A condition can leave out only the passes the manifest's ``conditions`` give it, today the
+    socket pass alone, so the in-process pass always runs (CONTRACT.md, "Runners").
+    """
+    conditions = {item["requires"]: item for item in scenarios.MANIFEST.get("conditions", [])}
+    required = [item.get("requires") for item in (entry, case or {})]
+    return [
+        requirement
+        for requirement in required
+        if requirement is not None
+        and mode in conditions.get(requirement, {}).get("passes", [])
+        and not scenarios.runtime_requirement(requirement)
+    ]
+
+
+def left_out(unmet: list[str], *, wire_only: bool) -> dict[str, Any]:
+    """Return the result of a socket pass this runtime can't run.
+
+    A wire-only scenario needs only that pass, so the whole result is not-applicable; any other
+    keeps the in-process pass it ran and names the socket pass in ``notApplicable``.
+    """
+    reason = "; ".join(f"doesn't hold on this runtime: {item}" for item in unmet)
+    if wire_only:
+        return {"status": "not-applicable", "reason": reason, "pass": []}
+    return {"status": "passed", "pass": [], "notApplicable": {"socket": reason}}
+
+
 def run_pass(mode: str, client: str) -> dict[str, Any]:
     """Run every applicable scenario for one transport mode and client kind."""
     results: dict[str, Any] = {}
@@ -85,13 +114,9 @@ def run_pass(mode: str, client: str) -> dict[str, Any]:
                 scenario_id, case["name"] if case else None
             ):
                 continue
-            requirement = case.get("requires") if case else None
-            if requirement is not None and not scenarios.runtime_requirement(requirement):
-                results[key] = {
-                    "status": "not-applicable",
-                    "reason": f"{requirement} is not available on this runtime",
-                    "pass": [],
-                }
+            unmet = unmet_conditions(mode, entry, case)
+            if unmet:
+                results[key] = left_out(unmet, wire_only="wire-only" in tags)
                 continue
             if client == "async":
                 outcome = runner.run_async_scenario(

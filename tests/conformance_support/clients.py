@@ -15,6 +15,16 @@ from conformance_support.inprocess import InProcessTransport, VirtualClock
 from conformance_support.scenarios import api_key
 
 
+def duration_seconds(value: dict[str, Any]) -> float:
+    """Return a scenario duration's seconds, converting a ``$number`` tag with Python's floats."""
+    seconds = value["seconds"]
+    if isinstance(seconds, dict):
+        return {"NaN": float("nan"), "Infinity": float("inf"), "-Infinity": float("-inf")}[
+            seconds["$number"]
+        ]
+    return cast("float", seconds)
+
+
 def base_path(base_url: str) -> str:
     from urllib.parse import urlsplit
 
@@ -132,18 +142,20 @@ def build_client(
         base_url = "http://127.0.0.1/s/inprocess"
     for name in ("requestTimeout", "maxRetryWait"):
         if name in options:
-            options[name] = options[name]["seconds"]
+            options[name] = duration_seconds(options[name])
     options.pop("httpClient", None)
-    if "userAgentSuffix" in options:
-        options["user_agent_suffix"] = options.pop("userAgentSuffix")
-    kwargs = {
-        "environment": options.pop("environment", None),
-        "base_url": base_url,
-        "request_timeout": options.pop("requestTimeout", None),
-        "max_retries": options.pop("maxRetries", 2),
-        "max_retry_wait": options.pop("maxRetryWait", 60.0),
-        "user_agent_suffix": options.pop("user_agent_suffix", None),
+    # Only the options the scenario states reach the constructor, so a scenario that leaves
+    # one out tests the constructor's own default (CONTRACT.md, "Runners").
+    names = {
+        "environment": "environment",
+        "requestTimeout": "request_timeout",
+        "maxRetries": "max_retries",
+        "maxRetryWait": "max_retry_wait",
+        "userAgentSuffix": "user_agent_suffix",
     }
+    kwargs: dict[str, Any] = {names[name]: value for name, value in options.items()}
+    if base_url is not None:
+        kwargs["base_url"] = base_url
     seam = client_spec.get("seams", {})
     if transport is None:
         transport = InProcessTransport(
@@ -170,7 +182,11 @@ def build_client(
             env_kwargs = {k: v for k, v in kwargs.items() if k != "base_url"}
             if explicit_base:
                 env_kwargs["base_url"] = base_url
-            client = cls.from_env(http_client=injected, **env_kwargs)
+            client = (
+                cls.from_env(**env_kwargs)
+                if injected is None
+                else cls.from_env(http_client=injected, **env_kwargs)
+            )
         finally:
             for name, value in previous.items():
                 if value is None:
@@ -178,7 +194,9 @@ def build_client(
                 else:
                     os.environ[name] = value
     else:
-        client = cls(key, http_client=injected, **kwargs)
+        client = (
+            cls(key, **kwargs) if injected is None else cls(key, http_client=injected, **kwargs)
+        )
     client._transport.clock = cast("Any", clock)
     client._transport.random = sequence(scenario.get("random", [0]))
     if isinstance(transport, InProcessTransport):
@@ -201,5 +219,5 @@ def build_client(
     keys = scenario.get("keys")
     client._transport.key_factory = KeySeam(keys)
     if "bodyInactivityLimit" in seam:
-        client._transport.body_inactivity_limit = seam["bodyInactivityLimit"]["seconds"]
+        client._transport.body_inactivity_limit = duration_seconds(seam["bodyInactivityLimit"])
     return client, transport if isinstance(transport, InProcessTransport) else None

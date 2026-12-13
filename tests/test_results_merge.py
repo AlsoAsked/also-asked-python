@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from conformance_support import scenarios
-from conformance_support.run_results import expected_results
+from conformance_support.run_results import expected_results, left_out, unmet_conditions
 from merge_results import merge
 
 Document = dict[str, dict[str, dict[str, object]]]
@@ -44,6 +44,45 @@ def test_merge_keeps_the_failing_lanes_reason() -> None:
     assert document["results"]["a"]["reason"] == "boom"
 
 
+def test_merge_keeps_the_socket_pass_a_runtime_condition_left_out() -> None:
+    document: Document = {"results": {"a": result("passed", "in-process")}}
+    socket: dict[str, object] = {
+        "status": "passed",
+        "pass": [],
+        "notApplicable": {"socket": "no brotli"},
+    }
+    merge(document, {"a": socket})
+    assert document["results"]["a"] == {
+        "status": "passed",
+        "pass": ["in-process"],
+        "notApplicable": {"socket": "no brotli"},
+    }
+
+
+def test_a_runtime_condition_leaves_out_only_the_socket_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    condition = "brotli is importable"
+
+    def never(_requirement: str) -> bool:
+        return False
+
+    monkeypatch.setattr(scenarios, "runtime_requirement", never)
+    entry = {"id": "x", "requires": condition}
+    assert unmet_conditions("in-process", entry, None) == []
+    assert unmet_conditions("socket", entry, None) == [condition]
+    assert unmet_conditions("socket", {"id": "x"}, {"name": "c", "requires": condition}) == [
+        condition
+    ]
+    assert unmet_conditions("socket", {"id": "x", "requires": "unknown"}, None) == []
+    whole = left_out([condition], wire_only=True)
+    assert whole["status"] == "not-applicable"
+    assert whole["pass"] == []
+    part = left_out([condition], wire_only=False)
+    assert part["status"] == "passed"
+    assert part["notApplicable"] == {"socket": f"doesn't hold on this runtime: {condition}"}
+
+
 def test_the_deadline_lane_is_found_by_a_step_argument() -> None:
     steps: list[object] = [
         {"id": "s1", "call": "op.getAccount", "args": {"deadline": {"seconds": 5}}}
@@ -66,11 +105,20 @@ def test_exactly_the_deadline_scenarios_skip_the_async_lane() -> None:
     assert flagged == {
         "faults/deadline-after-answered-attempt#429-sleep",
         "faults/deadline-after-answered-attempt#typed-500-backoff",
+        "faults/deadline-on-delete-search#429-sleep",
+        "faults/deadline-on-delete-search#typed-500-backoff",
+        "faults/deadline-on-iterate-searches-page",
         "lifecycle/deadline-ends-429-sleep-after-ambiguous",
         "lifecycle/deadline-ends-429-sleep-before-ambiguous",
         "lifecycle/deadline-option-error-carries-key#poll-sleep",
         "lifecycle/deadline-option-error-carries-key#rate-limit-sleep",
         "lifecycle/deadline-option-error-carries-key#synchronous-post",
+        "lifecycle/start-search-deadline#429-sleep",
+        "lifecycle/start-search-deadline#lost-then-429",
+        "lifecycle/start-search-deadline#lost-then-typed-500",
+        "lifecycle/start-search-deadline#typed-500",
         "lifecycle/typed-500-deadline-cut",
+        "lifecycle/wait-for-search-deadline#poll-gap",
+        "lifecycle/wait-for-search-deadline#poll-retry-sleep",
         "requests/deadline-below-request-timeout",
     }

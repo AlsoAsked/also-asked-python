@@ -48,7 +48,7 @@ class VirtualClock:
         for call in calls:
             for name in ("waitTimeout", "deadline"):
                 value = call.get("args", {}).get(name)
-                if isinstance(value, dict) and "seconds" in value:
+                if isinstance(value, dict) and isinstance(value.get("seconds"), (int, float)):
                     self.bound_ends.append(self.mono + float(value["seconds"]))
 
     def sleep(self, seconds: float) -> None:
@@ -199,9 +199,12 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
             problems.append(f"method {request.method} != {expected['method']}")
         if path != expected["path"]:
             problems.append(f"path {path} != {expected['path']}")
-        query = dict(request.url.params)
-        if query != (expected.get("query") or {}):
-            problems.append(f"query {query} != {expected.get('query')}")
+        # Every expanded request has a query; an absent one means no query string at all.
+        expected_query = expected.get("query") or {}
+        pairs = request.url.params.multi_items()
+        query = dict(pairs)
+        if len(pairs) != len(query) or query != expected_query:
+            problems.append(f"query {pairs} != {expected_query}")
         body = request.content
         expected_body = expected.get("body")
         if expected_body is not None:
@@ -217,6 +220,10 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         required = expected.get("headers", {}).get("required", {})
         for name, value in required.items():
             actual = headers.get(name.lower())
+            sent = len(request.headers.get_list(name))
+            if sent > 1:
+                problems.append(f"required header {name} was sent {sent} times")
+                continue
             if name == "X-Api-Key":
                 value = api_key(self.scenario)
             if name == "Idempotency-Key" and isinstance(value, str) and value.startswith("$"):
@@ -304,6 +311,14 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
             body_bytes = (CONFORMANCE / "scenarios" / encoding["file"]).read_bytes()
             headers_list.append(("Content-Encoding", encoding["contentEncoding"]))
         status = int(reply.get("status", 200))
+        gap = float(reply.get("bodyGap", 0))
+        if gap:
+            return httpx2.Response(
+                status,
+                headers=headers_list,
+                stream=GapStream(body_bytes, gap, self.clock, request),
+                request=request,
+            )
         # A real stack hands the SDK a streaming body, so its own decoder runs on the raw bytes.
         return httpx2.Response(
             status, headers=headers_list, stream=httpx2.ByteStream(body_bytes), request=request
@@ -325,6 +340,44 @@ class CutStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
     async def __aiter__(self) -> AsyncIterator[bytes]:
         yield self._part
         raise httpx2.ReadError("scripted truncated body")
+
+
+class GapStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+    """A body that sends its first half, pauses ``gap`` virtual seconds, then sends the rest.
+
+    The pause runs on the virtual clock, so a cancel during it ends the read. A pause longer than
+    the read timeout the SDK set on the request stops at that timeout, as a socket read would.
+    """
+
+    def __init__(
+        self, body: bytes, gap: float, clock: VirtualClock, request: httpx2.Request
+    ) -> None:
+        self._body = body
+        self._gap = gap
+        self._clock = clock
+        self._request = request
+
+    def _pause(self) -> None:
+        timeouts = self._request.extensions.get("timeout", {})
+        limit = timeouts.get("read") if isinstance(timeouts, dict) else None
+        if limit is not None and float(limit) < self._gap:
+            self._clock.sleep(float(limit))
+            raise httpx2.ReadTimeout("scripted body gap", request=self._request)
+        self._clock.sleep(self._gap)
+
+    @override
+    def __iter__(self) -> Iterator[bytes]:
+        half = len(self._body) // 2
+        yield self._body[:half]
+        self._pause()
+        yield self._body[half:]
+
+    @override
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        half = len(self._body) // 2
+        yield self._body[:half]
+        self._pause()
+        yield self._body[half:]
 
 
 def http_date(epoch: float) -> str:
