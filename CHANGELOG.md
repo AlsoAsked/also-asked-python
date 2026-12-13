@@ -16,6 +16,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- An `X-RateLimit-Limit`, `X-RateLimit-Remaining` or `X-AlsoAsked-Credits` header above 9007199254740991 (2^53 - 1), or
+  an `X-RateLimit-Reset` above 253402300799 (9999-12-31T23:59:59Z), now counts as missing like any other unusable
+  value: `rate_limit` or `credits` is `None` instead of an out-of-range number. A negative `X-AlsoAsked-Credits` is
+  missing too.
 - An error for a call whose last attempt got no response now carries the `ray_id`, `credits`, `rate_limit` and
   `retry_after` of the request's last response, as the contract says, instead of `None`: an `APITimeoutError` or
   `APIConnectionError` after a `500` or a `429`, a `SearchOutcomeUnknownError` after a `500` then a lost response, and

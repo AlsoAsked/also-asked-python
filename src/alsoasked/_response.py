@@ -48,6 +48,11 @@ class Response:
         return None
 
 
+# 2^53 - 1 and 9999-12-31T23:59:59Z: the largest values every language holds exactly or formats.
+_MAX_COUNT = 9007199254740991
+_MAX_RESET = 253402300799
+
+
 def _header_datetime(value: str | None) -> dt.datetime | None:
     if value is None:
         return None
@@ -61,22 +66,23 @@ def _header_datetime(value: str | None) -> dt.datetime | None:
     return parsed
 
 
-def _integer(text: str | None, *, signed: bool = False) -> int | None:
+def _integer(text: str | None, *, maximum: int) -> int | None:
     """Parse an ASCII integer header.
 
     Args:
         text: The header value, if any.
-        signed: Whether a leading minus sign is allowed.
+        maximum: The largest usable value.
 
     Returns:
-        The integer, or ``None`` when the header is absent or unusable.
+        The integer, or ``None`` when the header is absent, malformed or beyond ``maximum``.
     """
-    if text is None or not re.fullmatch(r"-?[0-9]+" if signed else r"[0-9]+", text):
+    if text is None or not re.fullmatch(r"[0-9]+", text):
         return None
     try:
-        return int(text)
+        value = int(text)
     except ValueError:
         return None
+    return value if value <= maximum else None
 
 
 def _seconds(digits: str) -> float | None:
@@ -143,18 +149,14 @@ def response_meta(
     request_id = response.header("X-Request-Id")
     ray_id = response.header("CF-Ray")
     credits_text = response.header("X-AlsoAsked-Credits")
-    credit_balance = _integer(credits_text, signed=True)
-    limit = _integer(response.header("X-RateLimit-Limit"))
-    remaining = _integer(response.header("X-RateLimit-Remaining"))
-    reset = _integer(response.header("X-RateLimit-Reset"))
+    credit_balance = _integer(credits_text, maximum=_MAX_COUNT)
+    limit = _integer(response.header("X-RateLimit-Limit"), maximum=_MAX_COUNT)
+    remaining = _integer(response.header("X-RateLimit-Remaining"), maximum=_MAX_COUNT)
+    reset = _integer(response.header("X-RateLimit-Reset"), maximum=_MAX_RESET)
     rate_limit: RateLimit | None = None
     if limit is not None and remaining is not None and reset is not None:
-        try:
-            reset_at = dt.datetime.fromtimestamp(reset, tz=dt.UTC)
-        except (OverflowError, OSError, ValueError):
-            reset_at = None
-        if reset_at is not None:
-            rate_limit = RateLimit(limit=limit, remaining=remaining, reset_at=reset_at)
+        reset_at = dt.datetime.fromtimestamp(reset, tz=dt.UTC)
+        rate_limit = RateLimit(limit=limit, remaining=remaining, reset_at=reset_at)
     return ResponseMeta(
         request_id=request_id,
         ray_id=ray_id,

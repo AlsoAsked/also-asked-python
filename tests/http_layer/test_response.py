@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
+from typing import TYPE_CHECKING
 
 from transport_support import response
 
-from alsoasked._response import _header_datetime, parse_retry_after
+from alsoasked._response import _header_datetime, parse_retry_after, response_meta
+
+if TYPE_CHECKING:
+    from alsoasked._models import ResponseMeta
 
 
 def test_response_header_helpers() -> None:
@@ -53,3 +57,30 @@ def test_header_datetime_naive_and_malformed_retry_date() -> None:
         )
         is None
     )
+
+
+def _meta(**headers: str) -> ResponseMeta:
+    return response_meta(response(headers=headers))
+
+
+def test_a_count_header_beyond_two_to_the_53_minus_1_counts_as_missing() -> None:
+    rate = {
+        "X-RateLimit-Limit": "10",
+        "X-RateLimit-Remaining": "5",
+        "X-RateLimit-Reset": "1796126400",
+    }
+    assert _meta(**rate).rate_limit is not None
+    assert _meta(**{**rate, "X-RateLimit-Limit": "9007199254740991"}).rate_limit is not None
+    for name in ("X-RateLimit-Limit", "X-RateLimit-Remaining"):
+        assert _meta(**{**rate, name: "9007199254740992"}).rate_limit is None
+    assert _meta(**{"X-AlsoAsked-Credits": "9007199254740991"}).credits == 9007199254740991
+    assert _meta(**{"X-AlsoAsked-Credits": "9007199254740992"}).credits is None
+    assert _meta(**{"X-AlsoAsked-Credits": "-5"}).credits is None
+
+
+def test_a_reset_beyond_the_last_formattable_date_makes_the_rate_limit_missing() -> None:
+    rate = {"X-RateLimit-Limit": "10", "X-RateLimit-Remaining": "5"}
+    last = _meta(**rate, **{"X-RateLimit-Reset": "253402300799"}).rate_limit
+    assert last is not None
+    assert last.reset_at == dt.datetime(9999, 12, 31, 23, 59, 59, tzinfo=dt.UTC)
+    assert _meta(**rate, **{"X-RateLimit-Reset": "253402300800"}).rate_limit is None
