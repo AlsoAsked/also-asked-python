@@ -44,29 +44,56 @@ def _first_element(text: str) -> str:
     return text.partition(",")[0].strip(" \t")
 
 
+def _header_text(value: object) -> str | None:
+    """Return a header's first value, trimmed; one that is empty after trimming is missing.
+
+    Args:
+        value: The header's value: text, bytes, or a list of either.
+
+    Returns:
+        The first value, or ``None`` when there is none or it is empty.
+    """
+    raw = value
+    if not isinstance(raw, bytes | str):
+        values = cast("Sequence[object]", raw)
+        raw = values[0] if values else None
+    if isinstance(raw, bytes):
+        raw = raw.decode("latin-1")
+    if not isinstance(raw, str):
+        return None
+    return _first_element(raw) or None
+
+
 def _header(headers: Mapping[str, object], name: str) -> str | None:
     lower = name.lower()
     for key, value in headers.items():
-        if key.lower() != lower:
-            continue
-        raw = value
-        if isinstance(raw, bytes):
-            return _first_element(raw.decode("latin-1"))
-        if isinstance(raw, str):
-            return _first_element(raw)
-        values = cast("Sequence[object]", raw)
-        first = values[0] if values else None
-        if isinstance(first, bytes):
-            return _first_element(first.decode("latin-1"))
-        if isinstance(first, str):
-            return _first_element(first)
-        return None
+        if key.lower() == lower:
+            return _header_text(value)
     return None
 
 
+def _is_printable_ascii(character: str) -> bool:
+    """Return whether a character is printable ASCII other than the space.
+
+    Args:
+        character: One character.
+
+    Returns:
+        True for ``!`` to ``~``.
+    """
+    return "!" <= character <= "~"
+
+
 def _verify_signing_key(signing_key: str) -> None:
-    if not signing_key or signing_key.strip() != signing_key:
-        msg = "The webhook signing key is empty or has leading or trailing whitespace."
+    if (
+        not signing_key
+        or not _is_printable_ascii(signing_key[0])
+        or not _is_printable_ascii(signing_key[-1])
+    ):
+        msg = (
+            "The webhook signing key is empty, or its first or last character is a space, a "
+            "control character or outside printable ASCII."
+        )
         raise ConfigurationError(msg)
 
 
@@ -82,10 +109,12 @@ def verify_webhook(
     ``WebhookVerificationError`` with 401, ``WebhookMalformedBodyError`` with a 2xx and a log line,
     and ignore an event whose ``environment`` isn't the one your app is set up for.
 
-    The checks run in a fixed order: the headers are present and well-formed, the signature
-    matches, the timestamp is within 300 seconds either way, the body is JSON, and its format is
-    known. A blank signing key, or one with whitespace at either end, raises
-    ``ConfigurationError``. This form has no body cap: you already hold the body.
+    The checks run in a fixed order: both headers are present, the timestamp is well-formed, the
+    signature is well-formed, the signature matches, the timestamp is within 300 seconds either
+    way, the body is JSON (a body that starts with a byte order mark isn't), and its format is
+    known. A signing key that is empty, or whose first or last character is a space, a control
+    character or outside printable ASCII, raises ``ConfigurationError``. This form has no body
+    cap: you already hold the body.
 
     Args:
         raw_body: The request body exactly as received, as bytes (Django ``request.body``, Flask
@@ -93,7 +122,8 @@ def verify_webhook(
             body fails with the reason ``signature_mismatch``.
         headers: The request headers. Names are matched case-insensitively, and a list-valued
             header uses its first value, as does a single value that joins several with a comma
-            (``sig, other`` is ``sig``).
+            (``sig, other`` is ``sig``). A header that is empty after trimming spaces and tabs
+            counts as missing.
         signing_key: The webhook signing key, usually from ``ALSOASKED_WEBHOOK_SIGNING_KEY``. It
             never appears in a message.
 
@@ -106,7 +136,8 @@ def verify_webhook(
         ...     queue(event.search.id)
 
     Raises:
-        ConfigurationError: If the signing key is empty or has leading or trailing whitespace.
+        ConfigurationError: If the signing key is empty, or its first or last character is a
+            space, a control character or outside printable ASCII.
         TypeError: If ``raw_body`` isn't ``bytes``, for example a parsed object.
         WebhookMalformedBodyError: If the signature is valid but the body isn't a v1 or v1.1 event.
         WebhookVerificationError: If a header is missing or malformed, the signature doesn't match

@@ -8,6 +8,8 @@ import copy
 import dataclasses
 import datetime as dt
 import json
+import re
+from collections import Counter
 from typing import cast
 
 from alsoasked._enums import WebhookFormat
@@ -31,25 +33,47 @@ class DecodeError(Exception):
     """A complete response body that doesn't decode to the model the call needs."""
 
 
+_RFC3339 = re.compile(
+    r"(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})[Tt]"
+    r"(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2})(?:\.(?P<fraction>[0-9]+))?"  # pyright: ignore[reportImplicitStringConcatenation]
+    r"(?:[Zz]|(?P<sign>[+-])(?P<offset_hour>[0-9]{2}):(?P<offset_minute>[0-9]{2}))"
+)
+
+
 def parse_datetime(value: object, *, default: dt.datetime | None = None) -> dt.datetime | None:
-    """Parse an RFC 3339 timestamp, returning ``default`` for a missing or unusable value.
+    """Parse an RFC 3339 date-time with ``Z`` or an offset, in UTC, its fraction truncated.
+
+    A zone-less value, a date alone, another format, a date or time that doesn't exist, or a
+    value that isn't a string is unusable, never read as local time.
 
     Args:
         value: The wire value to parse.
         default: What to return for a missing or unusable value.
 
     Returns:
-        The parsed time, or ``default`` for a missing or unusable value.
+        The parsed time in UTC, or ``default`` for a missing or unusable value.
     """
-    if not isinstance(value, str):
+    match = _RFC3339.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
         return default
+    offset = dt.timedelta(0)
+    if match["sign"] is not None:
+        offset = dt.timedelta(hours=int(match["offset_hour"]), minutes=int(match["offset_minute"]))
+        offset = -offset if match["sign"] == "-" else offset
     try:
-        parsed = dt.datetime.fromisoformat(value)
+        parsed = dt.datetime(
+            int(match["year"]),
+            int(match["month"]),
+            int(match["day"]),
+            int(match["hour"]),
+            int(match["minute"]),
+            int(match["second"]),
+            int((match["fraction"] or "0")[:6].ljust(6, "0")),
+            tzinfo=dt.timezone(offset),
+        )
     except ValueError:
         return default
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt.UTC)
-    return parsed
+    return parsed.astimezone(dt.UTC)
 
 
 def _text(value: object, default: str = "") -> str:
@@ -334,8 +358,30 @@ def _with_positions(results: list[JsonObject], parent: list[int]) -> list[JsonOb
 
 
 def _v1_roots(results: list[JsonObject]) -> list[JsonObject]:
-    nested = {_canonical(item) for result in results for item in _descendants(result)}
-    roots = [result for result in results if _canonical(result) not in nested]
+    """Return a v1 query's root results with positions, its top-level copies removed.
+
+    Removal is a multiset subtraction. The top-level results are taken from the largest subtree
+    down, and among equal sizes from the last listed back. One whose subtree a kept root still
+    owes is a copy: it is removed and pays that debt once. Any other is a root: it is kept and
+    owes each of its strict descendants once. The kept roots stay in v1's order.
+
+    Args:
+        results: The query's top-level results, as v1 sent them.
+
+    Returns:
+        The root results, with v1.1 positions.
+    """
+    canonical = [_canonical(result) for result in results]
+    descendants = [_descendants(result) for result in results]
+    owed: Counter[str] = Counter()
+    kept: set[int] = set()
+    for index in sorted(range(len(results)), key=lambda i: (-len(descendants[i]), -i)):
+        if owed[canonical[index]] > 0:
+            owed[canonical[index]] -= 1
+            continue
+        kept.add(index)
+        owed.update(_canonical(item) for item in descendants[index])
+    roots = [result for index, result in enumerate(results) if index in kept]
     return _with_positions(roots, [])
 
 
@@ -383,16 +429,17 @@ def normalise_v1(body: JsonObject) -> JsonObject:
         roots = _v1_roots(
             _checked_results(query_object.get("results"), f"queries[{index}].results")
         )
+        # v1 has no query status: a query with results succeeded. One without can be error or
+        # no_results, which v1 can't tell apart, so its status is null.
         normalised.append(
             {**query_object, "status": "success" if roots else None, "results": roots}
         )
-    whole_success = (
-        body.get("status") == "success"
-        and bool(normalised)
-        and all(query["status"] == "success" for query in normalised)
-    )
     out = copy.deepcopy(body)
-    out["queries"] = normalised if whole_success else (None if queries is None else [])
+    if queries is None:
+        out["queries"] = None
+    else:
+        # The API lists v1 queries for a successful search only.
+        out["queries"] = normalised if body.get("status") == "success" else []
     return out
 
 

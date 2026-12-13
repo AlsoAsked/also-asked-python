@@ -42,12 +42,38 @@ KEY = "0" * 96
 NOW = 1796126400
 
 
-def test_parse_datetime_defaults_and_naive() -> None:
+def test_parse_datetime_reads_only_rfc_3339_with_a_zone() -> None:
+    fallback = dt.datetime(2020, 1, 1, tzinfo=dt.UTC)
     assert parse_datetime(None) is None
-    assert parse_datetime("not a date", default=dt.datetime(2020, 1, 1, tzinfo=dt.UTC)) == (
-        dt.datetime(2020, 1, 1, tzinfo=dt.UTC)
-    )
-    assert parse_datetime("2026-12-01T12:00:00") == dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.UTC)
+    assert parse_datetime("not a date", default=fallback) == fallback
+    noon = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.UTC)
+    for value in (
+        "2026-12-01T12:00:00Z",
+        "2026-12-01t12:00:00z",
+        "2026-12-01T12:00:00+00:00",
+        "2026-12-01T17:30:00+05:30",
+        "2026-12-01T07:00:00-05:00",
+    ):
+        assert parse_datetime(value) == noon, value
+    # A fraction of any length is truncated, never rounded, to microseconds.
+    assert parse_datetime("2026-12-01T12:00:00.9999999999Z") == noon.replace(microsecond=999999)
+    assert parse_datetime("2026-12-01T12:00:00.5Z") == noon.replace(microsecond=500000)
+    for value in (
+        "2026-12-01T12:00:00",
+        "2026-12-01",
+        "2026-12-01 12:00:00Z",
+        "Tue, 01 Dec 2026 12:00:00 GMT",
+        "2026-02-30T12:00:00Z",
+        "2026-12-01T24:00:00Z",
+        "2026-12-01T12:00:00+24:00",
+        "2026-12-01T12:00Z",
+        "\uff12026-12-01T12:00:00Z",
+    ):
+        assert parse_datetime(value, default=fallback) == fallback, value
+    assert parse_datetime(1796126400, default=fallback) == fallback
+    converted = parse_datetime("2026-12-01T17:30:00+05:30")
+    assert converted is not None
+    assert converted.tzinfo is dt.UTC
 
 
 def test_normalise_v1_rejects_bad_shapes() -> None:

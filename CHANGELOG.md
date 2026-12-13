@@ -16,6 +16,17 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- A v1 webhook body of a successful search keeps every query, as the API sends them: a query with results has the
+  status `success`, and one without has the status `""` and no results, because v1 can't tell `error` from
+  `no_results`. Such a search used to arrive as `success` with no queries when any term failed or had no results.
+  Top-level copies of nested results are removed one for one, so a result whose content equals one nested under
+  another result now stays.
+- `verify_webhook` treats a signature or timestamp header that is empty after trimming as missing (`missing_header`),
+  and refuses a signing key whose first or last character is a space, a control character or outside printable ASCII
+  with `ConfigurationError`. A key with a leading byte order mark or a trailing U+001C used to pass.
+- A timestamp decodes only from an RFC 3339 date-time with `Z` or an offset, converted to UTC, its fraction truncated.
+  A value without a zone, a date alone or another format decodes as missing (the Unix epoch, or `None` where the field
+  is optional). It used to be read as UTC.
 - `wait_for_search` with a `wait_timeout` of 0 now sends one `GET` and returns the search if it is complete, or raises
   `SearchWaitTimeoutError` with the last search. It used to raise without asking.
 - An attempt that ends the call, such as the last 429 or 5xx once `max_retries` is spent, no longer draws a jitter
