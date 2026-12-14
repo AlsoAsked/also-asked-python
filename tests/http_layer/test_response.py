@@ -28,6 +28,14 @@ def test_a_request_or_ray_id_with_a_comma_counts_as_missing() -> None:
     assert response(headers={"CF-Ray": "8f01-LHR"}).identifier("CF-Ray") == "8f01-LHR"
 
 
+def test_an_empty_request_or_ray_id_counts_as_missing() -> None:
+    empty = response(headers={"X-Request-Id": "", "CF-Ray": ""})
+    assert empty.identifier("X-Request-Id") is None
+    assert empty.identifier("CF-Ray") is None
+    assert response_meta(empty).request_id is None
+    assert response_meta(empty).ray_id is None
+
+
 def test_replayed_is_true_only_for_true_in_any_case() -> None:
     for value in ("true", "True", "TRUE", " true\t"):
         assert response(headers={"Idempotent-Replayed": value}).replayed is True

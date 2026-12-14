@@ -59,6 +59,18 @@ class Done:
 Action = Retry | Raise | Done
 
 
+def is_server_error(status: int) -> bool:
+    """Return whether a status is in the 5xx server-error range.
+
+    Args:
+        status: The HTTP status.
+
+    Returns:
+        True for statuses 500 through 599.
+    """
+    return HTTPStatus.INTERNAL_SERVER_ERROR <= status < HTTPStatus.INTERNAL_SERVER_ERROR + 100
+
+
 def backoff(retry_number: int, draw: float) -> float:
     """Return the jittered exponential backoff for a retry.
 
@@ -111,7 +123,7 @@ def classify(
         return _conflict_retry(retry_after, conflict_attempt, draw())
     if status == HTTPStatus.TOO_MANY_REQUESTS:
         return _rate_limit_retry(retry_after, retry_number, max_retry_wait, draw, poll=poll)
-    if status >= HTTPStatus.INTERNAL_SERVER_ERROR and status not in {525, 526}:
+    if is_server_error(status) and status not in {525, 526}:
         ambiguous = is_post and typed_status != "internal_server"
         return Retry(backoff(retry_number, draw()), ambiguous=ambiguous)
     return Raise()

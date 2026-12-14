@@ -19,7 +19,9 @@ BASE = "http://127.0.0.1:9/v1.1"
 JSON = {"Content-Type": "application/json"}
 RATE_LIMITED = json.dumps({"status": "rate_limit_exceeded", "message": "slow down"}).encode()
 INTERNAL = json.dumps({"status": "internal_server", "message": "x"}).encode()
+CONFLICT = json.dumps({"status": "idempotency_key_in_progress", "message": "busy"}).encode()
 SEARCH_ID = "9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba"
+HTTP_DATE_RETRY_AFTER = "Tue, 01 Dec 2026 12:00:10 GMT"
 
 
 def _search(status: str) -> bytes:
@@ -297,3 +299,134 @@ def test_poll_decode_failure_keeps_the_posts_key_and_retry_after() -> None:
         _ = client.perform_search(["beans", "peas"], idempotency_key=key)
     assert caught.value.idempotency_key == key
     assert caught.value.retry_after == 7.0
+
+
+def test_a_late_409_sleep_ends_start_search_at_the_conflict_budget() -> None:
+    sent: list[str] = []
+
+    def conflict(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.method)
+        return httpx2.Response(409, content=CONFLICT, headers={**JSON, "Retry-After": "14"})
+
+    client = _sync(conflict)
+    clock = _seam(client, [0.999], overrun=0.005)
+    with pytest.raises(alsoasked.SearchOutcomeUnknownError) as caught:
+        _ = client.start_search("beans")
+    error = caught.value
+    assert sent == ["POST"]
+    assert error.attempts == 1
+    assert error.retry_after == 14.0
+    assert "another request is still using the idempotency key" in str(error)
+    assert "6 minutes" in str(error)
+    assert clock.sleeps == [pytest.approx(15.004)]
+    assert clock.monotonic() == pytest.approx(15.004)
+
+
+def test_a_late_409_sleep_past_the_wait_timeout_keeps_the_conflict_message() -> None:
+    def conflict(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(409, content=CONFLICT, headers={**JSON, "Retry-After": "14"})
+
+    client = _sync(conflict)
+    clock = _seam(client, [0.0], overrun=0.005)
+    with pytest.raises(alsoasked.SearchOutcomeUnknownError) as caught:
+        _ = client.perform_search("beans", wait_timeout=14.002)
+    error = caught.value
+    assert error.attempts == 1
+    assert error.retry_after == 14.0
+    assert "another request is still using the idempotency key" in str(error)
+    assert clock.sleeps == [pytest.approx(14.005)]
+
+
+def _rate_limited_headers() -> dict[str, str]:
+    return {
+        **JSON,
+        "Retry-After": "0",
+        "X-Request-Id": "req_1",
+        "CF-Ray": "ray-1",
+        "X-AlsoAsked-Credits": "9",
+        "X-RateLimit-Limit": "10",
+        "X-RateLimit-Remaining": "9",
+        "X-RateLimit-Reset": "1796126700",
+    }
+
+
+def test_a_deadline_after_a_reset_is_a_timeout_carrying_the_earlier_429_metadata() -> None:
+    sent = 0
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal sent
+        sent += 1
+        if sent == 1:
+            return httpx2.Response(429, content=RATE_LIMITED, headers=_rate_limited_headers())
+        raise httpx2.ConnectError("reset", request=request)
+
+    client = _sync(handler, max_retries=2)
+    clock = _seam(client, [0.0, 0.0], overrun=0.005)
+    with pytest.raises(alsoasked.APITimeoutError) as caught:
+        _ = client.get_account(deadline=1.002)
+    error = caught.value
+    assert sent == 2
+    assert error.attempts == 2
+    assert error.retry_after == 0.0
+    assert (error.request_id, error.ray_id, error.credits) == ("req_1", "ray-1", 9)
+    assert error.rate_limit is not None
+    assert error.rate_limit.limit == 10
+    assert "deadline passed before a response arrived" in str(error)
+    assert clock.sleeps == [pytest.approx(1.005)]
+
+
+def test_a_deadline_ending_a_retry_attempt_after_a_429_is_a_timeout() -> None:
+    sent = 0
+    holder: dict[str, VirtualClock] = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal sent
+        sent += 1
+        if sent == 1:
+            return httpx2.Response(429, content=RATE_LIMITED, headers=_rate_limited_headers())
+        holder["clock"].sleep(1.0)
+        raise httpx2.ConnectTimeout("timed out", request=request)
+
+    client = _sync(handler, max_retries=2)
+    holder["clock"] = _seam(client, [0.0, 0.0])
+    with pytest.raises(alsoasked.APITimeoutError) as caught:
+        _ = client.get_account(deadline=0.5)
+    error = caught.value
+    assert sent == 2
+    assert error.attempts == 2
+    assert error.request_id == "req_1"
+    assert error.ray_id == "ray-1"
+    assert error.credits == 9
+    assert error.retry_after == 0.0
+
+
+def test_a_cut_429_sleep_reports_http_date_retry_after_from_arrival() -> None:
+    def limited(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            429,
+            content=RATE_LIMITED,
+            headers={**JSON, "Retry-After": HTTP_DATE_RETRY_AFTER},
+        )
+
+    client = _sync(limited)
+    clock = _seam(client, [0.0])
+    with pytest.raises(alsoasked.RateLimitError) as caught:
+        _ = client.perform_search("beans", wait_timeout=5)
+    assert caught.value.retry_after == 10.0
+    assert clock.sleeps == [5.0]
+
+
+def test_a_cut_poll_429_sleep_reports_http_date_retry_after_from_arrival() -> None:
+    def limited(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            429,
+            content=RATE_LIMITED,
+            headers={**JSON, "Retry-After": HTTP_DATE_RETRY_AFTER},
+        )
+
+    client = _sync(limited)
+    clock = _seam(client, [0.0])
+    with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught:
+        _ = client.wait_for_search(SEARCH_ID, wait_timeout=5)
+    assert caught.value.retry_after == 10.0
+    assert clock.sleeps == [5.0]

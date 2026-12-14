@@ -229,6 +229,7 @@ def started_search(
             resend_key=key if state.ambiguous else None,
             body=_body_object(wire),
         ) from exc
+    retry_after = parse_retry_after(response, now=response.arrived_at)
     if search.is_deleted:
         if not wait:
             return search, True
@@ -238,10 +239,12 @@ def started_search(
             identity=response_identity(response, "POST", "/search"),
             meta=meta,
             while_waiting=False,
+            retry_after=retry_after,
         )
     state.search_id = search.id
     state.ambiguous = False
     state.last_meta = search.meta
+    state.last_retry_after = retry_after
     state.last_search = search
     state.replayed = search.meta.replayed if search.meta is not None else False
     return search, not wait or search.is_complete
@@ -285,6 +288,7 @@ def polled_search(
         ) from exc
     state.last_search = search
     state.last_meta = meta
+    state.last_retry_after = parse_retry_after(response, now=response.arrived_at)
     if search.is_deleted:
         raise deleted_error(
             search.id,
@@ -292,6 +296,7 @@ def polled_search(
             identity=response_identity(response, "GET", path),
             meta=meta,
             while_waiting=True,
+            retry_after=state.last_retry_after,
         )
     if not search.is_complete:
         return None
@@ -314,6 +319,7 @@ def wait_timed_out(state: SearchState, search_id: str) -> SearchWaitTimeoutError
         last_search=state.last_search,
         identity=state.last_identity,
         meta=state.last_meta,
+        retry_after=state.last_retry_after,
     )
 
 

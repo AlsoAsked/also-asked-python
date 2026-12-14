@@ -21,6 +21,17 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- An empty `X-Request-Id` or `CF-Ray` header now counts as missing like a joined one, so `request_id` and `ray_id`
+  are `None` instead of `""`.
+- A JSON body whose `status` is `true` or `false` is no longer mistaken for Cloudflare's integer status: it keeps the
+  body's own message and the 429 wait sentence. A body `ray_id` that is empty or not a string counts as missing, and
+  a Cloudflare `error_code` that isn't a non-empty string or an integer renders as `unknown`.
+- `SearchDeletedError`, a wait timeout in a poll gap, and every error that parses an HTTP-date `Retry-After` now
+  report the wait from the response's arrival time, and deleted and gap-timeout errors carry the last response's
+  value instead of losing it.
+- A 409 conflict sleep that returns late past the 409 budget or `wait_timeout` now raises
+  `SearchOutcomeUnknownError` with the conflict message and sends no extra attempt. A status code of `600` or above
+  is no longer treated as a retryable 5xx.
 - Every error `perform_search` raises once its search exists (a poll failed after the POST's 2xx, so the error has
   `search_id`) has `retryable` `False`, whatever its class, because calling `perform_search` again makes a new key and
   creates and charges a second search. Its message now says so after the class's own message and before the

@@ -124,12 +124,11 @@ def test_the_body_inactivity_limit_is_the_body_reader_s() -> None:
     assert client.body.inactivity_limit == 3.5
 
 
-def test_replacing_the_transport_clock_reaches_the_error_and_body_helpers() -> None:
+def test_replacing_the_transport_clock_reaches_the_body_helper() -> None:
     client = transport()
     replacement = Clock()
     client.clock = replacement
     assert client.clock is replacement
-    assert client.errors.clock is replacement
     assert client.body.clock is replacement
 
 

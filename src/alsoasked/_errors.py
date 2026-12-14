@@ -889,6 +889,7 @@ class SearchDeletedError(AlsoAskedError):
         ray_id: str | None = None,
         credits: int | None = None,
         rate_limit: RateLimit | None = None,
+        retry_after: float | None = None,
     ) -> None:
         """Create a deleted-search error.
 
@@ -902,6 +903,7 @@ class SearchDeletedError(AlsoAskedError):
             ray_id: The last Cloudflare Ray ID seen.
             credits: The account's credits from the last response's header.
             rate_limit: The rate limit from the last response's headers.
+            retry_after: The last response's ``Retry-After`` in seconds.
         """
         super().__init__(
             message,
@@ -911,6 +913,7 @@ class SearchDeletedError(AlsoAskedError):
             ray_id=ray_id,
             credits=credits,
             rate_limit=rate_limit,
+            retry_after=retry_after,
         )
         self._attempt: _AttemptInfo = _AttemptInfo(
             tuple(request_ids), tuple(ray_ids), 0, idempotency_key

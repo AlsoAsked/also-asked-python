@@ -10,7 +10,6 @@ from alsoasked._call import (
     SearchState,
 )
 from alsoasked._codec import DecodeError, decode_field_errors, decode_response_json
-from alsoasked._config import Clock
 from alsoasked._errors import (
     APIError,
     AuthenticationError,
@@ -29,6 +28,7 @@ from alsoasked._errors import (
 from alsoasked._failures import outcome_unknown_error, unexpected_response_error
 from alsoasked._messages import RequestIdentity, body_excerpt, decode_failure_message
 from alsoasked._models import FieldError, ResponseMeta
+from alsoasked._policy import is_server_error
 from alsoasked._response import Response, parse_retry_after, response_meta
 
 _TYPED_ERRORS: dict[str, type[APIError]] = {
@@ -91,10 +91,7 @@ def classify_response(
         The error class, whether the call may be retried, the ``Allow`` header, the field
         errors and the typed message.
     """
-    retryable = (
-        response.status >= HTTPStatus.INTERNAL_SERVER_ERROR
-        and response.status not in _CLOUDFLARE_TLS
-    )
+    retryable = is_server_error(response.status) and response.status not in _CLOUDFLARE_TLS
     if body_type is None:
         if response.status == HTTPStatus.TOO_MANY_REQUESTS:
             return _Classified(
@@ -134,7 +131,19 @@ def _body_ray_id(body: dict[str, object] | None) -> str | None:
     if body is None:
         return None
     ray_id = body.get("ray_id")
-    return ray_id if isinstance(ray_id, str) else None
+    return ray_id if isinstance(ray_id, str) and ray_id else None
+
+
+def _is_json_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _cloudflare_code(value: object) -> str:
+    if isinstance(value, str) and value:
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return "unknown"
 
 
 def with_body_ray_id(
@@ -162,14 +171,6 @@ def with_body_ray_id(
 @final
 class ResponseErrors:
     """Classify responses and build their errors."""
-
-    def __init__(self, clock: Clock) -> None:
-        """Create the collaborator.
-
-        Args:
-            clock: The clock seam, real time unless a test replaces it.
-        """
-        self.clock: Clock = clock
 
     def typed_body(self, response: Response) -> tuple[str | None, dict[str, object] | None]:
         try:
@@ -234,7 +235,7 @@ class ResponseErrors:
                 body=body,
                 is_post=is_post,
             )
-        retry_after = parse_retry_after(response, now=self.clock.now())
+        retry_after = parse_retry_after(response, now=response.arrived_at)
         meta = self.decode_response(
             response,
             idempotency_key=idempotency_key,
@@ -251,6 +252,7 @@ class ResponseErrors:
         message += identity.suffix
         if search_state is not None:
             search_state.last_meta = meta
+            search_state.last_retry_after = retry_after
             search_state.last_identity = identity
         error = cls(
             message,
@@ -341,7 +343,7 @@ class ResponseErrors:
             response.status == HTTPStatus.TOO_MANY_REQUESTS
             and retry_after is not None
             and body is not None
-            and isinstance(body.get("status"), int)
+            and _is_json_integer(body.get("status"))
         )
 
     def untyped_message(  # noqa: PLR0911 - one return per message shape
@@ -355,9 +357,9 @@ class ResponseErrors:
             )
         content_type = self.content_type(response)
         if body is not None:
-            if isinstance(body.get("status"), int):
-                code = body.get("error_code", "unknown")
-                ray = response.identifier("CF-Ray") or body.get("ray_id") or "unknown"
+            if _is_json_integer(body.get("status")):
+                code = _cloudflare_code(body.get("error_code"))
+                ray = response.identifier("CF-Ray") or _body_ray_id(body) or "unknown"
                 if status == HTTPStatus.TOO_MANY_REQUESTS and retry_after is not None:
                     return (
                         f"Cloudflare returned error {code} ({status}). Ray ID {ray}. "
@@ -453,7 +455,7 @@ class ResponseErrors:
             content_type=self.content_type(response),
             excerpt=self.body_excerpt(response.body),
             location=response.header("Location"),
-            retry_after=parse_retry_after(response, now=self.clock.now()),
+            retry_after=parse_retry_after(response, now=response.arrived_at),
             search_id=search_state.search_id if search_state else None,
             cause=cause,
         )
@@ -543,7 +545,7 @@ class ResponseErrors:
             attempts=attempts if attempts is not None else max(1, len(request_ids)),
             identity=identity,
             meta=meta,
-            retry_after=parse_retry_after(response, now=self.clock.now()) if response else None,
+            retry_after=parse_retry_after(response, now=response.arrived_at) if response else None,
             cause=last_error,
         )
 

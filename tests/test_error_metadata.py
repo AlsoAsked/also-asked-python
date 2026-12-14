@@ -186,6 +186,45 @@ def test_a_wait_timeout_before_the_next_polls_first_attempt_carries_the_last_pol
         _ = client.wait_for_search("s1", wait_timeout=5)
     error = caught.value
     assert (error.request_id, error.ray_id, error.credits) == ("req_1", "ray-1", 995)
+    assert error.retry_after == 2.0
+
+
+def test_a_wait_timeout_before_the_first_poll_carries_the_posts_retry_after() -> None:
+    running = httpx2.Response(
+        200,
+        json=_search("running"),
+        headers={**SEARCH_HEADERS, "Retry-After": "4"},
+    )
+    client = _client([running])
+    with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught:
+        _ = client.perform_search("beans", wait_timeout=1)
+    error = caught.value
+    assert error.retry_after == 4.0
+    assert (error.request_id, error.ray_id, error.credits) == ("req_1", "8f01-LHR", 7)
+
+
+def test_a_deleted_poll_carries_retry_after() -> None:
+    deleted = {**_search("success"), "deleted": True}
+    reply = httpx2.Response(200, json=deleted, headers={**SEARCH_HEADERS, "Retry-After": "7"})
+    client = _client([reply])
+    with pytest.raises(alsoasked.SearchDeletedError) as caught:
+        _ = client.wait_for_search(SEARCH_ID)
+    assert caught.value.retry_after == 7.0
+    assert "was deleted while waiting for it" in str(caught.value)
+
+
+def test_a_replayed_deleted_post_carries_retry_after() -> None:
+    deleted = {**_search("success"), "deleted": True}
+    reply = httpx2.Response(
+        200,
+        json=deleted,
+        headers={**SEARCH_HEADERS, "Retry-After": "7", "Idempotent-Replayed": "true"},
+    )
+    client = _client([reply])
+    with pytest.raises(alsoasked.SearchDeletedError) as caught:
+        _ = client.perform_search("beans")
+    assert caught.value.retry_after == 7.0
+    assert "Perform a new search with a new idempotency_key" in str(caught.value)
 
 
 def test_wait_timeout_in_the_first_poll_gap_keeps_the_posts_metadata() -> None:

@@ -25,7 +25,15 @@ from alsoasked._errors import (
 )
 from alsoasked._failures import outcome_unknown_error, wait_timeout_error
 from alsoasked._models import ResponseMeta
-from alsoasked._policy import Done, Raise, Retry, backoff, bounded_delay, classify
+from alsoasked._policy import (
+    Done,
+    Raise,
+    Retry,
+    backoff,
+    bounded_delay,
+    classify,
+    is_server_error,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,8 +278,7 @@ class Engine:
         rate_limited_poll = call.poll and response.status == HTTPStatus.TOO_MANY_REQUESTS
         typed_status = None
         if call.is_post and (
-            response.status == HTTPStatus.CONFLICT
-            or response.status >= HTTPStatus.INTERNAL_SERVER_ERROR
+            response.status == HTTPStatus.CONFLICT or is_server_error(response.status)
         ):
             typed_status = self._typed_status(response)
         return classify(
@@ -308,10 +315,21 @@ class Engine:
             bounds.append(call.conflict_deadline)
         sleep, cut = bounded_delay(action.delay, bounds)
         yield Sleep(sleep)
-        if cut:
-            if action.conflict and call.search_state is not None:
-                call.search_state.conflict_budget_exhausted = True
+        self._after_retry_sleep(action, response, cut=cut)
+
+    def _after_retry_sleep(self, action: Retry, response: ResponseLike, *, cut: bool) -> None:
+        if action.conflict:
+            if cut or self._expired_bounds(self.call.conflict_deadline):
+                if self.call.search_state is not None:
+                    self.call.search_state.conflict_budget_exhausted = True
+                self._raise_deadline_expired(response)
+        elif cut:
             self._raise_deadline_expired(response)
+
+    def _expired_bounds(self, *extra: Deadline | None) -> bool:
+        call = self.call
+        bounds = (call.deadline, call.wait_bound(call.attempt_number + 1), *extra)
+        return any(bound is not None and bound.expired() for bound in bounds)
 
     def _spend_conflict(self) -> None:
         """Count a conflict wait, and note when the conflict budget ran out."""
@@ -356,11 +374,9 @@ class Engine:
         return self.call.last_response_meta, self.call.last_response_retry_after
 
     def _raise_if_bounded(self, last: ResponseLike | None = None) -> None:
-        call = self.call
-        for bound in (call.deadline, call.wait_bound(call.attempt_number + 1)):
-            if bound is not None and bound.expired():
-                rate_limited = last is not None and last.status == HTTPStatus.TOO_MANY_REQUESTS
-                self._raise_deadline_expired(last if rate_limited else None)
+        if self._expired_bounds():
+            rate_limited = last is not None and last.status == HTTPStatus.TOO_MANY_REQUESTS
+            self._raise_deadline_expired(last if rate_limited else None)
 
     def _raise_deadline_expired(self, response: ResponseLike | None) -> NoReturn:
         call = self.call
@@ -369,16 +385,18 @@ class Engine:
         known_id = call.search_id or (call.search_state.search_id if call.search_state else None)
         meta, retry_after = self._answer(response, call.idempotency_key)
         if known_id is not None:
-            state_meta = call.search_state.last_meta if call.search_state else None
+            state = call.search_state
+            state_meta = state.last_meta if state else None
+            state_retry_after = state.last_retry_after if state else None
             raise wait_timeout_error(
                 known_id,
                 key=call.idempotency_key,
-                last_search=call.search_state.last_search if call.search_state else None,
+                last_search=state.last_search if state else None,
                 identity=call.identity() if call.attempt_number else None,
                 # Before this request's first attempt the last response is the previous poll's;
                 # after one, it is this request's last, and a request that got none carries none.
                 meta=meta if call.attempt_number else state_meta,
-                retry_after=retry_after,
+                retry_after=retry_after if call.attempt_number else state_retry_after,
             )
         if response is not None and response.status == HTTPStatus.TOO_MANY_REQUESTS:
             self._raise_response_error(response)

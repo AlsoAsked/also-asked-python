@@ -67,6 +67,7 @@ class SearchState:
         replayed: Whether the server replayed an existing search.
         last_search: The latest search resource.
         last_meta: The latest response metadata.
+        last_retry_after: The latest response's ``Retry-After`` in seconds, read as it arrived.
         last_identity: The request that got the call's last response or attempt, once one was sent.
         async_first: Whether the first POST uses ``async: true``.
         async_retry: Whether a retried POST must use ``async: true``.
@@ -83,6 +84,7 @@ class SearchState:
     replayed: bool = False
     last_search: Search | None = None
     last_meta: ResponseMeta | None = None
+    last_retry_after: float | None = None
     last_identity: RequestIdentity | None = None
     async_first: bool = False
     async_retry: bool = False

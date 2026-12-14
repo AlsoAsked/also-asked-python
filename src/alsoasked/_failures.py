@@ -133,6 +133,7 @@ def deleted_error(
     identity: RequestIdentity,
     meta: ResponseMeta,
     while_waiting: bool,
+    retry_after: float | None = None,
 ) -> SearchDeletedError:
     """Build the error for a search that is deleted.
 
@@ -142,6 +143,7 @@ def deleted_error(
         identity: The request the error belongs to.
         meta: The response's metadata.
         while_waiting: Whether the search was deleted during a wait, not replayed deleted.
+        retry_after: The response's ``Retry-After``, if any.
 
     Returns:
         The error.
@@ -156,6 +158,7 @@ def deleted_error(
         ray_id=meta.ray_id,
         credits=meta.credits,
         rate_limit=meta.rate_limit,
+        retry_after=retry_after,
     )
 
 

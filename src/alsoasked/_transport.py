@@ -79,7 +79,7 @@ class Transport:
         self._clock: Clock = clock or config.clock
         self.random: Callable[[], float] = randomness or random.random
         self.key_factory: Callable[[], str] = key_factory or (lambda: str(uuid.uuid4()))
-        self.errors: ResponseErrors = ResponseErrors(self._clock)
+        self.errors: ResponseErrors = ResponseErrors()
         self.body: BodyReader = BodyReader(self._clock, body_inactivity_limit)
         self._async_sleep_seam: Callable[[float], Awaitable[None]] | None = async_sleep
 
@@ -91,7 +91,6 @@ class Transport:
     @clock.setter
     def clock(self, clock: Clock) -> None:
         self._clock = clock
-        self.errors.clock = clock
         self.body.clock = clock
 
     @property
@@ -212,14 +211,16 @@ class Transport:
                 include_body_ray=raw.status >= HTTPStatus.MULTIPLE_CHOICES,
             )
 
+        def retry_after(response: ResponseLike) -> float | None:
+            raw = cast("Response", response)
+            return parse_retry_after(raw, now=raw.arrived_at)
+
         return Engine(
             call,
             now=self.clock.now,
             draw=self.random,
             typed_status=lambda response: self.errors.typed_body(cast("Response", response))[0],
-            retry_after=lambda response: parse_retry_after(
-                cast("Response", response), now=self.clock.now()
-            ),
+            retry_after=retry_after,
             meta=meta,
             raise_response_error=lambda response: self.errors.raise_response_error(
                 cast("Response", response),

@@ -42,8 +42,66 @@ def test_deadline_expiry_paths() -> None:
     with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught_wait:
         wait_engine._raise_deadline_expired(response(200, body=b"{}"))
     assert caught_wait.value.search_id == "abc123"
+    state = SearchState(
+        idempotency_key=None,
+        search_inputs=None,
+        first_sent_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+        search_id="abc123",
+        last_retry_after=3.0,
+    )
+    state_engine = client._engine_for(
+        Call(method="GET", path="/search/abc123", search_id="abc123", search_state=state)
+    )
+    with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught_state_wait:
+        state_engine._raise_deadline_expired(None)
+    assert caught_state_wait.value.retry_after == 3.0
     assert Deadline(None, lambda: 0).expired() is False
     assert Deadline(0, lambda: 0).expired() is True
+
+
+def test_error_builders_parse_http_date_retry_after_at_response_arrival() -> None:
+    client = transport()
+    arrived = 1_796_126_400.0
+    client.clock.now = lambda: arrived + 100.0
+    headers = {"Retry-After": "Tue, 01 Dec 2026 12:00:10 GMT"}
+    redirect = response(302, headers=headers)
+    redirect.arrived_at = arrived
+    error = client.errors.unexpected_error(
+        redirect,
+        method="GET",
+        path="/account",
+        attempts=1,
+        request_ids=(),
+        ray_ids=(),
+        idempotency_key=None,
+    )
+    assert error.retry_after == 10.0
+    last_response = response(429, headers=headers)
+    last_response.arrived_at = arrived
+    state = SearchState(
+        idempotency_key="key",
+        search_inputs=SearchInputs(
+            terms=("x",),
+            language=None,
+            region=None,
+            depth=None,
+            fresh=None,
+            notify_webhooks=None,
+            coordinates=None,
+        ),
+        first_sent_at=dt.datetime.fromtimestamp(arrived, dt.UTC),
+    )
+    with pytest.raises(SearchOutcomeUnknownError) as caught_outcome:
+        client.errors.raise_outcome_unknown(
+            state,
+            RuntimeError("boom"),
+            method="POST",
+            path="/search",
+            request_ids=(),
+            ray_ids=(),
+            response=last_response,
+        )
+    assert caught_outcome.value.retry_after == 10.0
 
 
 def test_transport_retries_and_injected_client_edge() -> None:

@@ -49,16 +49,18 @@ class Response:
     def identifier(self, name: str) -> str | None:
         """Return an ``X-Request-Id`` or ``CF-Ray`` value, which never holds a comma.
 
-        A value with a comma is several values joined, so it counts as missing.
+        An empty value, or one with a comma (several values joined), counts as missing.
 
         Args:
             name: The header name.
 
         Returns:
-            The header's value, or ``None`` when it is absent, repeated or joined.
+            The header's value, or ``None`` when it is absent, empty, repeated or joined.
         """
         value = self.header(name)
-        return None if value is None or "," in value else value
+        if value is None or value == "" or "," in value:
+            return None
+        return value
 
     @property
     def replayed(self) -> bool:

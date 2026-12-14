@@ -287,6 +287,97 @@ def test_a_cloudflare_1015_message_states_the_wait_once() -> None:
     assert str(caught.value).count("Retry after 120 seconds.") == 1
 
 
+def test_a_boolean_status_is_not_treated_as_a_cloudflare_status() -> None:
+    def limited(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            429,
+            json={"status": True, "message": "plain rate limit"},
+            headers={"Retry-After": "120"},
+        )
+
+    with pytest.raises(RateLimitError) as caught:
+        sync_client(limited, Clock(), max_retries=0).get_account()
+    message = str(caught.value)
+    assert message.startswith("plain rate limit")
+    assert "Cloudflare returned error" not in message
+    assert message.count("Retry after 120 seconds.") == 1
+
+
+def test_a_cloudflare_body_with_malformed_code_and_ray_names_them_unknown() -> None:
+    def broken(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            502,
+            json={"status": 502, "error_code": {"code": 1}, "ray_id": ["8f1"]},
+        )
+
+    with pytest.raises(APIError) as caught:
+        sync_client(broken, Clock(), max_retries=0).get_account()
+    message = str(caught.value)
+    assert "Cloudflare returned error unknown (502). Ray ID unknown." in message
+    assert "None" not in message
+
+
+def test_cloudflare_code_and_body_ray_reject_empty_or_non_integer_values() -> None:
+    def broken(code: object) -> Callable[[httpx2.Request], httpx2.Response]:
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(
+                502,
+                json={"status": 502, "error_code": code, "ray_id": ""},
+            )
+
+        return handler
+
+    for code in ("", 1015.5, True):
+        with pytest.raises(APIError) as caught:
+            sync_client(broken(code), Clock(), max_retries=0).get_account()
+        assert "Cloudflare returned error unknown (502). Ray ID unknown." in str(caught.value)
+        assert caught.value.ray_id is None
+
+
+def test_a_cloudflare_body_with_a_string_code_uses_it_and_its_ray_id() -> None:
+    def broken(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            502,
+            json={"status": 502, "error_code": "E1015", "ray_id": "body-ray"},
+        )
+
+    with pytest.raises(APIError) as caught:
+        sync_client(broken, Clock(), max_retries=0).get_account()
+    assert "Cloudflare returned error E1015 (502). Ray ID body-ray." in str(caught.value)
+
+
+def test_empty_request_and_ray_headers_count_as_no_ids() -> None:
+    reply = httpx2.Response(
+        502,
+        text="bad gateway",
+        headers={"Content-Type": "text/html", "X-Request-Id": "", "CF-Ray": ""},
+    )
+    with pytest.raises(APIError) as caught:
+        sync_client(lambda _request: reply, Clock(), max_retries=0).get_account()
+    error = caught.value
+    assert error.request_id is None
+    assert error.ray_id is None
+    assert error.request_ids == ()
+    assert error.ray_ids == ()
+    assert "No request ID; last response at" in str(error)
+
+
+def test_a_status_above_the_server_error_range_is_not_retried() -> None:
+    calls = 0
+
+    def odd(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        return httpx2.Response(600, text="odd")
+
+    with pytest.raises(APIError) as caught:
+        sync_client(odd, Clock()).get_account()
+    assert type(caught.value) is APIError
+    assert caught.value.status_code == 600
+    assert caught.value.retryable is False
+    assert calls == 1
+
+
 def test_an_untyped_429_whose_own_message_mentions_retrying_still_gets_the_wait_sentence() -> None:
     def limited(_request: httpx2.Request) -> httpx2.Response:
         message = {"message": "Too many requests. Retry after the window resets."}
