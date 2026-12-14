@@ -28,9 +28,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
   it again.` The class, `type` and `status_code` are unchanged. `wait_for_search` and every other call keep the
   class's own `retryable`. A poll's response that doesn't decode now carries `search_id` too, in both calls.
 - A call whose `deadline` had passed before its first attempt (`deadline=0`) sends nothing and raises
-  `APITimeoutError` with `attempts` 0, and its message ends with "No request was sent: the call's time limit had
-  passed, GET /account." (the method and path of the request it would have sent). The message said when the last
-  attempt was sent, although there was none.
+  `APITimeoutError` with `attempts` 0, and its message ends with "No request was sent, GET /account." (the method and
+  path of the request it would have sent). The message said when the last attempt was sent, although there was none.
 - A poll's 429 without a `Retry-After` now waits longer each time: about 1, 2, 4 and then 8 seconds, each with
   jitter, counting the 429s that poll has had in a row. It waited about a second every time, so a poll that kept
   getting 429s was retried about 1,600 times in the 20-minute wait. A 429 with a `Retry-After` is unchanged, and a

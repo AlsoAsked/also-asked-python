@@ -117,7 +117,7 @@ class RequestIdentity:
         """The request-ID sentence, beginning with a space."""
         if self.not_sent:
             where = f"{self.method} {self.path}"
-            return f" No request was sent: the call's time limit had passed, {where}."
+            return f" No request was sent, {where}."
         return request_suffix(
             self.request_ids,
             self.ray_ids,
