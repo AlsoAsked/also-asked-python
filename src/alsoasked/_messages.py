@@ -99,6 +99,8 @@ class RequestIdentity:
         last_response_at: When the last response arrived, if any.
         last_attempt_at: When the last attempt was sent, if any.
         not_sent: Whether the call's time limit had passed before its first attempt.
+        known_search_id: The search ``perform_search`` created, for the error of a poll that
+            failed after it; ``None`` for every other error.
     """
 
     request_ids: tuple[str, ...]
@@ -108,14 +110,14 @@ class RequestIdentity:
     last_response_at: float | None = None
     last_attempt_at: float | None = None
     not_sent: bool = False
+    known_search_id: str | None = None
 
     @property
-    def suffix(self) -> str:
+    def request_sentence(self) -> str:
         """The request-ID sentence, beginning with a space."""
         if self.not_sent:
-            return (
-                f" No request was sent: the call's time limit had passed, {self.method} {self.path}."
-            )
+            where = f"{self.method} {self.path}"
+            return f" No request was sent: the call's time limit had passed, {where}."
         return request_suffix(
             self.request_ids,
             self.ray_ids,
@@ -124,6 +126,32 @@ class RequestIdentity:
             last_response_at=self.last_response_at,
             last_attempt_at=self.last_attempt_at,
         )
+
+    @property
+    def suffix(self) -> str:
+        """The sentences that end an error message, beginning with a space.
+
+        The sentence that says the search exists, when the identity knows one, comes before the
+        request-ID sentence.
+        """
+        if self.known_search_id is None:
+            return self.request_sentence
+        return f" {search_known_sentence(self.known_search_id)}{self.request_sentence}"
+
+
+def search_known_sentence(search_id: str) -> str:
+    """Return the sentence an error of ``perform_search`` gets once the search exists.
+
+    Args:
+        search_id: The search the call created.
+
+    Returns:
+        The sentence.
+    """
+    return (
+        f"Search {search_id} was created. To keep waiting for it, "
+        f'call wait_for_search("{search_id}"); don\'t perform it again.'
+    )
 
 
 def attempts_phrase(attempts: int) -> str:
@@ -199,7 +227,7 @@ def wait_timeout_message(search_id: str, identity: RequestIdentity | None) -> st
     return (
         still_running
         + " to keep waiting; don't perform it again."
-        + ("" if identity is None else identity.suffix)
+        + ("" if identity is None else identity.request_sentence)
     )
 
 
@@ -221,7 +249,7 @@ def deleted_message(search_id: str, identity: RequestIdentity, *, while_waiting:
         )
     else:
         text = f"Search {search_id} was deleted. Perform a new search with a new idempotency_key."
-    return text + identity.suffix
+    return text + identity.request_sentence
 
 
 def decode_failure_message(

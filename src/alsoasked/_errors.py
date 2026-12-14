@@ -166,7 +166,12 @@ class AlsoAskedError(Exception):
 
     @property
     def retryable(self) -> bool:
-        """Whether sending this exact call again is safe."""
+        """Whether sending this exact call again is safe.
+
+        It is false for every error ``perform_search`` raises once its search exists, whatever the
+        class: the call would create a second search. Call ``wait_for_search`` with ``search_id``
+        instead; its own errors keep the class's value.
+        """
         return self._retryable
 
     @property
@@ -243,7 +248,8 @@ class InvalidArgumentError(AlsoAskedError):
 class APIError(AlsoAskedError):
     """An error response from the API, or any response the SDK has no more specific class for.
 
-    Retryable for a 5xx except 525 and 526. An untyped 404 or 405 didn't come from the API: check
+    Retryable for a 5xx except 525 and 526, unless ``perform_search`` raises it once its search
+    exists. An untyped 404 or 405 didn't come from the API: check
     the base URL and the method. An untyped 403 was blocked before it reached the API.
     """
 
@@ -464,7 +470,8 @@ class _APIErrorFields(TypedDict, total=False):
 class RateLimitError(APIError):
     """The rate limit was reached (``rate_limit_exceeded``, or any 429).
 
-    ``retry_after`` says how long to wait. Retryable.
+    ``retry_after`` says how long to wait. Retryable, unless ``perform_search`` raises it once its
+    search exists.
     """
 
     def __init__(
@@ -502,7 +509,7 @@ class ServerError(APIError):
     """The API failed with a typed ``internal_server`` error (500).
 
     The request that got it created no charged search, or had its incomplete terms set to
-    ``error`` and refunded. Retryable.
+    ``error`` and refunded. Retryable, unless ``perform_search`` raises it once its search exists.
     """
 
 
@@ -615,7 +622,8 @@ class UnexpectedResponseError(AlsoAskedError):
 class APIConnectionError(AlsoAskedError):
     """No response arrived after the retries, or a 2xx body was cut off.
 
-    A connect, reset or TLS failure. The stack's exception is ``__cause__``. Retryable.
+    A connect, reset or TLS failure. The stack's exception is ``__cause__``. Retryable, unless
+    ``perform_search`` raises it once its search exists.
     """
 
     def __init__(
@@ -689,9 +697,10 @@ class APIConnectionError(AlsoAskedError):
 
 
 class APITimeoutError(APIConnectionError):
-    """A time limit expired with no response. Retryable.
+    """A time limit expired with no response. Retryable, unless ``perform_search`` raises it.
 
-    ``request_timeout``, the body inactivity limit or ``deadline`` expired.
+    ``request_timeout``, the body inactivity limit or ``deadline`` expired. A call whose
+    ``deadline`` had passed before its first attempt sent nothing and has ``attempts`` 0.
     """
 
 

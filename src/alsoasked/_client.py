@@ -31,7 +31,8 @@ from alsoasked._defaults import (
     WAIT_TIMEOUT,
 )
 from alsoasked._enums import Environment
-from alsoasked._errors import ConfigurationError, RateLimitError
+from alsoasked._errors import AlsoAskedError, ConfigurationError, RateLimitError
+from alsoasked._failures import forbid_resend
 from alsoasked._flow import (
     async_decider,
     bounded_sleep,
@@ -466,6 +467,7 @@ class AlsoAskedClient:
             first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
         )
         state.async_first = (not wait) or len(values) > 1
+        state.performing = wait
         bound = Deadline(deadline, self._transport.clock.monotonic)
         wait_bound = Deadline(wait_timeout if wait else None, self._transport.clock.monotonic)
         conflict_bound = (
@@ -497,13 +499,17 @@ class AlsoAskedClient:
         search, finished = started_search(response, meta, state, key, wait=wait)
         if finished:
             return search
-        return self._wait_sync(
-            search.id,
-            state=state,
-            deadline=bound,
-            wait_deadline=wait_bound,
-            poll_index=0,
-        )
+        try:
+            return self._wait_sync(
+                search.id,
+                state=state,
+                deadline=bound,
+                wait_deadline=wait_bound,
+                poll_index=0,
+            )
+        except AlsoAskedError as error:
+            forbid_resend(error)
+            raise
 
     def perform_search(
         self,
@@ -536,6 +542,10 @@ class AlsoAskedClient:
         To get it without paying twice, call ``perform_search`` again with the same terms in the
         same order, the same options and ``idempotency_key=error.idempotency_key`` before
         ``error.retry_before``.
+
+        If a poll fails after the search was created, the error carries ``search_id``, isn't
+        retryable whatever its class, and its message says to call ``wait_for_search``: calling
+        ``perform_search`` again creates and charges a second search.
 
         Args:
             terms: One term, or an ordered sequence of terms; a ``set`` is rejected, because its

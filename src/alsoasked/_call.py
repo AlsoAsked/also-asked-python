@@ -70,6 +70,8 @@ class SearchState:
         last_identity: The request that got the call's last response or attempt, once one was sent.
         async_first: Whether the first POST uses ``async: true``.
         async_retry: Whether a retried POST must use ``async: true``.
+        performing: Whether the call is ``perform_search`` waiting for its search, so that the
+            error of a poll says the search exists and isn't retryable.
     """
 
     idempotency_key: str | None
@@ -84,6 +86,7 @@ class SearchState:
     last_identity: RequestIdentity | None = None
     async_first: bool = False
     async_retry: bool = False
+    performing: bool = False
 
 
 class ResponseLike(Protocol):
@@ -234,6 +237,8 @@ class Call:
         Returns:
             The identity.
         """
+        state = self.search_state
+        known = state.search_id if self.poll and state is not None and state.performing else None
         return RequestIdentity(
             request_ids=tuple(self.request_ids),
             ray_ids=tuple(self.ray_ids),
@@ -242,6 +247,7 @@ class Call:
             last_response_at=self.last_response_at,
             last_attempt_at=self.last_attempt_at,
             not_sent=self.attempt_number == 0,
+            known_search_id=known,
         )
 
     def wait_bound(self, attempt: int) -> Deadline | None:

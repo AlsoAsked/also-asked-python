@@ -224,7 +224,9 @@ Catch through the `alsoasked` namespace, as above: names such as `ValidationErro
 
 The SDK already retries connection failures, 5xx responses and short rate-limit waits, twice by default. The rate limit
 is 200 requests per rolling 5 minutes, per API key and per IP address. Every exception has `retryable` and, for
-support, `request_id`.
+support, `request_id`. An error that `perform_search` raises after its search was created (a poll failed) is never
+retryable, whatever its class, and its message says to call `wait_for_search(error.search_id)`: performing the search
+again creates and charges a second one.
 
 ## Retrying without paying twice
 

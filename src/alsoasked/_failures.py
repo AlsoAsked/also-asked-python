@@ -9,6 +9,7 @@ import datetime as dt
 from alsoasked._call import SearchState
 from alsoasked._defaults import IDEMPOTENCY_KEY_RETENTION
 from alsoasked._errors import (
+    AlsoAskedError,
     SearchDeletedError,
     SearchOutcomeUnknownError,
     SearchWaitTimeoutError,
@@ -21,6 +22,18 @@ from alsoasked._messages import (
     wait_timeout_message,
 )
 from alsoasked._models import ResponseMeta, Search
+
+
+def forbid_resend(error: AlsoAskedError) -> None:
+    """Make an error of ``perform_search`` not retryable once its search exists.
+
+    Calling ``perform_search`` again makes a new key and so a second search; the way on is
+    ``wait_for_search``. The error keeps its class, type, status and other fields.
+
+    Args:
+        error: The error ``perform_search`` is about to raise from its wait.
+    """
+    error._retryable = False  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
 
 
 def outcome_unknown_error(

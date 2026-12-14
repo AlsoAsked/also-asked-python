@@ -184,3 +184,47 @@ def test_a_polls_429_backoff_restarts_after_another_response() -> None:
     clock = _seam(client, [0.0])
     assert client.wait_for_search(SEARCH_ID).id == SEARCH_ID
     assert clock.sleeps == [0.5, 0.5, 0.5]
+
+
+def _failing_poll(request: httpx2.Request) -> httpx2.Response:
+    if request.method == "POST":
+        return httpx2.Response(200, content=_search("running"), headers=JSON)
+    return httpx2.Response(500, content=INTERNAL, headers=JSON)
+
+
+_SEARCH_KNOWN = (
+    f"Search {SEARCH_ID} was created. To keep waiting for it, "
+    f'call wait_for_search("{SEARCH_ID}"); don\'t perform it again.'
+)
+
+
+def _check_search_known(error: alsoasked.AlsoAskedError) -> None:
+    assert not error.retryable
+    assert error.search_id == SEARCH_ID
+    first, _, last = error.message.partition(_SEARCH_KNOWN)
+    assert first.endswith(" ")
+    assert last.startswith(" No request ID; last response at ")
+
+
+def test_a_poll_error_of_perform_search_is_not_retryable_and_says_the_search_exists() -> None:
+    client = _sync(_failing_poll)
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.ServerError) as performed:
+        _ = client.perform_search(["beans", "peas"])
+    _check_search_known(performed.value)
+    with pytest.raises(alsoasked.ServerError) as waited:
+        _ = client.wait_for_search(SEARCH_ID)
+    assert waited.value.retryable
+    assert "was created" not in waited.value.message
+
+
+@pytest.mark.anyio
+async def test_the_async_poll_error_of_perform_search_is_not_retryable_either() -> None:
+    client = _async(_failing_poll)
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.ServerError) as performed:
+        _ = await client.perform_search(["beans", "peas"])
+    _check_search_known(performed.value)
+    with pytest.raises(alsoasked.ServerError) as waited:
+        _ = await client.wait_for_search(SEARCH_ID)
+    assert waited.value.retryable

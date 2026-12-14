@@ -21,6 +21,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- Every error `perform_search` raises once its search exists (a poll failed after the POST's 2xx, so the error has
+  `search_id`) has `retryable` `False`, whatever its class, because calling `perform_search` again makes a new key and
+  creates and charges a second search. Its message now says so after the class's own message and before the
+  request-ID sentence: `Search <id> was created. To keep waiting for it, call wait_for_search("<id>"); don't perform
+  it again.` The class, `type` and `status_code` are unchanged. `wait_for_search` and every other call keep the
+  class's own `retryable`. A poll's response that doesn't decode now carries `search_id` too, in both calls.
 - A call whose `deadline` had passed before its first attempt (`deadline=0`) sends nothing and raises
   `APITimeoutError` with `attempts` 0, and its message ends with "No request was sent: the call's time limit had
   passed, GET /account." (the method and path of the request it would have sent). The message said when the last

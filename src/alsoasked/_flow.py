@@ -46,13 +46,16 @@ def response_json(response: Response) -> object:
     return decode_response_json(response.body, response.unsupported_encoding)
 
 
-def response_identity(response: Response, method: str, path: str) -> RequestIdentity:
+def response_identity(
+    response: Response, method: str, path: str, *, known_search_id: str | None = None
+) -> RequestIdentity:
     """Identify the request a received response answered.
 
     Args:
         response: The response, with the IDs of its call's attempts.
         method: The HTTP method.
         path: The request path without its query.
+        known_search_id: The search ``perform_search`` created, when the response is a poll's.
 
     Returns:
         The identity for the request-ID sentence.
@@ -63,6 +66,7 @@ def response_identity(response: Response, method: str, path: str) -> RequestIden
         method,
         path,
         last_response_at=response.arrived_at,
+        known_search_id=known_search_id,
     )
 
 
@@ -75,6 +79,8 @@ def unexpected_decode(
     cause: BaseException,
     key: str | None = None,
     resend_key: str | None = None,
+    search_id: str | None = None,
+    search_known: bool = False,
 ) -> UnexpectedResponseError:
     """Build the error for a 2xx body that doesn't decode.
 
@@ -86,11 +92,16 @@ def unexpected_decode(
         cause: The decoding error.
         key: The idempotency key of the call, if any.
         resend_key: The key of a POST whose earlier attempt had an unknown outcome, if so.
+        search_id: The search the call waits for, if it is a poll.
+        search_known: Whether the call is ``perform_search``, whose message then says the search
+            was created.
 
     Returns:
         The error.
     """
-    identity = response_identity(response, method, path)
+    identity = response_identity(
+        response, method, path, known_search_id=search_id if search_known else None
+    )
     return unexpected_response_error(
         decode_failure_message(
             response.status,
@@ -105,6 +116,7 @@ def unexpected_decode(
         key=key,
         content_type=response.header("Content-Type"),
         excerpt=body_excerpt(response.body),
+        search_id=search_id,
         cause=cause,
     )
 
@@ -241,9 +253,20 @@ def polled_search(
 
     Raises:
         SearchDeletedError: If the search was deleted.
-    """  # noqa: DOC503 - ``deleted_error`` builds the error
+    """  # noqa: DOC503 - the error builders build the errors
     path = f"/search/{search_id}"
-    search = decode_or_unexpected(response, meta, "search", method="GET", path=path)
+    try:
+        search = decode_search(response_json(response), meta=meta)
+    except DECODE_ERRORS as exc:
+        raise unexpected_decode(
+            response,
+            meta,
+            method="GET",
+            path=path,
+            cause=exc,
+            search_id=search_id,
+            search_known=state.performing,
+        ) from exc
     state.last_search = search
     state.last_meta = meta
     key = state.idempotency_key

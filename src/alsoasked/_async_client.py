@@ -29,7 +29,8 @@ from alsoasked._defaults import (
     WAIT_TIMEOUT,
 )
 from alsoasked._enums import Environment
-from alsoasked._errors import ConfigurationError, RateLimitError
+from alsoasked._errors import AlsoAskedError, ConfigurationError, RateLimitError
+from alsoasked._failures import forbid_resend
 from alsoasked._flow import (
     async_decider,
     bounded_sleep,
@@ -440,6 +441,7 @@ class AsyncAlsoAskedClient:
             first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
         )
         state.async_first = (not wait) or len(values) > 1
+        state.performing = wait
         wait_bound = Deadline(wait_timeout if wait else None, self._transport.clock.monotonic)
         conflict_bound = (
             None
@@ -469,12 +471,16 @@ class AsyncAlsoAskedClient:
         search, finished = started_search(response, meta, state, key, wait=wait)
         if finished:
             return search
-        return await self._wait(
-            search.id,
-            state=state,
-            wait_deadline=wait_bound,
-            poll_index=0,
-        )
+        try:
+            return await self._wait(
+                search.id,
+                state=state,
+                wait_deadline=wait_bound,
+                poll_index=0,
+            )
+        except AlsoAskedError as error:
+            forbid_resend(error)
+            raise
 
     async def perform_search(
         self,
@@ -506,6 +512,10 @@ class AsyncAlsoAskedClient:
         To get it without paying twice, call ``perform_search`` again with the same terms in the
         same order, the same options and ``idempotency_key=error.idempotency_key`` before
         ``error.retry_before``.
+
+        If a poll fails after the search was created, the error carries ``search_id``, isn't
+        retryable whatever its class, and its message says to call ``wait_for_search``: calling
+        ``perform_search`` again creates and charges a second search.
 
         The SDK can't read an enclosing asyncio timeout, so to bound a search below about 100
         seconds, set ``wait_timeout`` or ``request_timeout`` (which switch to an asynchronous
