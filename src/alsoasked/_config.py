@@ -135,6 +135,15 @@ def _check_base_path(path: str, candidate: str) -> None:
         raise ConfigurationError(msg)
 
 
+def _check_port(netloc: str, port: int | None) -> None:
+    if netloc.endswith(":"):
+        msg = "The base URL's port is empty. Write a port from 1 to 65535 or leave out the colon."
+        raise ConfigurationError(msg)
+    if port is not None and not 1 <= port <= MAX_PORT:
+        msg = "The base URL's port must be from 1 to 65535."
+        raise ConfigurationError(msg)
+
+
 def validate_base_url(base_url: str) -> str:
     """Validate an origin plus version path, removing one trailing slash.
 
@@ -174,12 +183,7 @@ def validate_base_url(base_url: str) -> str:
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         msg = "The base URL must be an https URL, except to a loopback host."
         raise ConfigurationError(msg)
-    if parsed.netloc.endswith(":"):
-        msg = "The base URL's port is empty. Write a port from 1 to 65535 or leave out the colon."
-        raise ConfigurationError(msg)
-    if port is not None and not 1 <= port <= MAX_PORT:
-        msg = "The base URL's port must be from 1 to 65535."
-        raise ConfigurationError(msg)
+    _check_port(parsed.netloc, port)
     _check_base_path(parsed.path, candidate)
     if parsed.scheme == "http" and not _is_loopback(parsed.hostname):
         msg = "Plain http base URLs are allowed only to a loopback host."
