@@ -31,6 +31,9 @@ def test_base_url_validation_edges() -> None:
             validate_base_url(bad)
     with pytest.raises(ConfigurationError):
         validate_base_url("https://example.com:99999/v1.1")
+    for empty_port in ("https://example.com:/v1.1", "http://127.0.0.1:/v1.1", "http://[::1]:/v1.1"):
+        with pytest.raises(ConfigurationError, match="port is empty"):
+            validate_base_url(empty_port)
     with pytest.raises(ConfigurationError):
         validate_base_url("http://example.com/v1.1")
     assert validate_base_url("http://localhost:8080/v1.1/") == "http://localhost:8080/v1.1"

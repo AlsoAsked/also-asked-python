@@ -41,6 +41,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
   which used to be trimmed, or a path whose last segment is `v1`: the API serves v1 there, which this SDK doesn't
   support, and the message says to use `/v1.1`. Plain `http` is allowed only to `localhost`, a four-part `127.x.y.z`
   or `[::1]`, as written, so `http://127.1` and `http://[::ffff:127.0.0.1]` are refused.
+- A `base_url` or `ALSOASKED_BASE_URL` with an empty port, such as `https://api.example.test:/v1.1`, is refused with
+  `ConfigurationError`. It was read as the scheme's default port.
 - An infinite `wait_timeout` or `deadline` is an `InvalidArgumentError`, as NaN already was.
 - A timestamp decodes only from an RFC 3339 date-time with `Z` or an offset, converted to UTC, its fraction truncated.
   A value without a zone, a date alone or another format decodes as missing (the Unix epoch, or `None` where the field
