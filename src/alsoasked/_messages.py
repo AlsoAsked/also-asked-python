@@ -98,6 +98,7 @@ class RequestIdentity:
         path: The request path.
         last_response_at: When the last response arrived, if any.
         last_attempt_at: When the last attempt was sent, if any.
+        not_sent: Whether the call's time limit had passed before its first attempt.
     """
 
     request_ids: tuple[str, ...]
@@ -106,10 +107,15 @@ class RequestIdentity:
     path: str
     last_response_at: float | None = None
     last_attempt_at: float | None = None
+    not_sent: bool = False
 
     @property
     def suffix(self) -> str:
         """The request-ID sentence, beginning with a space."""
+        if self.not_sent:
+            return (
+                f" No request was sent: the call's time limit had passed, {self.method} {self.path}."
+            )
         return request_suffix(
             self.request_ids,
             self.ray_ids,

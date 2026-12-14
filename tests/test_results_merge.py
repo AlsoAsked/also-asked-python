@@ -113,6 +113,7 @@ def test_exactly_the_deadline_scenarios_skip_the_async_lane() -> None:
         "lifecycle/deadline-option-error-carries-key#poll-sleep",
         "lifecycle/deadline-option-error-carries-key#rate-limit-sleep",
         "lifecycle/deadline-option-error-carries-key#synchronous-post",
+        "lifecycle/deadline-passed-before-first-attempt",
         "lifecycle/start-search-deadline#429-sleep",
         "lifecycle/start-search-deadline#lost-then-429",
         "lifecycle/start-search-deadline#lost-then-typed-500",

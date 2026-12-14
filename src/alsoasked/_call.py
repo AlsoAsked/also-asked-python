@@ -241,6 +241,7 @@ class Call:
             path=self.path.partition("?")[0],
             last_response_at=self.last_response_at,
             last_attempt_at=self.last_attempt_at,
+            not_sent=self.attempt_number == 0,
         )
 
     def wait_bound(self, attempt: int) -> Deadline | None:
