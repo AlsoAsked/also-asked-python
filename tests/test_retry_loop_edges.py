@@ -228,3 +228,38 @@ async def test_the_async_poll_error_of_perform_search_is_not_retryable_either() 
     with pytest.raises(alsoasked.ServerError) as waited:
         _ = await client.wait_for_search(SEARCH_ID)
     assert waited.value.retryable
+
+
+def _gone_poll(typed: bool) -> Callable[[httpx2.Request], httpx2.Response]:
+    body = json.dumps({"status": "not_found", "message": "gone"}).encode() if typed else b"{}"
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            return httpx2.Response(200, content=_search("running"), headers=JSON)
+        return httpx2.Response(404, content=body, headers=JSON)
+
+    return handler
+
+
+def test_a_typed_not_found_poll_of_perform_search_has_no_search_known_sentence() -> None:
+    client = _sync(_gone_poll(typed=True))
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.NotFoundError) as typed:
+        _ = client.perform_search(["beans", "peas"])
+    assert not typed.value.retryable
+    assert "was created" not in typed.value.message
+    client = _sync(_gone_poll(typed=False))
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.APIError) as untyped:
+        _ = client.perform_search(["beans", "peas"])
+    _check_search_known(untyped.value)
+
+
+@pytest.mark.anyio
+async def test_the_async_typed_not_found_poll_has_no_search_known_sentence_either() -> None:
+    client = _async(_gone_poll(typed=True))
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.NotFoundError) as typed:
+        _ = await client.perform_search(["beans", "peas"])
+    assert not typed.value.retryable
+    assert "was created" not in typed.value.message

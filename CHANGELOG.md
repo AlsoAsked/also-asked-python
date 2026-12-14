@@ -26,7 +26,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
   creates and charges a second search. Its message now says so after the class's own message and before the
   request-ID sentence: `Search <id> was created. To keep waiting for it, call wait_for_search("<id>"); don't perform
   it again.` The class, `type` and `status_code` are unchanged. `wait_for_search` and every other call keep the
-  class's own `retryable`. A poll's response that doesn't decode now carries `search_id` too, in both calls.
+  class's own `retryable`. A poll's response that doesn't decode now carries `search_id` too, in both calls. A typed
+  `not_found` (`NotFoundError`) has no such sentence, since the search is gone and waiting for it would 404 again.
 - A call whose `deadline` had passed before its first attempt (`deadline=0`) sends nothing and raises
   `APITimeoutError` with `attempts` 0, and its message ends with "No request was sent, GET /account." (the method and
   path of the request it would have sent). The message said when the last attempt was sent, although there was none.

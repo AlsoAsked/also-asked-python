@@ -207,6 +207,9 @@ class ResponseErrors:
         meta, identity = self._with_body_ray_id(meta, identity, body)
         classified = classify_response(response, body_type, body)
         cls = classified.cls
+        if cls is NotFoundError:
+            # The search is gone, so the sentence that says to keep waiting for it would 404 again.
+            identity = dataclasses.replace(identity, known_search_id=None)
         message = classified.typed_message or self.untyped_message(response, body, retry_after)
         message += self._wait_sentence(cls, classified.typed_message, response, body, retry_after)
         message += identity.suffix
