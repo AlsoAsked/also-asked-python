@@ -15,6 +15,7 @@ import pytest
 from alsoasked import (
     AlsoAskedClient,
     APIError,
+    APITimeoutError,
     AsyncAlsoAskedClient,
     Environment,
     RateLimitError,
@@ -115,6 +116,25 @@ def test_a_redirect_on_the_first_attempt_is_an_unexpected_response() -> None:
     with pytest.raises(UnexpectedResponseError) as caught:
         client.start_search("beans")
     assert "redirects are never followed" in str(caught.value)
+
+
+def test_request_id_sentence_omits_the_query_string() -> None:
+    reply = httpx2.Response(502, text="bad gateway", headers={"Content-Type": "text/html"})
+    client = sync_client(lambda _request: reply, Clock(), max_retries=0)
+    with pytest.raises(APIError) as caught:
+        client.list_searches(page=2, count=50)
+    assert "GET /search." in str(caught.value)
+    assert "?" not in str(caught.value)
+
+
+def test_a_timed_out_post_names_a_timeout_as_its_cause() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("slow", request=request)
+
+    client = sync_client(handler, Clock(), max_retries=0)
+    with pytest.raises(SearchOutcomeUnknownError) as caught:
+        client.perform_search(["a"])
+    assert isinstance(caught.value.__cause__, APITimeoutError)
 
 
 def test_a_redirect_after_a_reset_is_an_outcome_unknown_error() -> None:

@@ -1,7 +1,6 @@
 """Turn a received response into the contract's error."""
 
 import dataclasses
-import json
 import math
 from collections.abc import Sequence
 from http import HTTPStatus
@@ -131,6 +130,35 @@ def classify_response(
     )
 
 
+def _body_ray_id(body: dict[str, object] | None) -> str | None:
+    if body is None:
+        return None
+    ray_id = body.get("ray_id")
+    return ray_id if isinstance(ray_id, str) else None
+
+
+def with_body_ray_id(
+    meta: ResponseMeta, identity: RequestIdentity, body: dict[str, object] | None
+) -> tuple[ResponseMeta, RequestIdentity]:
+    """Take the Ray ID from a JSON body when no header gave one.
+
+    Args:
+        meta: The response's metadata.
+        identity: The request the error belongs to.
+        body: The decoded JSON object, if any.
+
+    Returns:
+        The metadata and the identity, with the body's Ray ID when the headers had none.
+    """
+    ray_id = _body_ray_id(body)
+    if meta.ray_id is not None or ray_id is None:
+        return meta, identity
+    meta = dataclasses.replace(meta, ray_id=ray_id)
+    if not identity.ray_ids or identity.ray_ids[-1] != ray_id:
+        identity = dataclasses.replace(identity, ray_ids=(*identity.ray_ids, ray_id))
+    return meta, identity
+
+
 @final
 class ResponseErrors:
     """Classify responses and build their errors."""
@@ -146,7 +174,7 @@ class ResponseErrors:
     def typed_body(self, response: Response) -> tuple[str | None, dict[str, object] | None]:
         try:
             body = self.body_json(response)
-        except (DecodeError, UnicodeDecodeError, json.JSONDecodeError):
+        except DecodeError:
             return None, None
         if not isinstance(body, dict):
             return None, None
@@ -167,6 +195,7 @@ class ResponseErrors:
         search_state: SearchState | None = None,
         search_id: str | None = None,
         identity: RequestIdentity | None = None,
+        is_post: bool = False,
     ) -> NoReturn:
         """Classify a response and raise the contract's error, with the message suffix.
 
@@ -182,6 +211,7 @@ class ResponseErrors:
             search_id: The ID of the search the call is about.
             identity: The request the error belongs to; built from the other arguments when
                 omitted.
+            is_post: Whether the request is POST /search.
 
         Raises:
             error: The contract's error for the response.
@@ -201,10 +231,16 @@ class ResponseErrors:
                 idempotency_key=idempotency_key,
                 search_state=search_state,
                 identity=identity,
+                body=body,
+                is_post=is_post,
             )
         retry_after = parse_retry_after(response, now=self.clock.now())
-        meta = self.decode_response(response, idempotency_key=idempotency_key)
-        meta, identity = self._with_body_ray_id(meta, identity, body)
+        meta = self.decode_response(
+            response,
+            idempotency_key=idempotency_key,
+            replayed=response.replayed if is_post else False,
+        )
+        meta, identity = with_body_ray_id(meta, identity, body)
         classified = classify_response(response, body_type, body)
         cls = classified.cls
         if cls is NotFoundError:
@@ -254,37 +290,10 @@ class ResponseErrors:
                 response=response,
                 attempts=attempts,
                 identity=identity,
+                meta=meta,
+                body=body,
             )
         raise error
-
-    @staticmethod
-    def _with_body_ray_id(
-        meta: ResponseMeta, identity: RequestIdentity, body: dict[str, object] | None
-    ) -> tuple[ResponseMeta, RequestIdentity]:
-        """Take the Ray ID from a JSON body when no header gave one.
-
-        Args:
-            meta: The response's metadata.
-            identity: The request the error belongs to.
-            body: The decoded JSON object, if any.
-
-        Returns:
-            The metadata and the identity, with the body's Ray ID when the headers had none.
-        """
-        if meta.ray_id is not None or body is None or not isinstance(body.get("ray_id"), str):
-            return meta, identity
-        ray_id = cast("str", body["ray_id"])
-        meta = ResponseMeta(
-            request_id=meta.request_id,
-            ray_id=ray_id,
-            credits=meta.credits,
-            rate_limit=meta.rate_limit,
-            idempotency_key=meta.idempotency_key,
-            replayed=meta.replayed,
-        )
-        if not identity.ray_ids:
-            identity = dataclasses.replace(identity, ray_ids=(ray_id,))
-        return meta, identity
 
     def _wait_sentence(
         self,
@@ -401,9 +410,19 @@ class ResponseErrors:
         search_state: SearchState | None = None,
         cause: BaseException | None = None,
         identity: RequestIdentity | None = None,
+        body: dict[str, object] | None = None,
+        is_post: bool = False,
     ) -> UnexpectedResponseError:
         if identity is None:
             identity = self.identity_for(response, method, path, request_ids, ray_ids)
+        meta = self.decode_response(
+            response,
+            idempotency_key=idempotency_key,
+            replayed=response.replayed if is_post else False,
+        )
+        if body is None:
+            _, body = self.typed_body(response)
+        meta, identity = with_body_ray_id(meta, identity, body)
         if HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST:
             location = response.header("Location")
             message = (
@@ -428,7 +447,7 @@ class ResponseErrors:
             message,
             status=response.status,
             identity=identity,
-            meta=self.decode_response(response, idempotency_key=idempotency_key),
+            meta=meta,
             attempts=attempts,
             key=idempotency_key,
             content_type=self.content_type(response),
@@ -452,6 +471,8 @@ class ResponseErrors:
         search_state: SearchState | None = None,
         cause: BaseException | None = None,
         identity: RequestIdentity | None = None,
+        body: dict[str, object] | None = None,
+        is_post: bool = False,
     ) -> NoReturn:
         error = self.unexpected_error(
             response,
@@ -464,6 +485,8 @@ class ResponseErrors:
             search_state=search_state,
             cause=cause,
             identity=identity,
+            body=body,
+            is_post=is_post,
         )
         if (
             HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST
@@ -481,6 +504,7 @@ class ResponseErrors:
                 response=response,
                 attempts=attempts,
                 identity=identity,
+                body=body,
             )
         raise error
 
@@ -496,6 +520,8 @@ class ResponseErrors:
         response: Response | None,
         attempts: int | None = None,
         identity: RequestIdentity | None = None,
+        meta: ResponseMeta | None = None,
+        body: dict[str, object] | None = None,
     ) -> NoReturn:
         if identity is None:
             identity = RequestIdentity(
@@ -506,25 +532,40 @@ class ResponseErrors:
                 last_response_at=response.arrived_at if response is not None else None,
                 last_attempt_at=state.first_sent_at.timestamp() if response is None else None,
             )
+        if response is not None and meta is None:
+            meta = self.decode_response(response, idempotency_key=state.idempotency_key)
+        if response is not None and body is None and meta is not None and meta.ray_id is None:
+            _, body = self.typed_body(response)
+        if meta is not None:
+            meta, identity = with_body_ray_id(meta, identity, body)
         raise outcome_unknown_error(
             state,
             attempts=attempts if attempts is not None else max(1, len(request_ids)),
             identity=identity,
-            meta=(
-                self.decode_response(response, idempotency_key=state.idempotency_key)
-                if response is not None
-                else None
-            ),
+            meta=meta,
             retry_after=parse_retry_after(response, now=self.clock.now()) if response else None,
             cause=last_error,
         )
 
-    def decode_response(self, response: Response, *, idempotency_key: str | None) -> ResponseMeta:
-        return response_meta(
+    def decode_response(
+        self,
+        response: Response,
+        *,
+        idempotency_key: str | None,
+        replayed: bool = False,
+        include_body_ray: bool = False,
+    ) -> ResponseMeta:
+        meta = response_meta(
             response,
             idempotency_key=idempotency_key,
-            replayed=response.replayed,
+            replayed=replayed,
         )
+        if include_body_ray and meta.ray_id is None:
+            _, body = self.typed_body(response)
+            ray_id = _body_ray_id(body)
+            if ray_id is not None:
+                meta = dataclasses.replace(meta, ray_id=ray_id)
+        return meta
 
     def body_json(self, response: Response) -> object:
         return decode_response_json(response.body, response.unsupported_encoding)

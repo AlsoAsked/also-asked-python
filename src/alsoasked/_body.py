@@ -92,7 +92,13 @@ class BodyReader:
         """
         if raw.is_stream_consumed:
             # Mock and in-memory transports hand back an already-decoded response.
-            return raw.read()
+            body = raw.read()
+            try:
+                _ = BodyDecoder(raw.headers.get("Content-Encoding"))
+            except UnsupportedEncodingError as exc:
+                exc.body = body
+                raise
+            return body
         try:
             decoder = BodyDecoder(raw.headers.get("Content-Encoding"))
         except UnsupportedEncodingError as exc:
@@ -127,7 +133,13 @@ class BodyReader:
                 response's Content-Encoding.
         """
         if raw.is_stream_consumed:
-            return await raw.aread()
+            body = await raw.aread()
+            try:
+                _ = BodyDecoder(raw.headers.get("Content-Encoding"))
+            except UnsupportedEncodingError as exc:
+                exc.body = body
+                raise
+            return body
         try:
             decoder = BodyDecoder(raw.headers.get("Content-Encoding"))
         except UnsupportedEncodingError as exc:

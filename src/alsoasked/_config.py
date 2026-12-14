@@ -431,14 +431,19 @@ def validate_coordinates(coordinates: Coordinates | None) -> Coordinates | None:
         The coordinates, or ``None``.
 
     Raises:
-        InvalidArgumentError: If a coordinate isn't a finite number.
+        InvalidArgumentError: If ``coordinates`` isn't a ``Coordinates`` or a coordinate isn't a
+            finite number.
     """
     if coordinates is None:
         return None
-    if not _is_number(coordinates.latitude) or not _is_number(coordinates.longitude):
+    raw = cast("object", coordinates)
+    if not isinstance(raw, Coordinates):
         msg = "coordinates must hold two finite numbers."
         raise InvalidArgumentError("coordinates", msg)
-    if not (math.isfinite(coordinates.latitude) and math.isfinite(coordinates.longitude)):
+    if not _is_number(raw.latitude) or not _is_number(raw.longitude):
         msg = "coordinates must hold two finite numbers."
         raise InvalidArgumentError("coordinates", msg)
-    return coordinates
+    if not (math.isfinite(raw.latitude) and math.isfinite(raw.longitude)):
+        msg = "coordinates must hold two finite numbers."
+        raise InvalidArgumentError("coordinates", msg)
+    return raw

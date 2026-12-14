@@ -9,7 +9,6 @@ and ``follow_redirects=False``; no httpx2 exception escapes the public API.
 
 import asyncio
 import dataclasses
-import json
 import random
 import uuid
 from collections.abc import Awaitable, Callable
@@ -20,7 +19,7 @@ import httpx2
 
 from alsoasked._body import BodyFailureError, BodyReader, BodyTimeoutError
 from alsoasked._bounded import attempt_window, is_bounded
-from alsoasked._call import Call, CallOptions, Deadline
+from alsoasked._call import Call, CallOptions, Deadline, ResponseLike
 from alsoasked._codec import DecodeError
 from alsoasked._config import (
     LOCAL_OVERHEAD_GRACE,
@@ -204,6 +203,15 @@ class Transport:
         )
 
     def _engine_for(self, call: Call) -> Engine:
+        def meta(response: ResponseLike, key: str | None) -> ResponseMeta:
+            raw = cast("Response", response)
+            return self.errors.decode_response(
+                raw,
+                idempotency_key=key,
+                replayed=call.is_post and raw.replayed,
+                include_body_ray=raw.status >= HTTPStatus.MULTIPLE_CHOICES,
+            )
+
         return Engine(
             call,
             now=self.clock.now,
@@ -212,9 +220,7 @@ class Transport:
             retry_after=lambda response: parse_retry_after(
                 cast("Response", response), now=self.clock.now()
             ),
-            meta=lambda response, key: self.errors.decode_response(
-                cast("Response", response), idempotency_key=key
-            ),
+            meta=meta,
             raise_response_error=lambda response: self.errors.raise_response_error(
                 cast("Response", response),
                 method=call.method,
@@ -226,6 +232,7 @@ class Transport:
                 search_state=call.search_state,
                 search_id=call.search_id,
                 identity=call.identity(),
+                is_post=call.is_post,
             ),
         )
 
@@ -507,7 +514,7 @@ class Transport:
                 return False
             typed = cast("dict[str, object]", wire)
             return typed.get("deleted") is True
-        except (DecodeError, UnicodeDecodeError, json.JSONDecodeError, AlsoAskedError):
+        except (DecodeError, AlsoAskedError):
             return False
 
     async def _confirm_deleted_async(
@@ -542,5 +549,5 @@ class Transport:
                 return False
             typed = cast("dict[str, object]", wire)
             return typed.get("deleted") is True
-        except (DecodeError, UnicodeDecodeError, json.JSONDecodeError, AlsoAskedError):
+        except (DecodeError, AlsoAskedError):
             return False

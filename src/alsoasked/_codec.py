@@ -5,9 +5,9 @@ Unknown fields are ignored. A missing or null non-nullable field takes the manif
 """
 
 import copy
-import dataclasses
 import datetime as dt
 import json
+import math
 import re
 from collections import Counter
 from typing import cast
@@ -27,6 +27,8 @@ from alsoasked._models import (
 )
 
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
+MAX_OFFSET_HOURS = 23
+MAX_OFFSET_MINUTES = 59
 
 
 class DecodeError(Exception):
@@ -58,7 +60,11 @@ def parse_datetime(value: object, *, default: dt.datetime | None = None) -> dt.d
         return default
     offset = dt.timedelta(0)
     if match["sign"] is not None:
-        offset = dt.timedelta(hours=int(match["offset_hour"]), minutes=int(match["offset_minute"]))
+        offset_hours = int(match["offset_hour"])
+        offset_minutes = int(match["offset_minute"])
+        if offset_hours > MAX_OFFSET_HOURS or offset_minutes > MAX_OFFSET_MINUTES:
+            return default
+        offset = dt.timedelta(hours=offset_hours, minutes=offset_minutes)
         offset = -offset if match["sign"] == "-" else offset
     try:
         parsed = dt.datetime(
@@ -71,9 +77,9 @@ def parse_datetime(value: object, *, default: dt.datetime | None = None) -> dt.d
             int((match["fraction"] or "0")[:6].ljust(6, "0")),
             tzinfo=dt.timezone(offset),
         )
-    except ValueError:
+        return parsed.astimezone(dt.UTC)
+    except (ValueError, OverflowError):
         return default
-    return parsed.astimezone(dt.UTC)
 
 
 def _text(value: object, default: str = "") -> str:
@@ -100,7 +106,11 @@ def _boolean(value: object, default: bool | None = False) -> bool | None:
 def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return float(value)
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 JsonObject = dict[str, object]
@@ -197,8 +207,7 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
     if not isinstance(search_id, str):
         msg = "response has no search id"
         raise DecodeError(msg)
-    queries_present = data.get("queries") is not None
-    search = Search(
+    return Search(
         id=search_id,
         language=_optional_text(data.get("language")),
         region=_optional_text(data.get("region")),
@@ -212,8 +221,8 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         cached_at=parse_datetime(data.get("cached_at")),
         queries=tuple(decode_query(item) for item in _list(data.get("queries"))),
         meta=meta,
+        _queries_present=data.get("queries") is not None,
     )
-    return dataclasses.replace(search, _queries_present=queries_present)
 
 
 def decode_search_summary(wire: object) -> SearchSummary:
@@ -443,6 +452,15 @@ def normalise_v1(body: JsonObject) -> JsonObject:
     return out
 
 
+def _reject_json_constant(constant: str) -> object:
+    msg = f"invalid JSON constant {constant}"
+    raise ValueError(msg)
+
+
+def _parse_json(text: str) -> object:
+    return cast("object", json.loads(text, parse_constant=_reject_json_constant))
+
+
 def decode_webhook(raw: bytes) -> WebhookEvent:
     """Decode an authentic webhook body into its event envelope.
 
@@ -457,8 +475,8 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
         The webhook event.
     """
     try:
-        body = cast("object", json.loads(raw.decode("utf-8")))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        body = _parse_json(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
         msg = f"body isn't JSON: {exc}"
         raise DecodeError(msg) from exc
     if not isinstance(body, dict):
@@ -469,10 +487,13 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
     if not is_v1 and not isinstance(body_object["event_id"], str):
         msg = "event_id isn't a JSON string"
         raise DecodeError(msg)
-    if is_v1:
-        body_object = normalise_v1(body_object)
     try:
+        if is_v1:
+            body_object = normalise_v1(body_object)
         search = decode_search(body_object)
+    except RecursionError as exc:
+        msg = "body can't be decoded: body is nested too deeply"
+        raise DecodeError(msg) from exc
     except DecodeError as exc:
         msg = f"body can't be decoded: {exc}"
         raise DecodeError(msg) from exc
@@ -505,4 +526,13 @@ def decode_response_json(body: bytes, unsupported_encoding: str | None = None) -
     if not body:
         msg = "empty body"
         raise DecodeError(msg)
-    return cast("object", json.loads(body.decode("utf-8")))
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        msg = f"body isn't UTF-8: {exc}"
+        raise DecodeError(msg) from exc
+    try:
+        return _parse_json(text)
+    except (ValueError, RecursionError) as exc:
+        msg = f"body isn't valid JSON: {exc}"
+        raise DecodeError(msg) from exc

@@ -116,3 +116,28 @@ def test_a_reset_beyond_the_last_formattable_date_makes_the_rate_limit_missing()
     assert last is not None
     assert last.reset_at == dt.datetime(9999, 12, 31, 23, 59, 59, tzinfo=dt.UTC)
     assert _meta(**rate, **{"X-RateLimit-Reset": "253402300800"}).rate_limit is None
+
+
+def test_odd_header_values_decode_as_absent() -> None:
+    reset_ms = response(
+        headers={
+            "X-RateLimit-Limit": "10",
+            "X-RateLimit-Remaining": "5",
+            "X-RateLimit-Reset": "1796126400000",
+        }
+    )
+    assert response_meta(reset_ms).rate_limit is None
+    reset_ok = response(
+        headers={
+            "X-RateLimit-Limit": "10",
+            "X-RateLimit-Remaining": "5",
+            "X-RateLimit-Reset": "1796126400",
+        }
+    )
+    rate_limit = response_meta(reset_ok).rate_limit
+    assert rate_limit is not None
+    assert rate_limit.reset_at == dt.datetime.fromtimestamp(1796126400, tz=dt.UTC)
+    # Any number of digits parses without overflow, clamped to a year.
+    assert parse_retry_after(response(headers={"Retry-After": "9" * 5000}), now=0.0) == 31536000
+    assert parse_retry_after(response(headers={"Retry-After": "9" * 400}), now=0.0) == 31536000
+    assert response_meta(response(headers={"X-AlsoAsked-Credits": "9" * 5000})).credits is None

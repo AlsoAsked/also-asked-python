@@ -109,6 +109,28 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
   outcome-unknown error carries as its `__cause__` carries them too.
 - A `SearchWaitTimeoutError` raised during a poll now carries that poll's metadata: none when no attempt of the poll
   got a response, instead of the previous poll's, whose request ID wasn't among the error's `request_ids`.
+- `meta.replayed` is `True` only for the response of `POST /search`. `get_account`, `list_searches`, `get_search`,
+  `delete_search` and `wait_for_search` report `False`, and `perform_search` carries the POST's value through its
+  polls; an `Idempotent-Replayed` header on a `GET` or `DELETE` used to set it.
+- A response body that isn't usable JSON is an SDK error instead of a raw Python exception: an integer too long to
+  convert, an array or object nested too deeply, or the non-standard `NaN`, `Infinity` and `-Infinity` make a 2xx an
+  `UnexpectedResponseError`, an error response an untyped `APIError`, and a webhook a `WebhookMalformedBodyError`.
+  They raised `ValueError` or `RecursionError`. A coordinate too large for a float, or one that isn't finite, decodes
+  as missing instead of raising `OverflowError`.
+- A timestamp whose offset has more than 23 hours or 59 minutes decodes as missing: `+05:60` was read as `+06:00`. One
+  that converts to a UTC time before year 1 or after year 9999 decodes as missing instead of raising `OverflowError`.
+- An `UnexpectedResponseError` for a 2xx body that doesn't decode carries the response's `retry_after`, and one from a
+  poll of `perform_search` carries the `idempotency_key`.
+- The Ray ID of a Cloudflare JSON body (`ray_id`) is used by every error a response ends in: a 3xx, a 2xx that doesn't
+  decode, a `SearchOutcomeUnknownError`, and a timeout or connection error after it. It is in `ray_ids` after the Ray
+  IDs of the earlier attempts, and `ray_id` and `ray_ids` agree; a body's Ray ID used to be left out when an earlier
+  attempt's header had one, and missing from `ray_id` while present in `ray_ids`.
+- A 2xx whose `Content-Encoding` the SDK can't decode is an `UnexpectedResponseError` with an `http_client` whose
+  transport has already read the body (`httpx2.MockTransport`, say), as with a real one. It used to succeed.
+- `coordinates` that isn't a `Coordinates` (a dict, say) is an `InvalidArgumentError`, and a webhook signing key that
+  isn't a string is a `ConfigurationError`; both raised `AttributeError` or `TypeError`. A webhook header whose value
+  is neither text, bytes nor a list counts as missing.
+- A successful response's JSON is parsed once instead of twice, so a large search decodes faster.
 
 ## [1.0.1] - 2026-12-12
 

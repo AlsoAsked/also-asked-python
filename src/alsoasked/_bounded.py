@@ -189,8 +189,9 @@ def attempt_window(seconds: float | None) -> Generator[None]:
     if seconds is None:
         yield
         return
+    previous = cast("float | None", getattr(_WINDOW, "end", None))
     _WINDOW.end = time.monotonic() + seconds
     try:
         yield
     finally:
-        _WINDOW.end = None
+        _WINDOW.end = previous

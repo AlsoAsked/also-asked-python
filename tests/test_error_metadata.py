@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 KEY = "aa-sandbox-" + "0" * 32
+SEARCH_ID = "9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba"
 ANSWERED = {
     "Content-Type": "application/json",
     "X-Request-Id": "req_1",
@@ -31,6 +32,27 @@ ANSWERED = {
     "Retry-After": "2",
 }
 INTERNAL = b'{"status": "internal_server", "message": "x"}'
+SEARCH_HEADERS = {
+    "X-Request-Id": "req_1",
+    "CF-Ray": "8f01-LHR",
+    "X-AlsoAsked-Credits": "7",
+}
+
+
+def _search(status: str) -> dict[str, object]:
+    return {
+        "id": SEARCH_ID,
+        "language": "en",
+        "region": "gb",
+        "status": status,
+        "deleted": False,
+        "depth": 2,
+        "cached": False,
+        "created_at": "2026-12-01T12:00:00+00:00",
+        "updated_at": "2026-12-01T12:00:00+00:00",
+        "cached_at": None,
+        "queries": None if status == "running" else [],
+    }
 
 
 def _client(
@@ -164,3 +186,87 @@ def test_a_wait_timeout_before_the_next_polls_first_attempt_carries_the_last_pol
         _ = client.wait_for_search("s1", wait_timeout=5)
     error = caught.value
     assert (error.request_id, error.ray_id, error.credits) == ("req_1", "ray-1", 995)
+
+
+def test_wait_timeout_in_the_first_poll_gap_keeps_the_posts_metadata() -> None:
+    client = _client(
+        [
+            httpx2.Response(502, text="bad gateway", headers={"Content-Type": "text/html"}),
+            httpx2.Response(200, json=_search("running"), headers=SEARCH_HEADERS),
+            httpx2.Response(
+                429,
+                json={"status": "rate_limit_exceeded", "message": "slow"},
+                headers={**SEARCH_HEADERS, "Retry-After": "600"},
+            ),
+        ]
+    )
+    with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught:
+        _ = client.perform_search(["a", "b"], wait_timeout=60)
+    assert caught.value.ray_id == "8f01-LHR"
+    assert caught.value.credits == 7
+
+
+def test_deadline_cutting_a_5xx_backoff_keeps_the_last_responses_metadata() -> None:
+    client = _client(
+        [
+            httpx2.Response(
+                500, json={"status": "internal_server", "message": "x"}, headers=SEARCH_HEADERS
+            )
+        ]
+    )
+    with pytest.raises(alsoasked.APITimeoutError) as caught:
+        _ = client.get_account(deadline=0.01)
+    assert caught.value.ray_id == "8f01-LHR"
+    assert caught.value.credits == 7
+    assert "before a response arrived" not in str(caught.value)
+
+
+def test_a_2xx_decode_failure_keeps_retry_after_and_the_body_ray_id() -> None:
+    client = _client(
+        [
+            httpx2.Response(
+                200,
+                content=b"<html>",
+                headers={"Content-Type": "text/html", "Retry-After": "7"},
+            )
+        ]
+    )
+    with pytest.raises(alsoasked.UnexpectedResponseError) as caught:
+        _ = client.get_account()
+    assert caught.value.retry_after == 7.0
+
+    client = _client([httpx2.Response(200, json={"ray_id": "body-ray"})])
+    with pytest.raises(alsoasked.UnexpectedResponseError) as ray_error:
+        _ = client.get_account()
+    assert ray_error.value.ray_id == "body-ray"
+    assert ray_error.value.ray_ids == ("body-ray",)
+    assert "Ray ID body-ray" in str(ray_error.value)
+
+
+def test_body_ray_ids_stay_consistent_across_attempts_and_redirects() -> None:
+    client = _client(
+        [
+            httpx2.Response(
+                302,
+                headers={"Location": "https://elsewhere.invalid"},
+                json={"ray_id": "body-ray"},
+            )
+        ],
+        max_retries=0,
+    )
+    with pytest.raises(alsoasked.UnexpectedResponseError) as redirect:
+        _ = client.get_account()
+    assert redirect.value.ray_id == "body-ray"
+    assert redirect.value.ray_ids == ("body-ray",)
+
+    client = _client(
+        [
+            httpx2.Response(500, headers={"CF-Ray": "hdr-ray"}, content=b"x"),
+            httpx2.Response(500, json={"status": "internal_server", "ray_id": "body-ray"}),
+        ],
+        max_retries=1,
+    )
+    with pytest.raises(alsoasked.ServerError) as server:
+        _ = client.get_account()
+    assert server.value.ray_id == "body-ray"
+    assert server.value.ray_ids == ("hdr-ray", "body-ray")

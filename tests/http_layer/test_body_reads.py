@@ -16,8 +16,9 @@ from transport_support import record_sleep, response, transport
 
 from alsoasked._body import BodyFailureError, BodyReader, BodyTimeoutError
 from alsoasked._call import Deadline
+from alsoasked._codec import DecodeError
 from alsoasked._config import Clock
-from alsoasked._decoding import BodyDecodeError
+from alsoasked._decoding import BodyDecodeError, UnsupportedEncodingError
 
 
 def test_body_read_failures_and_timeout_marker() -> None:
@@ -38,8 +39,31 @@ def test_body_read_failures_and_timeout_marker() -> None:
     with pytest.raises(BodyDecodeError):
         client.body.read_body_bytes(raw)
     assert client.errors.body_json(response(body=b'{"ok": true}')) == {"ok": True}
-    with pytest.raises(UnicodeDecodeError):
+    with pytest.raises(DecodeError):
         client.errors.body_json(response(body=b"\xff"))
+
+
+def test_a_consumed_response_still_checks_its_content_encoding() -> None:
+    client = transport()
+    raw = httpx2.Response(200, content=b"{}", headers={"Content-Encoding": "compress"})
+    _ = raw.read()
+    assert raw.is_stream_consumed
+    with pytest.raises(UnsupportedEncodingError) as caught:
+        client.body.read_body_bytes(raw)
+    assert caught.value.encoding == "compress"
+    assert caught.value.body == b"{}"
+
+
+@pytest.mark.anyio
+async def test_a_consumed_async_response_still_checks_its_content_encoding() -> None:
+    client = transport()
+    raw = httpx2.Response(200, content=b"{}", headers={"Content-Encoding": "compress"})
+    _ = await raw.aread()
+    assert raw.is_stream_consumed
+    with pytest.raises(UnsupportedEncodingError) as caught:
+        await client.body.read_body_bytes_async(raw)
+    assert caught.value.encoding == "compress"
+    assert caught.value.body == b"{}"
 
 
 @pytest.mark.anyio

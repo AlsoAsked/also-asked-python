@@ -70,6 +70,8 @@ def test_response_error_edge_classification() -> None:
     assert "Retry after 4 seconds" in str(caught_retry.value)
     assert client.errors.typed_body(response(body=b"[]")) == (None, None)
     assert client.errors.typed_body(response(body=b"")) == (None, None)
+    assert client.errors.typed_body(response(body=b'{"x": ' + b"9" * 5000 + b"}")) == (None, None)
+    assert client.errors.typed_body(response(body=b"[" * 2000 + b"]" * 2000)) == (None, None)
     with pytest.raises(DecodeError):
         client.errors.body_json(response(body=b""))
     assert client.errors.body_excerpt(b"\xff") == "\ufffd"
@@ -205,7 +207,7 @@ def test_header_and_outcome_branch_variants() -> None:
             ray_ids=["already"],
             idempotency_key=None,
         )
-    assert caught.value.ray_ids == ("already",)
+    assert caught.value.ray_ids == ("already", "ray-body")
     state = SearchState(
         idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
         search_inputs=SearchInputs(
@@ -269,6 +271,50 @@ def _ambiguous_post() -> Call:
     )
 
 
+def test_body_ray_ids_are_used_for_redirects_and_outcome_unknowns() -> None:
+    client = transport()
+    redirect_body = json.dumps({"ray_id": "body-ray"}).encode()
+    with pytest.raises(UnexpectedResponseError) as redirect:
+        client.errors.raise_response_error(
+            response(
+                302,
+                headers={"Location": "https://elsewhere.invalid"},
+                body=redirect_body,
+            ),
+            method="GET",
+            path="/account",
+            attempts=1,
+            request_ids=[],
+            ray_ids=[],
+            idempotency_key=None,
+        )
+    assert redirect.value.ray_id == "body-ray"
+    assert redirect.value.ray_ids == ("body-ray",)
+    assert "Ray ID body-ray" in str(redirect.value)
+
+    state = _ambiguous_post().search_state
+    assert state is not None
+    outcome_body = json.dumps({"status": "cloudflare_error", "ray_id": "body-ray"}).encode()
+    with pytest.raises(SearchOutcomeUnknownError) as outcome:
+        client.errors.raise_response_error(
+            response(524, body=outcome_body),
+            method="POST",
+            path="/search",
+            attempts=2,
+            request_ids=[],
+            ray_ids=[],
+            idempotency_key=state.idempotency_key,
+            search_state=state,
+            is_post=True,
+        )
+    assert outcome.value.ray_id == "body-ray"
+    assert outcome.value.ray_ids == ("body-ray",)
+    cause = outcome.value.__cause__
+    assert isinstance(cause, APIError)
+    assert cause.ray_id == "body-ray"
+    assert cause.ray_ids == ("body-ray",)
+
+
 def test_an_outcome_unknown_error_chains_its_last_attempts_error() -> None:
     from alsoasked._engine import Sent
 
@@ -285,3 +331,36 @@ def test_an_outcome_unknown_error_chains_its_last_attempts_error() -> None:
     # A response that isn't wrapped, outside a search, is chained as it is.
     plain = transport()._engine_for(Call(method="GET", path="/account", attempt_number=1))
     assert isinstance(plain._last_attempt_cause(response(500, body=internal)), ServerError)
+
+
+def test_malformed_json_and_unsupported_encoding_are_sdk_errors() -> None:
+    for body in (b'{"id": ' + b"9" * 5000 + b"}", b"[" * 2000 + b"]" * 2000):
+        for status, error_type in (
+            (200, UnexpectedResponseError),
+            (400, APIError),
+        ):
+            http = httpx2.Client(
+                transport=httpx2.MockTransport(
+                    lambda _request, status=status, body=body: httpx2.Response(status, content=body)
+                )
+            )
+            client = AlsoAskedClient(
+                KEY, environment=Environment.SANDBOX, http_client=http, max_retries=0
+            )
+            with pytest.raises(error_type):
+                client.get_account()
+            client.close()
+            http.close()
+
+    http = httpx2.Client(
+        transport=httpx2.MockTransport(
+            lambda _request: httpx2.Response(
+                200, content=b"{}", headers={"Content-Encoding": "compress"}
+            )
+        )
+    )
+    client = AlsoAskedClient(KEY, environment=Environment.SANDBOX, http_client=http, max_retries=0)
+    with pytest.raises(UnexpectedResponseError, match="compress"):
+        client.get_account()
+    client.close()
+    http.close()

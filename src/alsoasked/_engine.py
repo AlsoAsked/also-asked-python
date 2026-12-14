@@ -153,10 +153,13 @@ class Engine:
             if response is not None:
                 call.record(response)
                 call.last_response_at = response.arrived_at
-                call.last_response_meta = self._meta(response, call.idempotency_key)
+                meta = self._meta(response, call.idempotency_key)
+                if response.identifier("CF-Ray") is None and meta.ray_id is not None:
+                    call.ray_ids.append(meta.ray_id)
+                call.last_response_meta = meta
                 call.last_response_retry_after = self._retry_after(response)
                 self._remember_identity()
-                outcome = yield from self._handle_response(sent, response)
+                outcome = yield from self._handle_response(sent, response, meta)
                 if outcome is True:
                     continue
                 if outcome is not None:
@@ -165,13 +168,14 @@ class Engine:
             yield from self._retry_connection(sent, response)
 
     def _handle_response(
-        self, sent: Sent, response: ResponseLike
+        self, sent: Sent, response: ResponseLike, meta: ResponseMeta
     ) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta] | Literal[True] | None]:
         """Handle a response that arrived, complete or with a broken body.
 
         Args:
             sent: The attempt result.
             response: The response the server sent.
+            meta: The response's metadata.
 
         Yields:
             Effect: A ``Sleep`` effect before the next attempt.
@@ -183,11 +187,11 @@ class Engine:
         if sent.error is None:
             if sent.confirmed_deleted:
                 self._finish(response)
-                return response, self._meta(response, self.call.idempotency_key)
+                return response, meta
             action = self._classify(response)
             if isinstance(action, Done):
                 self._finish(response)
-                return response, self._meta(response, self.call.idempotency_key)
+                return response, meta
             if isinstance(action, Retry):
                 yield from self._retry(action, response)
                 return _RETRIED
@@ -264,9 +268,15 @@ class Engine:
             draw = _no_draw
         # A poll's 429 isn't a retry maxRetries covers, so its backoff counts its run of 429s.
         rate_limited_poll = call.poll and response.status == HTTPStatus.TOO_MANY_REQUESTS
+        typed_status = None
+        if call.is_post and (
+            response.status == HTTPStatus.CONFLICT
+            or response.status >= HTTPStatus.INTERNAL_SERVER_ERROR
+        ):
+            typed_status = self._typed_status(response)
         return classify(
             response.status,
-            typed_status=self._typed_status(response),
+            typed_status=typed_status,
             is_post=call.is_post,
             poll=call.poll,
             retry_after=self._retry_after(response),

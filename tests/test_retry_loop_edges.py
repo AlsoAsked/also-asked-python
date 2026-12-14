@@ -263,3 +263,37 @@ async def test_the_async_typed_not_found_poll_has_no_search_known_sentence_eithe
         _ = await client.perform_search(["beans", "peas"])
     assert not typed.value.retryable
     assert "was created" not in typed.value.message
+
+
+def test_poll_failure_after_a_retried_post_is_the_polls_own_error() -> None:
+    replies = iter(
+        [
+            httpx2.Response(502, text="bad gateway", headers={"Content-Type": "text/html"}),
+            httpx2.Response(200, content=_search("running"), headers=JSON),
+            httpx2.Response(
+                404,
+                json={"status": "not_found", "message": "gone"},
+                headers={**JSON, "X-Request-Id": "req_1", "CF-Ray": "8f01-LHR"},
+            ),
+        ]
+    )
+    client = _sync(lambda _request: next(replies))
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.NotFoundError):
+        _ = client.perform_search(["a", "b"])
+
+
+def test_poll_decode_failure_keeps_the_posts_key_and_retry_after() -> None:
+    key = "1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1"
+    replies = iter(
+        [
+            httpx2.Response(200, content=_search("running")),
+            httpx2.Response(200, content=b"not json", headers={"Retry-After": "7"}),
+        ]
+    )
+    client = _sync(lambda _request: next(replies))
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.UnexpectedResponseError) as caught:
+        _ = client.perform_search(["beans", "peas"], idempotency_key=key)
+    assert caught.value.idempotency_key == key
+    assert caught.value.retry_after == 7.0

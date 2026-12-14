@@ -190,3 +190,12 @@ def test_the_window_caps_and_ends_socket_timeouts() -> None:
     with _bounded.attempt_window(-1), pytest.raises(read_timeout):
         _ = _bounded._cap(5.0, read_timeout)
     assert _bounded._cap(None, read_timeout) is None
+
+
+def test_a_nested_attempt_window_restores_the_outer_one() -> None:
+    read_timeout = httpcore2.ReadTimeout
+    with _bounded.attempt_window(10.0):
+        with _bounded.attempt_window(0.001):
+            pass
+        assert 9.0 < (_bounded._cap(None, read_timeout) or 0) <= 10.0
+    assert _bounded._cap(None, read_timeout) is None

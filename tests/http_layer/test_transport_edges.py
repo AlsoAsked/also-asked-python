@@ -18,6 +18,7 @@ from typing_extensions import override
 import alsoasked
 from alsoasked import AlsoAskedClient, AsyncAlsoAskedClient
 from alsoasked._call import Call, Deadline, SearchState
+from alsoasked._engine import Sent, Sleep, Slept
 from alsoasked._enums import Environment
 from alsoasked._errors import (
     APIConnectionError,
@@ -26,6 +27,7 @@ from alsoasked._errors import (
     SearchOutcomeUnknownError,
 )
 from alsoasked._models import SearchInputs
+from alsoasked._policy import Retry
 
 
 def test_deadline_expiry_paths() -> None:
@@ -904,3 +906,75 @@ async def test_async_response_retry_sleeps_cut_at_the_wait_bound() -> None:
             wait_deadline=Deadline(0, client.clock.monotonic),
         )
     await http.aclose()
+
+
+def test_the_engine_rejects_a_driver_that_does_not_return_sent() -> None:
+    engine = transport()._engine_for(Call(method="GET", path="/account"))
+    drive = engine.run()
+    next(drive)
+    with pytest.raises(TypeError, match="Sent"):
+        drive.send(Slept())
+
+
+def test_a_deadline_shorter_than_the_backoff_ends_a_connection_retry() -> None:
+    engine = transport()._engine_for(
+        Call(method="GET", path="/account", deadline=Deadline(0.001, lambda: 0.0))
+    )
+    drive = engine.run()
+    next(drive)
+    effect = drive.send(Sent(None, timed_out=False, error=OSError("reset"), sent_at=0.0))
+    assert isinstance(effect, Sleep)
+    with pytest.raises(APITimeoutError):
+        drive.send(Slept())
+
+
+def test_an_expired_conflict_budget_is_recorded_before_the_sleep() -> None:
+    state = SearchState(
+        idempotency_key="1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1",
+        search_inputs=SearchInputs(
+            terms=("x",),
+            language=None,
+            region=None,
+            depth=None,
+            fresh=None,
+            notify_webhooks=None,
+            coordinates=None,
+        ),
+        first_sent_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+    )
+    call = Call(
+        method="POST",
+        path="/search",
+        is_post=True,
+        search_state=state,
+        conflict_deadline=Deadline(0.0, lambda: 0.0),
+    )
+    drive = transport()._engine_for(call)._retry(Retry(0.0, conflict=True), response(409))
+    assert isinstance(next(drive), Sleep)
+    assert state.conflict_budget_exhausted is True
+    drive.close()
+
+
+def test_a_successful_search_body_is_decoded_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    import alsoasked._codec as codec
+
+    original = codec._parse_json
+    calls: list[str] = []
+
+    def counting(text: str) -> object:
+        calls.append(text)
+        return original(text)
+
+    monkeypatch.setattr(codec, "_parse_json", counting)
+    http = httpx2.Client(
+        transport=httpx2.MockTransport(
+            lambda _request: httpx2.Response(
+                200, json={"id": "abc123", "status": "success", "queries": []}
+            )
+        )
+    )
+    client = AlsoAskedClient(KEY, environment=Environment.SANDBOX, http_client=http)
+    assert client.get_search("abc123").id == "abc123"
+    assert len(calls) == 1
+    client.close()
+    http.close()

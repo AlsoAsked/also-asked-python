@@ -25,6 +25,9 @@ from alsoasked import (
 )
 from alsoasked._codec import (
     DecodeError,
+    decode_coordinates,
+    decode_response_json,
+    decode_search,
     decode_webhook,
     normalise_v1,
     parse_datetime,
@@ -66,6 +69,10 @@ def test_parse_datetime_reads_only_rfc_3339_with_a_zone() -> None:
         "2026-02-30T12:00:00Z",
         "2026-12-01T24:00:00Z",
         "2026-12-01T12:00:00+24:00",
+        "2026-12-01T12:00:00+05:60",
+        "2026-12-01T12:00:00+99:00",
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59-01:00",
         "2026-12-01T12:00Z",
         "\uff12026-12-01T12:00:00Z",
     ):
@@ -127,8 +134,31 @@ def test_normalise_v1_nested_results_and_unsuccessful() -> None:
     assert empty["queries"] == []
 
 
+def test_decode_response_json_wraps_malformed_json_and_ignores_unusable_coordinates() -> None:
+    with pytest.raises(DecodeError):
+        decode_response_json(b'{"n": ' + b"9" * 5000 + b"}")
+    with pytest.raises(DecodeError):
+        decode_response_json(b"[" * 2000 + b"]" * 2000)
+    with pytest.raises(DecodeError):
+        decode_response_json(b'{"latitude": NaN, "longitude": 0}')
+    for body in (
+        b'{"latitude": ' + b"9" * 400 + b', "longitude": 1}',
+        b'{"latitude": 1e400, "longitude": 1}',
+    ):
+        wire = decode_response_json(body)
+        assert isinstance(wire, dict)
+        assert decode_coordinates(wire) is None
+
+
 def test_decode_webhook_rejects_bad_bodies() -> None:
-    for raw in (b"", b"not json", b"[]", b'{"event_id":"e"}'):
+    for raw in (
+        b"",
+        b"not json",
+        b"[]",
+        b'{"event_id":"e"}',
+        b'{"event_id": NaN}',
+        b"[" * 2000 + b"]" * 2000,
+    ):
         with pytest.raises(DecodeError):
             decode_webhook(raw)
 
@@ -138,6 +168,13 @@ def test_decode_webhook_rejects_an_event_id_that_is_not_a_string() -> None:
     for event_id in (12345, None, ["e"]):
         with pytest.raises(DecodeError):
             decode_webhook(json.dumps({**body, "event_id": event_id}).encode())
+
+
+def test_a_wire_boolean_depth_is_unknown() -> None:
+    decoded = decode_search(
+        {"id": "abc", "status": "success", "queries": [], "depth": False}, meta=None
+    )
+    assert decoded.depth is None
 
 
 def test_a_signature_joined_with_another_by_a_comma_uses_its_first_element(
@@ -202,11 +239,16 @@ def test_verify_webhook_malformed_body_and_config(monkeypatch: pytest.MonkeyPatc
     for key in ("", "  ", " padded "):
         with pytest.raises(alsoasked.ConfigurationError):
             webhooks.verify_webhook(b"{}", {}, key)
+    with pytest.raises(alsoasked.ConfigurationError):
+        webhooks.verify_webhook(b"{}", {}, cast("str", cast("object", 123)))
     with pytest.raises(TypeError):
         webhooks.verify_webhook("not bytes", {}, KEY)  # type: ignore[arg-type]
     malformed = b"{}"
     with pytest.raises(WebhookMalformedBodyError):
         webhooks.verify_webhook(malformed, _signed(malformed, NOW), KEY)
+    deep = b"[" * 2000 + b"]" * 2000
+    with pytest.raises(WebhookMalformedBodyError):
+        webhooks.verify_webhook(deep, _signed(deep, NOW), KEY)
     # A list-valued header uses its first value; names are case-insensitive.
     headers = {
         "X-ALSOASKED-SIGNATURE": [_signed(SAMPLE_WEBHOOK_BODY, NOW)["x-alsoasked-signature"], "x"],
@@ -323,6 +365,12 @@ def test_model_helper_methods() -> None:
     assert deleted.is_deleted
 
 
+def test_replacing_a_search_keeps_its_query_presence() -> None:
+    search = decode_search({"id": "x", "status": "brand_new", "queries": None})
+    assert not search.is_complete
+    assert not dataclasses.replace(search, meta=None).is_complete
+
+
 def test_client_validation_and_environment() -> None:
     with pytest.raises(alsoasked.ConfigurationError):
         AlsoAskedClient("")
@@ -421,3 +469,9 @@ def test_webhook_bytes_and_sequence_headers(monkeypatch: pytest.MonkeyPatch) -> 
         webhooks.verify_webhook(body, {"X-AlsoAsked-Timestamp": [b"1"]}, KEY)  # type: ignore[list-item]
     with pytest.raises(alsoasked.WebhookVerificationError):
         webhooks.verify_webhook(body, {"X-AlsoAsked-Timestamp": [1]}, KEY)  # type: ignore[list-item]
+    with pytest.raises(alsoasked.WebhookVerificationError):
+        webhooks.verify_webhook(
+            body,
+            cast("Any", {"X-AlsoAsked-Timestamp": 1, **signed}),
+            KEY,
+        )

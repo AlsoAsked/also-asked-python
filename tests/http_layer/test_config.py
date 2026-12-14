@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import platform
+from decimal import Decimal
 from typing import Any, cast
 
+import httpx2
 import pytest
 from transport_support import KEY, config
 
@@ -122,6 +124,8 @@ def test_make_config_and_argument_validation() -> None:
     assert validate_search_id("abc123") == "abc123"
     with pytest.raises(alsoasked.InvalidArgumentError):
         validate_coordinates(Coordinates(latitude=float("inf"), longitude=0))
+    with pytest.raises(alsoasked.InvalidArgumentError):
+        validate_coordinates(cast("Coordinates", cast("object", {"latitude": 1, "longitude": 2})))
     assert validate_coordinates(None) is None
 
 
@@ -134,3 +138,130 @@ def test_new_idempotency_key_uses_the_key_factory() -> None:
 def test_runtime_user_agent_names_the_interpreter() -> None:
     assert _runtime_user_agent().startswith("also-asked-python/")
     assert platform.python_version() in _runtime_user_agent()
+
+
+def _recording_client(log: list[httpx2.Request]) -> alsoasked.AlsoAskedClient:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        log.append(request)
+        return httpx2.Response(200, json={})
+
+    return alsoasked.AlsoAskedClient(
+        KEY,
+        base_url="http://127.0.0.1:9/v1.1",
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+    )
+
+
+def test_non_ascii_credentials_are_rejected_without_echoing_the_key() -> None:
+    secret = "aa-sandbox-\u200b" + "0" * 32
+    with pytest.raises(ConfigurationError) as caught:
+        alsoasked.AlsoAskedClient(secret)
+    assert secret not in str(caught.value)
+    with pytest.raises(ConfigurationError):
+        alsoasked.AlsoAskedClient("aa-sandbox-" + "é" * 32)
+    with pytest.raises(ConfigurationError):
+        alsoasked.AlsoAskedClient(KEY, user_agent_suffix="é")
+
+
+def test_option_types_are_validated() -> None:
+    for options in (
+        {"max_retries": 2.5},
+        {"max_retries": "3"},
+        {"request_timeout": "5"},
+        {"max_retry_wait": "5"},
+    ):
+        with pytest.raises(ConfigurationError):
+            alsoasked.AlsoAskedClient(KEY, **options)
+    with pytest.raises(ConfigurationError):
+        alsoasked.AlsoAskedClient(cast("str", cast("object", b"aa-sandbox-" + b"0" * 32)))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/v1.1?x=1",
+        "https://example.com/v1.1#frag",
+        "https://user:pw@example.com/v1.1",
+        "https://exa mple.com/v1.1",
+        "https://example.com//",
+        "https://example.com/v1.1//",
+        "https://example.com//v1.1",
+    ],
+)
+def test_base_url_rejects_malformed_forms(url: str) -> None:
+    with pytest.raises(ConfigurationError):
+        validate_base_url(url)
+
+
+def test_a_non_string_base_url_is_a_configuration_error() -> None:
+    with pytest.raises(ConfigurationError):
+        validate_base_url(cast("str", cast("object", None)))
+
+
+def test_local_failures_are_not_retried_or_reported_as_network_failures() -> None:
+    log: list[httpx2.Request] = []
+    client = _recording_client(log)
+    with pytest.raises(alsoasked.InvalidArgumentError):
+        client.perform_search(
+            ["a"],
+            coordinates=alsoasked.Coordinates(
+                latitude=cast("float", cast("object", Decimal("1.5"))),
+                longitude=cast("float", cast("object", Decimal("2.5"))),
+            ),
+        )
+    client._http.close()
+    with pytest.raises(alsoasked.ConfigurationError, match="closed"):
+        client.get_account()
+    with pytest.raises(alsoasked.ConfigurationError, match="closed"):
+        client.perform_search(["a"])
+    assert log == []
+
+
+@pytest.mark.parametrize(
+    ("options", "argument"),
+    [
+        ({"terms": "a\ud800"}, "terms"),
+        ({"terms": ["a", "b\udfff"]}, "terms"),
+        ({"terms": "a", "language": object()}, "language"),
+        ({"terms": "a", "region": 5}, "region"),
+        ({"terms": "a", "fresh": "yes"}, "fresh"),
+        ({"terms": "a", "wait_timeout": "5"}, "wait_timeout"),
+        ({"terms": "a", "wait_timeout": float("nan")}, "wait_timeout"),
+        ({"terms": "a", "deadline": "1"}, "deadline"),
+        ({"terms": "a", "deadline": -1}, "deadline"),
+        ({"terms": "a", "idempotency_key": 5}, "idempotency_key"),
+        ({"terms": "a", "coordinates": {"latitude": 1, "longitude": 2}}, "coordinates"),
+    ],
+)
+def test_call_arguments_are_validated_before_anything_is_sent(
+    options: dict[str, object], argument: str
+) -> None:
+    log: list[httpx2.Request] = []
+    client = _recording_client(log)
+    with pytest.raises(alsoasked.InvalidArgumentError) as caught:
+        client.perform_search(**options)  # type: ignore[arg-type]
+    assert caught.value.argument == argument
+    assert log == []
+
+
+def test_ids_and_durations_of_the_wrong_type_are_invalid_arguments() -> None:
+    client = _recording_client([])
+    with pytest.raises(alsoasked.InvalidArgumentError):
+        client.get_search(cast("str", cast("object", 5)))
+    with pytest.raises(alsoasked.InvalidArgumentError):
+        client.wait_for_search("abc123", wait_timeout=cast("float", cast("object", "5")))
+    with pytest.raises(alsoasked.InvalidArgumentError):
+        client.get_account(deadline=cast("float", cast("object", "1")))
+
+
+def test_depth_page_and_count_must_be_integers() -> None:
+    client = _recording_client([])
+    with pytest.raises(alsoasked.InvalidArgumentError) as depth:
+        client.perform_search("a", depth=cast("int", cast("object", "2")))
+    assert depth.value.argument == "depth"
+    with pytest.raises(alsoasked.InvalidArgumentError) as page:
+        client.list_searches(page=cast("int", cast("object", "1")))
+    assert page.value.argument == "page"
+    with pytest.raises(alsoasked.InvalidArgumentError) as count:
+        client.list_searches(count=cast("int", cast("object", 1.5)))
+    assert count.value.argument == "count"

@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Final, cast
 
-from alsoasked._codec import decode_webhook
+from alsoasked._codec import DecodeError, decode_webhook
 from alsoasked._enums import WebhookVerificationReason
 from alsoasked._errors import (
     ConfigurationError,
@@ -55,8 +55,9 @@ def _header_text(value: object) -> str | None:
     """
     raw = value
     if not isinstance(raw, bytes | str):
-        values = cast("Sequence[object]", raw)
-        raw = values[0] if values else None
+        if not isinstance(raw, Sequence):
+            return None
+        raw = raw[0] if raw else None
     if isinstance(raw, bytes):
         raw = raw.decode("latin-1")
     if not isinstance(raw, str):
@@ -85,11 +86,11 @@ def _is_printable_ascii(character: str) -> bool:
 
 
 def _verify_signing_key(signing_key: str) -> None:
-    if (
-        not signing_key
-        or not _is_printable_ascii(signing_key[0])
-        or not _is_printable_ascii(signing_key[-1])
-    ):
+    raw_key = cast("object", signing_key)
+    if not isinstance(raw_key, str):
+        msg = "The webhook signing key must be a string."
+        raise ConfigurationError(msg)
+    if not raw_key or not _is_printable_ascii(raw_key[0]) or not _is_printable_ascii(raw_key[-1]):
         msg = (
             "The webhook signing key is empty, or its first or last character is a space, a "
             "control character or outside printable ASCII."
@@ -136,8 +137,8 @@ def verify_webhook(
         ...     queue(event.search.id)
 
     Raises:
-        ConfigurationError: If the signing key is empty, or its first or last character is a
-            space, a control character or outside printable ASCII.
+        ConfigurationError: If the signing key isn't a string, is empty, or its first or last
+            character is a space, a control character or outside printable ASCII.
         TypeError: If ``raw_body`` isn't ``bytes``, for example a parsed object.
         WebhookMalformedBodyError: If the signature is valid but the body isn't a v1 or v1.1 event.
         WebhookVerificationError: If a header is missing or malformed, the signature doesn't match
@@ -194,7 +195,7 @@ def verify_webhook(
         )
     try:
         return decode_webhook(raw_body)
-    except Exception as exc:
+    except DecodeError as exc:
         msg = "The webhook body is authentic but empty, not a JSON object or can't be decoded."
         raise WebhookMalformedBodyError(msg) from exc
 

@@ -4,9 +4,8 @@ Nothing here performs I/O, so the two clients differ only in how they send and s
 """
 
 import dataclasses
-import json
 from collections.abc import Callable
-from typing import Literal, overload
+from typing import Literal, cast, overload
 
 from alsoasked._call import Deadline, SearchState
 from alsoasked._codec import (
@@ -29,9 +28,8 @@ from alsoasked._models import (
     SearchInputs,
     SearchPage,
 )
-from alsoasked._response import Response
-
-DECODE_ERRORS = (DecodeError, UnicodeDecodeError, json.JSONDecodeError)
+from alsoasked._response import Response, parse_retry_after
+from alsoasked._response_errors import with_body_ray_id
 
 
 def response_json(response: Response) -> object:
@@ -70,6 +68,10 @@ def response_identity(
     )
 
 
+def _body_object(wire: object) -> dict[str, object] | None:
+    return cast("dict[str, object]", wire) if isinstance(wire, dict) else None
+
+
 def unexpected_decode(
     response: Response,
     meta: ResponseMeta,
@@ -81,6 +83,7 @@ def unexpected_decode(
     resend_key: str | None = None,
     search_id: str | None = None,
     search_known: bool = False,
+    body: dict[str, object] | None = None,
 ) -> UnexpectedResponseError:
     """Build the error for a 2xx body that doesn't decode.
 
@@ -95,6 +98,7 @@ def unexpected_decode(
         search_id: The search the call waits for, if it is a poll.
         search_known: Whether the call is ``perform_search``, whose message then says the search
             was created.
+        body: The decoded JSON object, if any.
 
     Returns:
         The error.
@@ -102,6 +106,7 @@ def unexpected_decode(
     identity = response_identity(
         response, method, path, known_search_id=search_id if search_known else None
     )
+    meta, identity = with_body_ray_id(meta, identity, body)
     return unexpected_response_error(
         decode_failure_message(
             response.status,
@@ -116,6 +121,7 @@ def unexpected_decode(
         key=key,
         content_type=response.header("Content-Type"),
         excerpt=body_excerpt(response.body),
+        retry_after=parse_retry_after(response, now=response.arrived_at),
         search_id=search_id,
         cause=cause,
     )
@@ -151,6 +157,7 @@ def decode_or_unexpected(
     Raises:
         UnexpectedResponseError: If the body doesn't decode.
     """  # noqa: DOC503 - ``unexpected_decode`` builds the error
+    wire: object = None
     try:
         wire = response_json(response)
         if kind == "account":
@@ -158,29 +165,29 @@ def decode_or_unexpected(
         if kind == "page":
             return decode_page(wire, meta=meta)
         return decode_search(wire, meta=meta)
-    except DECODE_ERRORS as exc:
-        raise unexpected_decode(response, meta, method=method, path=path, cause=exc) from exc
+    except (DecodeError, RecursionError) as exc:
+        raise unexpected_decode(
+            response,
+            meta,
+            method=method,
+            path=path,
+            cause=exc,
+            body=_body_object(wire),
+        ) from exc
 
 
-def search_meta(meta: ResponseMeta, key: str, response: Response) -> ResponseMeta:
+def search_meta(meta: ResponseMeta, key: str | None, *, replayed: bool) -> ResponseMeta:
     """Return the metadata of a search call, with the key and the replay flag.
 
     Args:
         meta: The response's metadata.
-        key: The idempotency key.
-        response: The response the server sent.
+        key: The idempotency key, if any.
+        replayed: Whether the server replayed the POST's earlier response.
 
     Returns:
         The metadata.
     """
-    return ResponseMeta(
-        request_id=meta.request_id,
-        ray_id=meta.ray_id,
-        credits=meta.credits,
-        rate_limit=meta.rate_limit,
-        idempotency_key=key,
-        replayed=response.replayed,
-    )
+    return dataclasses.replace(meta, idempotency_key=key, replayed=replayed)
 
 
 def started_search(
@@ -207,9 +214,11 @@ def started_search(
         UnexpectedResponseError: If the body doesn't decode.
         SearchDeletedError: If the search was replayed deleted and the caller waits.
     """  # noqa: DOC503 - the error builders build the errors
+    wire: object = None
     try:
-        search = decode_search(response_json(response), meta=search_meta(meta, key, response))
-    except DECODE_ERRORS as exc:
+        wire = response_json(response)
+        search = decode_search(wire, meta=search_meta(meta, key, replayed=response.replayed))
+    except (DecodeError, RecursionError) as exc:
         raise unexpected_decode(
             response,
             meta,
@@ -218,6 +227,7 @@ def started_search(
             cause=exc,
             key=key,
             resend_key=key if state.ambiguous else None,
+            body=_body_object(wire),
         ) from exc
     if search.is_deleted:
         if not wait:
@@ -255,21 +265,26 @@ def polled_search(
         SearchDeletedError: If the search was deleted.
     """  # noqa: DOC503 - the error builders build the errors
     path = f"/search/{search_id}"
+    key = state.idempotency_key
+    meta = search_meta(meta, key, replayed=state.replayed)
+    wire: object = None
     try:
-        search = decode_search(response_json(response), meta=meta)
-    except DECODE_ERRORS as exc:
+        wire = response_json(response)
+        search = decode_search(wire, meta=meta)
+    except (DecodeError, RecursionError) as exc:
         raise unexpected_decode(
             response,
             meta,
             method="GET",
             path=path,
             cause=exc,
+            key=key,
             search_id=search_id,
             search_known=state.performing,
+            body=_body_object(wire),
         ) from exc
     state.last_search = search
     state.last_meta = meta
-    key = state.idempotency_key
     if search.is_deleted:
         raise deleted_error(
             search.id,
@@ -280,14 +295,7 @@ def polled_search(
         )
     if not search.is_complete:
         return None
-    completed = dataclasses.replace(
-        search, meta=search_meta(meta, key, response) if key is not None else meta
-    )
-    if state.replayed and completed.meta is not None:
-        completed = dataclasses.replace(
-            completed, meta=dataclasses.replace(completed.meta, replayed=True)
-        )
-    return completed
+    return search
 
 
 def wait_timed_out(state: SearchState, search_id: str) -> SearchWaitTimeoutError:
