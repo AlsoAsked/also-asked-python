@@ -21,6 +21,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- A poll's 429 without a `Retry-After` now waits longer each time: about 1, 2, 4 and then 8 seconds, each with
+  jitter, counting the 429s that poll has had in a row. It waited about a second every time, so a poll that kept
+  getting 429s was retried about 1,600 times in the 20-minute wait. A 429 with a `Retry-After` is unchanged, and a
+  poll's 429s still don't count against `max_retries`.
 - `start_search` no longer stops a retry at 20 minutes: its 429 and 409 retries are bounded by `max_retry_wait`, the 409
   budget and `max_retries`, never by the default `wait_timeout`.
 - A v1 webhook body of a successful search keeps every query, as the API sends them: a query with results has the

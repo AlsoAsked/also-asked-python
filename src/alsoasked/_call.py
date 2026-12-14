@@ -187,6 +187,7 @@ class Call:
         attempt_number: Attempts sent.
         retry_number: Retries used from the no-response/5xx/429 budget.
         conflict_attempt: 409 attempts seen.
+        rate_streak: The 429s in a row the latest attempt ended, for a poll's backoff.
         last_failure_retryable: Whether an earlier attempt was lost or failed other than by 429.
         ambiguous: Whether an attempt may have created and charged a search.
         last_attempt_at: When the last attempt was sent, as wall-clock seconds.
@@ -219,6 +220,7 @@ class Call:
     attempt_number: int = 0
     retry_number: int = 0
     conflict_attempt: int = 0
+    rate_streak: int = 0
     last_failure_retryable: bool = False
     ambiguous: bool = False
     last_attempt_at: float | None = None

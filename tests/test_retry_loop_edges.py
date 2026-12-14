@@ -169,3 +169,18 @@ async def test_the_async_zero_wait_timeout_sends_one_get() -> None:
     with pytest.raises(alsoasked.SearchWaitTimeoutError):
         _ = await client.wait_for_search(SEARCH_ID, wait_timeout=0)
     assert sent == ["GET"]
+
+
+def test_a_polls_429_backoff_restarts_after_another_response() -> None:
+    replies = iter(
+        [
+            httpx2.Response(429, content=RATE_LIMITED, headers=JSON),
+            httpx2.Response(500, content=INTERNAL, headers=JSON),
+            httpx2.Response(429, content=RATE_LIMITED, headers=JSON),
+            httpx2.Response(200, content=_search("success"), headers=JSON),
+        ]
+    )
+    client = _sync(lambda _request: next(replies))
+    clock = _seam(client, [0.0])
+    assert client.wait_for_search(SEARCH_ID).id == SEARCH_ID
+    assert clock.sleeps == [0.5, 0.5, 0.5]

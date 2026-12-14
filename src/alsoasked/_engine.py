@@ -145,6 +145,11 @@ class Engine:
             last = response
             self._last_sent = sent
             call.last_attempt_at = sent.sent_at
+            call.rate_streak = (
+                call.rate_streak + 1
+                if response is not None and response.status == HTTPStatus.TOO_MANY_REQUESTS
+                else 0
+            )
             if response is not None:
                 call.record(response)
                 call.last_response_at = response.arrived_at
@@ -257,13 +262,15 @@ class Engine:
         if retry_spent:
             # The attempt ends the call, so it draws no jitter; its delay is never slept.
             draw = _no_draw
+        # A poll's 429 isn't a retry maxRetries covers, so its backoff counts its run of 429s.
+        rate_limited_poll = call.poll and response.status == HTTPStatus.TOO_MANY_REQUESTS
         return classify(
             response.status,
             typed_status=self._typed_status(response),
             is_post=call.is_post,
             poll=call.poll,
             retry_after=self._retry_after(response),
-            retry_number=call.retry_number + 1,
+            retry_number=call.rate_streak if rate_limited_poll else call.retry_number + 1,
             conflict_attempt=call.conflict_attempt + 1,
             max_retry_wait=call.max_retry_wait,
             draw=draw,
