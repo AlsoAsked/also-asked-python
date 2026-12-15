@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import uuid
-from typing import Any, cast
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 from typing_extensions import override
@@ -13,6 +14,9 @@ import alsoasked
 from alsoasked import AlsoAskedClient
 from conformance_support.inprocess import InProcessTransport, VirtualClock
 from conformance_support.scenarios import api_key
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 
 def duration_seconds(value: dict[str, Any]) -> float:
@@ -100,7 +104,7 @@ def make_http(
     ``sdk``, ``default`` and ``readme-form`` are httpx2's plain client, the form the README and the
     examples show; the others configure it as the option says.
     """
-    named = scenario.get("client", {}).get("options", {}).get("httpClient", "sdk")
+    named = scenario_http_client(scenario)
     kwargs: dict[str, Any] = {}
     if named == "marker-header":
         transport = None if transport is None else MarkerTransport(transport)
@@ -115,10 +119,57 @@ def make_http(
     return httpx2.Client(transport=cast("httpx2.BaseTransport | None", transport), **kwargs)
 
 
+def scenario_http_client(scenario: dict[str, Any]) -> str:
+    """Return the scenario's ``httpClient`` option, defaulting to ``sdk``."""
+    return cast("str", scenario.get("client", {}).get("options", {}).get("httpClient", "sdk"))
+
+
+def injects_http_client(scenario: dict[str, Any]) -> bool:
+    """Whether the runner must build and inject the HTTP client for this scenario.
+
+    ``sdk`` and an absent option mean the SDK creates its own client; only a named non-``sdk``
+    option is the runner's to build (CONTRACT.md, "Runners").
+    """
+    return scenario_http_client(scenario) != "sdk"
+
+
+def expanded_environment(
+    scenario: dict[str, Any], placeholders: dict[str, str] | None = None
+) -> dict[str, str]:
+    """Return the scenario's ``client.env`` with every placeholder replaced."""
+    values: dict[str, str] = {}
+    for name, value in scenario.get("client", {}).get("env", {}).items():
+        text = str(value)
+        for placeholder, replacement in (placeholders or {}).items():
+            text = text.replace(placeholder, replacement)
+        values[str(name)] = text
+    return values
+
+
+@contextmanager
+def environment_variables(values: dict[str, str]) -> Generator[None]:
+    """Set environment variables for a run and restore their earlier values afterwards."""
+    normalized: dict[str, str] = {}
+    for name, value in values.items():
+        normalized[name] = value
+        if "PROXY" in name:
+            normalized[name.lower()] = value
+    previous = {name: os.environ.get(name) for name in normalized}
+    os.environ.update(normalized)
+    try:
+        yield
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def build_client(
     scenario: dict[str, Any],
     clock: VirtualClock,
-    transport: httpx2.BaseTransport | None,
+    transport: httpx2.BaseTransport | httpx2.AsyncBaseTransport | None,
     *,
     async_client: bool = False,
     own_http: bool = False,

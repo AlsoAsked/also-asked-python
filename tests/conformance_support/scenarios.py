@@ -10,7 +10,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import alsoasked
 
@@ -20,17 +20,40 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFORMANCE = ROOT / "conformance"
 
 
-MANIFEST = json.loads((CONFORMANCE / "scenarios/manifest.json").read_text(encoding="utf-8"))
-
-
 DEFAULT_CLOCK_START = 1796126400.0
 
 
-sys.path.insert(0, str(CONFORMANCE))
-_messages = importlib.import_module("tools.messages")
+if TYPE_CHECKING:
+    MANIFEST: dict[str, Any]
+
+_manifest_cache: dict[str, Any] | None = None
+_messages_cache: Any = None
 
 
-MESSAGES: Any = _messages.Messages("python")
+def manifest() -> dict[str, Any]:
+    """Return the frozen scenario manifest, loading it on first use."""
+    global _manifest_cache  # noqa: PLW0603
+    if _manifest_cache is None:
+        _manifest_cache = cast(
+            "dict[str, Any]",
+            json.loads((CONFORMANCE / "scenarios/manifest.json").read_text(encoding="utf-8")),
+        )
+    return _manifest_cache
+
+
+def __getattr__(name: str) -> Any:
+    if name == "MANIFEST":
+        return manifest()
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)
+
+
+def _messages() -> Any:
+    global _messages_cache  # noqa: PLW0603
+    if _messages_cache is None:
+        sys.path.insert(0, str(CONFORMANCE))
+        _messages_cache = importlib.import_module("tools.messages").Messages("python")
+    return _messages_cache
 
 
 def load_scenario(scenario_id: str, case: str | None = None) -> dict[str, Any]:
@@ -44,7 +67,7 @@ def load_scenario(scenario_id: str, case: str | None = None) -> dict[str, Any]:
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
-    entry = next(item for item in MANIFEST["scenarios"] if item["id"] == scenario_id)
+    entry = next(item for item in manifest()["scenarios"] if item["id"] == scenario_id)
     scenario = cast(
         "dict[str, Any]", json.loads((CONFORMANCE / entry["file"]).read_text(encoding="utf-8"))
     )
@@ -97,7 +120,9 @@ def vector_names() -> list[str]:
 def owed_vector_names() -> list[str]:
     """Return the vectors Python reports: those the manifest doesn't limit to other languages."""
     return sorted(
-        item["name"] for item in MANIFEST["vectors"] if "python" in item.get("onlyFor", ["python"])
+        item["name"]
+        for item in manifest()["vectors"]
+        if "python" in item.get("onlyFor", ["python"])
     )
 
 
@@ -236,7 +261,7 @@ def fill_placeholder(text: str, scenario: dict[str, Any]) -> str:
             key = candidate
             break
     values["call.performSearchWithKey"] = f'perform_search(terms, idempotency_key="{key}")'
-    return cast("str", MESSAGES.fill(text, values))
+    return cast("str", _messages().fill(text, values))
 
 
 def parse_time(value: str) -> float:

@@ -65,7 +65,8 @@ class MockServer:
             method=method,
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(request, timeout=10) as response:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=10) as response:
             return cast("dict[str, Any]", json.loads(response.read()))
 
     def create_session(
@@ -79,3 +80,12 @@ class MockServer:
 
     def verdict(self, session_id: str) -> dict[str, Any]:
         return self._request("GET", f"/_mock/sessions/{session_id}")
+
+    def connects(self) -> list[dict[str, Any]]:
+        """Return the proxy CONNECT lines the server has seen."""
+        response = self._request("GET", "/_mock/connects")
+        return cast("list[dict[str, Any]]", response.get("connects", []))
+
+    def clear_connects(self) -> None:
+        """Clear the proxy CONNECT lines the server has seen."""
+        self._request("DELETE", "/_mock/connects")

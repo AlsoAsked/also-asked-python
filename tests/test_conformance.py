@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from conformance_support import mock_server, runner, scenarios
@@ -24,6 +25,12 @@ def _require_conformance() -> None:
         pytest.skip("run git submodule update --init for the conformance suite")
 
 
+def _scenario_entries() -> list[dict[str, Any]]:
+    if not SCENARIOS.is_file():
+        return []
+    return cast("list[dict[str, Any]]", scenarios.MANIFEST["scenarios"])
+
+
 def test_conformance_corpus_is_present() -> None:
     _require_conformance()
     assert scenarios.MANIFEST["count"] >= 200
@@ -33,7 +40,7 @@ def test_conformance_corpus_is_present() -> None:
     ("scenario_id", "case"),
     [
         (entry["id"], case["name"] if case else None)
-        for entry in scenarios.MANIFEST["scenarios"]
+        for entry in _scenario_entries()
         if "wire-only" not in entry["tags"] and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if not case or "python" in case.get("onlyFor", ["python"])
@@ -54,7 +61,7 @@ def test_sync_scenario_in_process(scenario_id: str, case: str | None) -> None:
     ("scenario_id", "case"),
     [
         (entry["id"], case["name"] if case else None)
-        for entry in scenarios.MANIFEST["scenarios"]
+        for entry in _scenario_entries()
         if "wire-only" not in entry["tags"] and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if (not case or "python" in case.get("onlyFor", ["python"]))
@@ -76,7 +83,7 @@ def test_async_scenario_in_process(scenario_id: str, case: str | None) -> None:
     ("scenario_id", "case"),
     [
         (entry["id"], case["name"] if case else None)
-        for entry in scenarios.MANIFEST["scenarios"]
+        for entry in _scenario_entries()
         if "wire-only" in entry["tags"] and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if not case or "python" in case.get("onlyFor", ["python"])
@@ -100,7 +107,7 @@ def test_sync_wire_scenario(scenario_id: str, case: str | None) -> None:
     ("scenario_id", "case"),
     [
         (entry["id"], case["name"] if case else None)
-        for entry in scenarios.MANIFEST["scenarios"]
+        for entry in _scenario_entries()
         if "wire-only" in entry["tags"] and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if not case or "python" in case.get("onlyFor", ["python"])
@@ -121,14 +128,14 @@ def test_async_wire_scenario(scenario_id: str, case: str | None) -> None:
 
 
 def _tags(scenario_id: str) -> list[str]:
-    entry = next(item for item in scenarios.MANIFEST["scenarios"] if item["id"] == scenario_id)
+    entry = next(item for item in _scenario_entries() if item["id"] == scenario_id)
     return list(entry["tags"])
 
 
 def _runtime_requirement(case: str | None) -> bool | None:
     if case is None:
         return None
-    for entry in scenarios.MANIFEST["scenarios"]:
+    for entry in _scenario_entries():
         for candidate in entry["cases"]:
             if candidate["name"] == case and "requires" in candidate:
                 return scenarios.runtime_requirement(candidate["requires"])
@@ -136,7 +143,7 @@ def _runtime_requirement(case: str | None) -> bool | None:
 
 
 def _requirement_reason(scenario_id: str, case: str | None) -> str:
-    entry = next(item for item in scenarios.MANIFEST["scenarios"] if item["id"] == scenario_id)
+    entry = next(item for item in _scenario_entries() if item["id"] == scenario_id)
     if case is None:
         return "runtime requirement not met"
     case_entry = next(item for item in entry["cases"] if item["name"] == case)

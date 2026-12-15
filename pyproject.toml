@@ -124,6 +124,18 @@ reportUnknownLambdaType = "none"
 reportMissingImports = "none"
 reportUnusedImport = "none"
 
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/test_runner_http_client.py"
+reportAny = "none"
+reportExplicitAny = "none"
+reportUnknownArgumentType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportUnknownLambdaType = "none"
+reportPrivateUsage = "none"
+reportPrivateLocalImportUsage = "none"
+
 # Internal test and tool harnesses intentionally use dynamic JSON, subprocess and private test seams.
 # The public package and typing_checks.py stay under `all`.
 [[tool.basedpyright.executionEnvironments]]

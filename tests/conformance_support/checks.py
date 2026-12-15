@@ -6,7 +6,7 @@ import json
 import pickle
 import re
 import traceback
-from typing import Any
+from typing import Any, cast
 
 import alsoasked
 from conformance_support.clients import KeySeam
@@ -23,11 +23,21 @@ from conformance_support.matchers import (
 from conformance_support.normalise import camel, match, missing, normalise_error, normalise_value
 from conformance_support.scenarios import CONFORMANCE, fill_placeholder, scenario_secrets
 
-_SCHEMA = json.loads(
-    (CONFORMANCE / "scenarios" / "schema" / "scenario.schema.json").read_text(encoding="utf-8")
-)
-ERROR_KEYS = frozenset(_SCHEMA["$defs"]["errorExpectation"]["properties"])
-OUTCOME_KEYS = frozenset(_SCHEMA["$defs"]["outcome"]["properties"])
+_schema_cache: dict[str, Any] | None = None
+
+
+def _schema() -> dict[str, Any]:
+    global _schema_cache  # noqa: PLW0603
+    if _schema_cache is None:
+        _schema_cache = cast(
+            "dict[str, Any]",
+            json.loads(
+                (CONFORMANCE / "scenarios" / "schema" / "scenario.schema.json").read_text(
+                    encoding="utf-8"
+                )
+            ),
+        )
+    return _schema_cache
 
 
 def repeated_sentences(message: str) -> list[str]:
@@ -65,15 +75,71 @@ def key_failures(client: Any) -> list[str]:
     return seam.failures() if isinstance(seam, KeySeam) else []
 
 
+def _json_form(value: object) -> list[str]:
+    """Return the JSON text of a value, or the failure text if it can't be serialised."""
+    try:
+        return [json.dumps(value, default=str)]
+    except Exception as error:
+        return [f"json failed: {error!r}"]
+
+
+def _local_forms(value: object, seen: set[int]) -> list[str]:
+    """Return the string, debug, vars and JSON forms of one value."""
+    forms = [str(value), repr(value)]
+    try:
+        attributes = vars(value)
+    except TypeError:
+        attributes = None
+    if attributes is not None:
+        forms.append(repr(attributes))
+        forms.extend(_json_form(attributes))
+    forms.extend(_json_form(value))
+    if isinstance(value, BaseException):
+        forms.append("".join(traceback.format_exception(value)))
+        forms.append(repr(value.args))
+        forms.extend(_json_form(value.args))
+        for linked in (value.__cause__, value.__context__):
+            if linked is not None:
+                forms.extend(_string_forms(linked, seen))
+    return forms
+
+
+def _string_forms(value: object, seen: set[int]) -> list[str]:
+    """Return every form of a value, including its raw pickle bytes and restored state."""
+    identity = id(value)
+    if identity in seen:
+        return []
+    seen.add(identity)
+    forms = _local_forms(value, seen)
+    try:
+        serialised = pickle.dumps(value)
+    except Exception as error:
+        forms.append(f"pickle failed: {error!r}")
+    else:
+        forms.append(serialised.decode("utf-8", errors="replace"))
+        forms.append(serialised.decode("latin-1"))
+        try:
+            restored = pickle.loads(serialised)  # noqa: S301 - the runner's own value
+        except Exception as error:
+            forms.append(f"unpickle failed: {error!r}")
+        else:
+            restored_identity = id(restored)
+            if restored_identity not in seen:
+                seen.add(restored_identity)
+                forms.extend(_local_forms(restored, seen))
+    return forms
+
+
 def string_forms(value: object) -> list[str]:
     """Return every string form of a value or an error that a secret must stay out of."""
+    return _string_forms(value, set())
+
+
+def display_forms(value: object) -> list[str]:
+    """Return the string, debug and repr forms a ``stringFormsOmit`` expectation checks."""
     forms = [str(value), repr(value)]
     if isinstance(value, BaseException):
         forms.append("".join(traceback.format_exception(value)))
-    try:
-        forms.append(repr(pickle.loads(pickle.dumps(value))))  # noqa: S301
-    except Exception:
-        pass
     return forms
 
 
@@ -94,8 +160,9 @@ def error_failures(
     """Compare an error with an error expectation; each failure opens with the key it failed."""
     if not isinstance(actual, BaseException):
         return [f"{prefix}: expected error {want['class']}, got {type(actual).__name__}"]
+    error_keys = frozenset(_schema()["$defs"]["errorExpectation"]["properties"])
     failures = [
-        f"{prefix}: unknown expectation key {key!r}" for key in want if key not in ERROR_KEYS
+        f"{prefix}: unknown expectation key {key!r}" for key in want if key not in error_keys
     ]
     error = normalise_error(actual)
     if error.get("class") != want["class"]:
@@ -171,8 +238,9 @@ def error_failures(
 def check_outcome(
     step_id: str, actual: Any, expected: dict[str, Any], scenario: dict[str, Any]
 ) -> list[str]:
+    outcome_keys = frozenset(_schema()["$defs"]["outcome"]["properties"])
     failures = [
-        f"{step_id}: unknown expectation key {key!r}" for key in expected if key not in OUTCOME_KEYS
+        f"{step_id}: unknown expectation key {key!r}" for key in expected if key not in outcome_keys
     ]
     if "error" in expected:
         return failures + error_failures(step_id, actual, expected["error"], scenario)
@@ -191,7 +259,7 @@ def check_outcome(
             for name in expected["stringFormsOmit"]
             if isinstance(value, dict) and value.get(name) is not None
         ]
-        problem = string_forms_failure(omitted, string_forms(actual))
+        problem = string_forms_failure(omitted, display_forms(actual))
         if problem:
             failures.append(f"{step_id}: stringFormsOmit: {problem}")
     if "meta" in expected:

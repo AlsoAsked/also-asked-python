@@ -281,6 +281,13 @@ Every method that calls the API also takes `deadline=`, a number of seconds that
 included; the async client has none, so use `asyncio.timeout()` there. `perform_search()` and `wait_for_search()` take
 `wait_timeout=`, 20 minutes by default.
 
+### Network
+
+Proxy settings and CA trust come from httpx2's defaults: it reads `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and
+verifies TLS certificates against the platform's trust store, including a CA file named by `SSL_CERT_FILE`. The SDK
+configures neither; pass your own `httpx2.Client` to change them. The conformance proxy wire case records whether the
+stack used `HTTPS_PROXY`; it is not a requirement.
+
 ## Testing
 
 Use a sandbox key and `environment=Environment.SANDBOX`, so a test can never spend live credits. To test without the

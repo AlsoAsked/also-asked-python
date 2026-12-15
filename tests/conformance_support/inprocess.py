@@ -282,15 +282,7 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         headers_list = [(name, value) for name, value in reply.get("headers", [])]
         omitted = {name.lower() for name in reply.get("omitHeaders", [])}
         if "date" not in omitted and not any(name.lower() == "date" for name, _ in headers_list):
-            window = expected.get("window")
-            at = self.clock.wall
-            # The mock server sets Date to the scenario start plus the server offset plus the
-            # current exchange's window start (CONTRACT.md, "Runners").
-            at = self.clock.wall + self.clock.server_offset
-            if window is not None:
-                at = parse_time(self.scenario.get("clock", {}).get("start", "2026-12-01T12:00:00Z"))
-                at += self.clock.server_offset + float(window[0])
-            headers_list.append(("Date", http_date(at)))
+            headers_list.append(("Date", http_date(self._date_epoch(exchange))))
         if fault == "truncated-body":
             full_length = len(body_bytes)
             body_bytes = body_bytes[: full_length // 2]
@@ -323,6 +315,26 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         return httpx2.Response(
             status, headers=headers_list, stream=httpx2.ByteStream(body_bytes), request=request
         )
+
+    def _date_epoch(self, exchange: dict[str, Any]) -> float:
+        """Return the scripted ``Date`` for an exchange.
+
+        The mock server sets Date to the scenario start plus the server offset plus the exchange's
+        window start. An exchange without a window uses the last earlier window start in script
+        order across steps, else the scenario start (CONTRACT.md, "Runners").
+        """
+        start = parse_time(self.scenario.get("clock", {}).get("start", "2026-12-01T12:00:00Z"))
+        window_start = 0.0
+        for item in self.exchanges:
+            if item is exchange:
+                break
+            earlier = item["request"].get("window")
+            if earlier is not None:
+                window_start = float(earlier[0])
+        window = exchange["request"].get("window")
+        if window is not None:
+            window_start = float(window[0])
+        return start + self.clock.server_offset + window_start
 
 
 class CutStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
