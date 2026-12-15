@@ -78,6 +78,10 @@ def test_parse_datetime_reads_only_rfc_3339_with_a_zone() -> None:
     ):
         assert parse_datetime(value, default=fallback) == fallback, value
     assert parse_datetime(1796126400, default=fallback) == fallback
+    assert parse_datetime("0001-01-01T00:00:00Z") == dt.datetime(1, 1, 1, tzinfo=dt.UTC)
+    assert parse_datetime("9999-12-31T23:59:59Z") == dt.datetime(
+        9999, 12, 31, 23, 59, 59, tzinfo=dt.UTC
+    )
     converted = parse_datetime("2026-12-01T17:30:00+05:30")
     assert converted is not None
     assert converted.tzinfo is dt.UTC

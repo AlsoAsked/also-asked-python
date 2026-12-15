@@ -734,7 +734,7 @@ class AlsoAskedClient:
             # still reads one search; every later attempt is.
             caps = (deadline,) if first else (deadline, wait_deadline)
             if any(bound.expired() for bound in caps):
-                raise wait_timed_out(state, search_id)
+                raise wait_timed_out(state, search_id, not_sent=first)
             remaining = [value for bound in caps if (value := bound.remaining()) is not None]
             poll_bound = max(0.0, min(remaining)) if remaining else None
             response, meta = self._request(

@@ -68,7 +68,7 @@ def outcome_unknown_error(
         outcome_unknown_message(
             key=state.idempotency_key,
             first_sent_at=state.first_sent_at,
-            conflict=state.conflict_budget_exhausted,
+            conflict=state.last_response_conflict,
             attempts=attempts,
             identity=identity,
         ),

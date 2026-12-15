@@ -121,5 +121,6 @@ def test_exactly_the_deadline_scenarios_skip_the_async_lane() -> None:
         "lifecycle/typed-500-deadline-cut",
         "lifecycle/wait-for-search-deadline#poll-gap",
         "lifecycle/wait-for-search-deadline#poll-retry-sleep",
+        "lifecycle/wait-for-search-deadline-passed",
         "requests/deadline-below-request-timeout",
     }

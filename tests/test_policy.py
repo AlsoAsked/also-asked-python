@@ -2,7 +2,7 @@
 
 import pytest
 
-from alsoasked._policy import Done, Raise, Retry, backoff, bounded_delay, classify
+from alsoasked._policy import Done, Raise, Retry, backoff, bounded_delay, classify, is_server_error
 
 
 class _Bound:
@@ -186,3 +186,24 @@ def test_server_errors_are_retryable(status: int) -> None:
     )
     assert isinstance(action, Retry)
     assert action.ambiguous is False
+
+
+def test_only_statuses_500_through_599_are_server_errors() -> None:
+    assert not is_server_error(499)
+    assert is_server_error(500)
+    assert is_server_error(599)
+    assert not is_server_error(600)
+    assert not is_server_error(699)
+    for status, expected in ((599, Retry), (600, Raise)):
+        action = classify(
+            status,
+            typed_status=None,
+            is_post=False,
+            poll=False,
+            retry_after=None,
+            retry_number=1,
+            conflict_attempt=1,
+            max_retry_wait=60.0,
+            draw=lambda: 0.0,
+        )
+        assert isinstance(action, expected), status

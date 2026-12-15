@@ -64,6 +64,8 @@ class SearchState:
         search_id: The search the POST created, once known.
         ambiguous: Whether a POST may have created and charged a search.
         conflict_budget_exhausted: Whether the 409 budget ended the call.
+        last_response_conflict: Whether the request's last response was the typed
+            ``idempotency_key_in_progress`` 409.
         replayed: Whether the server replayed an existing search.
         last_search: The latest search resource.
         last_meta: The latest response metadata.
@@ -81,6 +83,7 @@ class SearchState:
     search_id: str | None = None
     ambiguous: bool = False
     conflict_budget_exhausted: bool = False
+    last_response_conflict: bool = False
     replayed: bool = False
     last_search: Search | None = None
     last_meta: ResponseMeta | None = None

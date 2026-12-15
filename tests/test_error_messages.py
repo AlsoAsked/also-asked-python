@@ -378,6 +378,18 @@ def test_a_status_above_the_server_error_range_is_not_retried() -> None:
     assert calls == 1
 
 
+def test_an_untyped_body_excerpt_keeps_a_leading_utf8_bom() -> None:
+    def blocked(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            500, content=b"\xef\xbb\xbfblocked", headers={"Content-Type": "text/plain"}
+        )
+
+    with pytest.raises(APIError) as caught:
+        sync_client(blocked, Clock(), max_retries=0).get_account()
+    assert caught.value.body_excerpt == "\ufeffblocked"
+    assert caught.value.content_type == "text/plain"
+
+
 def test_an_untyped_429_whose_own_message_mentions_retrying_still_gets_the_wait_sentence() -> None:
     def limited(_request: httpx2.Request) -> httpx2.Response:
         message = {"message": "Too many requests. Retry after the window resets."}

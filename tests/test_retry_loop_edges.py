@@ -54,9 +54,13 @@ def _sync(
     return alsoasked.AlsoAskedClient(KEY, base_url=BASE, http_client=http, max_retries=max_retries)
 
 
-def _async(handler: Callable[[httpx2.Request], httpx2.Response]) -> alsoasked.AsyncAlsoAskedClient:
+def _async(
+    handler: Callable[[httpx2.Request], httpx2.Response], max_retries: int = 2
+) -> alsoasked.AsyncAlsoAskedClient:
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    return alsoasked.AsyncAlsoAskedClient(KEY, base_url=BASE, http_client=http)
+    return alsoasked.AsyncAlsoAskedClient(
+        KEY, base_url=BASE, http_client=http, max_retries=max_retries
+    )
 
 
 def _rate_limited(_request: httpx2.Request) -> httpx2.Response:
@@ -335,6 +339,109 @@ def test_a_late_409_sleep_past_the_wait_timeout_keeps_the_conflict_message() -> 
     assert error.retry_after == 14.0
     assert "another request is still using the idempotency key" in str(error)
     assert clock.sleeps == [pytest.approx(14.005)]
+
+
+def test_a_late_409_sleep_past_the_deadline_keeps_the_conflict_message() -> None:
+    sent: list[str] = []
+
+    def conflict(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.method)
+        return httpx2.Response(409, content=CONFLICT, headers={**JSON, "Retry-After": "14"})
+
+    client = _sync(conflict)
+    clock = _seam(client, [0.0], overrun=0.005)
+    with pytest.raises(alsoasked.SearchOutcomeUnknownError) as caught:
+        _ = client.perform_search("beans", deadline=14.002)
+    error = caught.value
+    assert sent == ["POST"]
+    assert error.attempts == 1
+    assert error.retry_after == 14.0
+    assert "another request is still using the idempotency key" in str(error)
+    assert "6 minutes" in str(error)
+    assert clock.sleeps == [pytest.approx(14.005)]
+
+
+def test_a_typed_409_then_a_lost_response_keeps_the_conflict_message() -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.method)
+        if len(sent) == 1:
+            return httpx2.Response(409, content=CONFLICT, headers={**JSON, "Retry-After": "1"})
+        raise httpx2.ReadError("reset", request=request)
+
+    client = _sync(handler, max_retries=0)
+    clock = _seam(client, [0.0])
+    with pytest.raises(alsoasked.SearchOutcomeUnknownError) as caught:
+        _ = client.start_search("beans")
+    error = caught.value
+    assert sent == ["POST", "POST"]
+    assert error.attempts == 2
+    assert "another request is still using the idempotency key" in str(error)
+    assert "6 minutes" in str(error)
+    assert clock.sleeps == [1.0]
+
+
+@pytest.mark.anyio
+async def test_the_async_typed_409_then_a_lost_response_keeps_the_conflict_message() -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.method)
+        if len(sent) == 1:
+            return httpx2.Response(409, content=CONFLICT, headers={**JSON, "Retry-After": "1"})
+        raise httpx2.ReadError("reset", request=request)
+
+    client = _async(handler, max_retries=0)
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.SearchOutcomeUnknownError) as caught:
+        _ = await client.start_search("beans")
+    error = caught.value
+    assert sent == ["POST", "POST"]
+    assert error.attempts == 2
+    assert "another request is still using the idempotency key" in str(error)
+    assert "6 minutes" in str(error)
+
+
+def test_a_typed_409_followed_by_a_500_uses_the_generic_message() -> None:
+    replies = iter(
+        [
+            httpx2.Response(409, content=CONFLICT, headers={**JSON, "Retry-After": "1"}),
+            httpx2.Response(500, content=INTERNAL, headers=JSON),
+        ]
+    )
+    client = _sync(lambda _request: next(replies), max_retries=0)
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.SearchOutcomeUnknownError) as caught:
+        _ = client.start_search("beans")
+    assert "another request is still using the idempotency key" not in str(caught.value)
+    assert "To get it without paying twice, call" in str(caught.value)
+    assert caught.value.attempts == 2
+
+
+def test_wait_for_search_with_a_passed_deadline_sends_nothing_and_ends_with_not_sent() -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.method)
+        return httpx2.Response(200, content=_search("success"), headers=JSON)
+
+    client = _sync(handler)
+    _ = _seam(client, [0.0])
+    with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught:
+        _ = client.wait_for_search(SEARCH_ID, deadline=0)
+    error = caught.value
+    assert sent == []
+    assert error.search_id == SEARCH_ID
+    assert error.last_search is None
+    assert error.idempotency_key is None
+    assert error.request_id is None
+    assert error.ray_id is None
+    assert error.credits is None
+    assert error.rate_limit is None
+    assert error.retry_after is None
+    assert error.message.endswith(f"No request was sent, GET /search/{SEARCH_ID}.")
+    assert "last attempt sent" not in error.message
 
 
 def _rate_limited_headers() -> dict[str, str]:

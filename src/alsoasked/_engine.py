@@ -160,6 +160,11 @@ class Engine:
             )
             if response is not None:
                 call.record(response)
+                if call.is_post and call.search_state is not None:
+                    call.search_state.last_response_conflict = (
+                        response.status == HTTPStatus.CONFLICT
+                        and self._typed_status(response) == "idempotency_key_in_progress"
+                    )
                 call.last_response_at = response.arrived_at
                 meta = self._meta(response, call.idempotency_key)
                 if response.identifier("CF-Ray") is None and meta.ray_id is not None:

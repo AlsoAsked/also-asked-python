@@ -292,23 +292,35 @@ def polled_search(
     return search
 
 
-def wait_timed_out(state: SearchState, search_id: str) -> SearchWaitTimeoutError:
+def wait_timed_out(
+    state: SearchState, search_id: str, *, not_sent: bool = False
+) -> SearchWaitTimeoutError:
     """Build the error for a wait that outlived its bound.
 
     Args:
         state: The search state, holding the last request the call sent.
         search_id: The search that is still running.
+        not_sent: Whether no request of this wait was sent before its bound passed.
 
     Returns:
         The error.
     """
+    identity = state.last_identity
+    if not_sent:
+        identity = RequestIdentity(
+            request_ids=(),
+            ray_ids=(),
+            method="GET",
+            path=f"/search/{search_id}",
+            not_sent=True,
+        )
     return wait_timeout_error(
         search_id,
         key=state.idempotency_key,
-        last_search=state.last_search,
-        identity=state.last_identity,
-        meta=state.last_meta,
-        retry_after=state.last_retry_after,
+        last_search=None if not_sent else state.last_search,
+        identity=identity,
+        meta=None if not_sent else state.last_meta,
+        retry_after=None if not_sent else state.last_retry_after,
     )
 
 
