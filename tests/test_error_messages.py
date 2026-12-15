@@ -317,12 +317,12 @@ def test_a_cloudflare_body_with_malformed_code_and_ray_names_them_unknown() -> N
     assert "None" not in message
 
 
-def test_cloudflare_code_and_body_ray_reject_empty_or_non_integer_values() -> None:
+def test_cloudflare_code_rejects_invalid_values_and_numeric_ray_id_is_ignored() -> None:
     def broken(code: object) -> Callable[[httpx2.Request], httpx2.Response]:
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 502,
-                json={"status": 502, "error_code": code, "ray_id": ""},
+                json={"status": 502, "error_code": code, "ray_id": 12345},
             )
 
         return handler

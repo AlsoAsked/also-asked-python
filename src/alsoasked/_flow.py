@@ -5,7 +5,7 @@ Nothing here performs I/O, so the two clients differ only in how they send and s
 
 import dataclasses
 from collections.abc import Callable
-from typing import Literal, cast, overload
+from typing import Literal, overload
 
 from alsoasked._call import Deadline, SearchState
 from alsoasked._codec import (
@@ -29,7 +29,6 @@ from alsoasked._models import (
     SearchPage,
 )
 from alsoasked._response import Response, parse_retry_after
-from alsoasked._response_errors import with_body_ray_id
 
 
 def response_json(response: Response) -> object:
@@ -68,10 +67,6 @@ def response_identity(
     )
 
 
-def _body_object(wire: object) -> dict[str, object] | None:
-    return cast("dict[str, object]", wire) if isinstance(wire, dict) else None
-
-
 def unexpected_decode(
     response: Response,
     meta: ResponseMeta,
@@ -83,7 +78,6 @@ def unexpected_decode(
     resend_key: str | None = None,
     search_id: str | None = None,
     search_known: bool = False,
-    body: dict[str, object] | None = None,
 ) -> UnexpectedResponseError:
     """Build the error for a 2xx body that doesn't decode.
 
@@ -98,7 +92,6 @@ def unexpected_decode(
         search_id: The search the call waits for, if it is a poll.
         search_known: Whether the call is ``perform_search``, whose message then says the search
             was created.
-        body: The decoded JSON object, if any.
 
     Returns:
         The error.
@@ -106,7 +99,6 @@ def unexpected_decode(
     identity = response_identity(
         response, method, path, known_search_id=search_id if search_known else None
     )
-    meta, identity = with_body_ray_id(meta, identity, body)
     return unexpected_response_error(
         decode_failure_message(
             response.status,
@@ -172,7 +164,6 @@ def decode_or_unexpected(
             method=method,
             path=path,
             cause=exc,
-            body=_body_object(wire),
         ) from exc
 
 
@@ -227,7 +218,6 @@ def started_search(
             cause=exc,
             key=key,
             resend_key=key if state.ambiguous else None,
-            body=_body_object(wire),
         ) from exc
     retry_after = parse_retry_after(response, now=response.arrived_at)
     if search.is_deleted:
@@ -284,7 +274,6 @@ def polled_search(
             key=key,
             search_id=search_id,
             search_known=state.performing,
-            body=_body_object(wire),
         ) from exc
     state.last_search = search
     state.last_meta = meta

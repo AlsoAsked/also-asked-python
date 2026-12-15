@@ -131,7 +131,9 @@ def _body_ray_id(body: dict[str, object] | None) -> str | None:
     if body is None:
         return None
     ray_id = body.get("ray_id")
-    return ray_id if isinstance(ray_id, str) and ray_id else None
+    if not isinstance(ray_id, str) or not ray_id or "," in ray_id:
+        return None
+    return ray_id
 
 
 def _is_json_integer(value: object) -> bool:
@@ -147,19 +149,23 @@ def _cloudflare_code(value: object) -> str:
 
 
 def with_body_ray_id(
-    meta: ResponseMeta, identity: RequestIdentity, body: dict[str, object] | None
+    meta: ResponseMeta,
+    identity: RequestIdentity,
+    body: dict[str, object] | None,
+    status: int,
 ) -> tuple[ResponseMeta, RequestIdentity]:
-    """Take the Ray ID from a JSON body when no header gave one.
+    """Take the Ray ID from a 300+ JSON body when no header gave one.
 
     Args:
         meta: The response's metadata.
         identity: The request the error belongs to.
         body: The decoded JSON object, if any.
+        status: The response's HTTP status.
 
     Returns:
         The metadata and the identity, with the body's Ray ID when the headers had none.
     """
-    ray_id = _body_ray_id(body)
+    ray_id = _body_ray_id(body) if status >= HTTPStatus.MULTIPLE_CHOICES else None
     if meta.ray_id is not None or ray_id is None:
         return meta, identity
     meta = dataclasses.replace(meta, ray_id=ray_id)
@@ -241,7 +247,7 @@ class ResponseErrors:
             idempotency_key=idempotency_key,
             replayed=response.replayed if is_post else False,
         )
-        meta, identity = with_body_ray_id(meta, identity, body)
+        meta, identity = with_body_ray_id(meta, identity, body, response.status)
         classified = classify_response(response, body_type, body)
         cls = classified.cls
         if cls is NotFoundError:
@@ -424,7 +430,7 @@ class ResponseErrors:
         )
         if body is None:
             _, body = self.typed_body(response)
-        meta, identity = with_body_ray_id(meta, identity, body)
+        meta, identity = with_body_ray_id(meta, identity, body, response.status)
         if HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST:
             location = response.header("Location")
             message = (
@@ -538,8 +544,8 @@ class ResponseErrors:
             meta = self.decode_response(response, idempotency_key=state.idempotency_key)
         if response is not None and body is None and meta is not None and meta.ray_id is None:
             _, body = self.typed_body(response)
-        if meta is not None:
-            meta, identity = with_body_ray_id(meta, identity, body)
+        if meta is not None and response is not None:
+            meta, identity = with_body_ray_id(meta, identity, body, response.status)
         raise outcome_unknown_error(
             state,
             attempts=attempts if attempts is not None else max(1, len(request_ids)),

@@ -260,7 +260,7 @@ def test_deadline_cutting_a_5xx_backoff_keeps_the_last_responses_metadata() -> N
     assert "before a response arrived" not in str(caught.value)
 
 
-def test_a_2xx_decode_failure_keeps_retry_after_and_the_body_ray_id() -> None:
+def test_a_2xx_decode_failure_keeps_retry_after_and_ignores_the_body_ray_id() -> None:
     client = _client(
         [
             httpx2.Response(
@@ -277,9 +277,64 @@ def test_a_2xx_decode_failure_keeps_retry_after_and_the_body_ray_id() -> None:
     client = _client([httpx2.Response(200, json={"ray_id": "body-ray"})])
     with pytest.raises(alsoasked.UnexpectedResponseError) as ray_error:
         _ = client.get_account()
-    assert ray_error.value.ray_id == "body-ray"
-    assert ray_error.value.ray_ids == ("body-ray",)
-    assert "Ray ID body-ray" in str(ray_error.value)
+    assert ray_error.value.ray_id is None
+    assert ray_error.value.ray_ids == ()
+    assert "body-ray" not in str(ray_error.value)
+
+
+def test_body_ray_id_rules() -> None:
+    cases: list[tuple[dict[str, object], str | None]] = [
+        ({"ray_id": ""}, None),
+        ({"ray_id": "a,b"}, None),
+        ({"ray_id": False}, None),
+        ({"ray_id": 1.5}, None),
+        ({"ray_id": 1.0}, None),
+        ({"ray_id": 1e3}, None),
+        ({"ray_id": 12345}, None),
+        ({"ray_id": 12345678901234567890}, None),
+        ({"ray_id": None}, None),
+        ({"ray_id": ["a"]}, None),
+        ({"ray_id": "ok-ray"}, "ok-ray"),
+    ]
+    for body, expected in cases:
+        client = _client(
+            [httpx2.Response(500, json={"status": "internal_server", **body})],
+            max_retries=0,
+        )
+        with pytest.raises(alsoasked.ServerError) as caught:
+            _ = client.get_account()
+        assert caught.value.ray_id == expected
+        assert caught.value.ray_ids == (() if expected is None else (expected,))
+
+    client = _client(
+        [
+            httpx2.Response(
+                500,
+                headers={"CF-Ray": "a,b"},
+                json={"status": "internal_server", "ray_id": "body-ray"},
+            )
+        ],
+        max_retries=0,
+    )
+    with pytest.raises(alsoasked.ServerError) as caught:
+        _ = client.get_account()
+    assert caught.value.ray_id == "body-ray"
+    assert caught.value.ray_ids == ("body-ray",)
+
+    client = _client(
+        [
+            httpx2.Response(
+                500,
+                headers={"CF-Ray": "header-ray"},
+                json={"status": "internal_server", "ray_id": "body-ray"},
+            )
+        ],
+        max_retries=0,
+    )
+    with pytest.raises(alsoasked.ServerError) as caught:
+        _ = client.get_account()
+    assert caught.value.ray_id == "header-ray"
+    assert caught.value.ray_ids == ("header-ray",)
 
 
 def test_body_ray_ids_stay_consistent_across_attempts_and_redirects() -> None:

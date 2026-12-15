@@ -24,8 +24,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 - An empty `X-Request-Id` or `CF-Ray` header now counts as missing like a joined one, so `request_id` and `ray_id`
   are `None` instead of `""`.
 - A JSON body whose `status` is `true` or `false` is no longer mistaken for Cloudflare's integer status: it keeps the
-  body's own message and the 429 wait sentence. A body `ray_id` that is empty or not a string counts as missing, and
-  a Cloudflare `error_code` that isn't a non-empty string or an integer renders as `unknown`.
+  body's own message and the 429 wait sentence. A body `ray_id` that is empty, comma-joined or not a string counts as
+  missing, and a 2xx body's `ray_id` is ignored; a Cloudflare `error_code` that isn't a non-empty string or an integer
+  renders as `unknown`.
 - `SearchDeletedError`, a wait timeout in a poll gap, and every error that parses an HTTP-date `Retry-After` now
   report the wait from the response's arrival time, and deleted and gap-timeout errors carry the last response's
   value instead of losing it.
