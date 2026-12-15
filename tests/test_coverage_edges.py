@@ -138,11 +138,19 @@ def test_normalise_v1_nested_results_and_unsuccessful() -> None:
     assert empty["queries"] == []
 
 
-def test_decode_response_json_wraps_malformed_json_and_ignores_unusable_coordinates() -> None:
+def test_decode_response_json_wraps_malformed_json_and_ignores_unusable_coordinates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     with pytest.raises(DecodeError):
         decode_response_json(b'{"n": ' + b"9" * 5000 + b"}")
-    with pytest.raises(DecodeError):
-        decode_response_json(b"[" * 2000 + b"]" * 2000)
+
+    def too_deep(*_args: object, **_kwargs: object) -> object:
+        raise RecursionError("too deep")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(json, "loads", too_deep)
+        with pytest.raises(DecodeError):
+            decode_response_json(b"[" * 2000 + b"]" * 2000)
     with pytest.raises(DecodeError):
         decode_response_json(b'{"latitude": NaN, "longitude": 0}')
     for body in (
