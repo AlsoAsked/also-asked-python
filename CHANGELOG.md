@@ -13,6 +13,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Changed
 
+- Response JSON numbers and timestamps are decoded with Python's standard parsers; fractional or
+  out-of-range integers and zone-less timestamps read as missing.
+- Compressed responses are decoded by httpx2; an unknown `Content-Encoding` still raises
+  `UnexpectedResponseError`.
 - The package metadata no longer marks the release as beta.
 - An error from `perform_search` after the search was created is no longer retryable. Its message says to call
   `wait_for_search` instead, so you don't pay for a second search.
@@ -34,7 +38,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 - `verify_webhook` checks the timestamp tolerance before the signature, so an expired delivery reports `timestamp_outside_tolerance`.
 - A poll that keeps getting `429` now backs off up to 8 seconds instead of retrying about every second.
 - A response field of the wrong type decodes as missing instead of failing the whole response.
-- Unusable JSON (huge numbers, deep nesting, `NaN`) raises an SDK error instead of `ValueError` or `RecursionError`.
+- Unusable JSON (huge numbers and deep nesting) raises an SDK error instead of `ValueError` or `RecursionError`.
 - Every `429` is a `RateLimitError`, and a status of 600 or above is no longer retried as a server error.
 - After a lost response, `perform_search` and `start_search` no longer read an unrelated error as proof that no search
   exists.

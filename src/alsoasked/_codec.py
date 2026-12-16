@@ -1,17 +1,15 @@
 """Wire decoding shared by the clients and webhook verification.
 
 Unknown fields are ignored. A missing or null non-nullable field takes the manifest's default.
-Wrong-typed scalars, fractional numbers in integer fields and numbers outside the declared integer
-range decode like a missing field; integral JSON numbers are accepted for integer fields.
-``id`` is the one field whose absence makes decoding fail.
+Wrong-typed scalars, fractional numbers and numbers outside the declared integer range decode
+like a missing field; integer fields take a standard JSON integer in range. ``id`` is the one
+field whose absence makes decoding fail.
 """
 
 import copy
-import dataclasses
 import datetime as dt
 import json
 import math
-import re
 from collections import Counter
 from typing import cast
 
@@ -30,56 +28,28 @@ from alsoasked._models import (
 )
 
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
-MAX_OFFSET_HOURS = 23
-MAX_OFFSET_MINUTES = 59
 INT32_MIN = -(2**31)
 INT32_MAX = 2**31 - 1
 INT64_MIN = -(2**63)
 INT64_MAX = 2**63 - 1
-INT64_DIGITS = 19
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class _JsonNumber:
-    text: str
 
 
 class DecodeError(Exception):
     pass
 
 
-_RFC3339 = re.compile(
-    r"(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})[Tt]"
-    r"(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2})(?:\.(?P<fraction>[0-9]+))?"
-    r"(?:[Zz]|(?P<sign>[+-])(?P<offset_hour>[0-9]{2}):(?P<offset_minute>[0-9]{2}))"
-)
-
-
 def parse_datetime(value: object, *, default: dt.datetime | None = None) -> dt.datetime | None:
-    match = _RFC3339.fullmatch(value) if isinstance(value, str) else None
-    if match is None:
+    if not isinstance(value, str):
         return default
-    offset = dt.timedelta(0)
-    if match["sign"] is not None:
-        offset_hours = int(match["offset_hour"])
-        offset_minutes = int(match["offset_minute"])
-        if offset_hours > MAX_OFFSET_HOURS or offset_minutes > MAX_OFFSET_MINUTES:
-            return default
-        offset = dt.timedelta(hours=offset_hours, minutes=offset_minutes)
-        offset = -offset if match["sign"] == "-" else offset
     try:
-        parsed = dt.datetime(
-            int(match["year"]),
-            int(match["month"]),
-            int(match["day"]),
-            int(match["hour"]),
-            int(match["minute"]),
-            int(match["second"]),
-            int((match["fraction"] or "0")[:6].ljust(6, "0")),
-            tzinfo=dt.timezone(offset),
-        )
+        parsed = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return default
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return default
+    try:
         return parsed.astimezone(dt.UTC)
-    except (ValueError, OverflowError):
+    except (OverflowError, ValueError):
         return default
 
 
@@ -94,19 +64,9 @@ def _optional_text(value: object) -> str | None:
 def _optional_integer(value: object, *, bits: int = 64) -> int | None:
     # bool is an int, but a wire boolean in an integer field decodes to the default instead.
     minimum, maximum = (INT32_MIN, INT32_MAX) if bits == 32 else (INT64_MIN, INT64_MAX)  # noqa: PLR2004
-    if isinstance(value, _JsonNumber):
-        return _integer_from_token(value.text, bits)
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, int):
         return None
-    if isinstance(value, int):
-        number = value
-    elif isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
-            return None
-        number = int(value)
-    else:
-        return None
-    return number if minimum <= number <= maximum else None
+    return value if minimum <= value <= maximum else None
 
 
 def _integer(value: object, default: int = 0, *, bits: int = 64) -> int:
@@ -114,60 +74,15 @@ def _integer(value: object, default: int = 0, *, bits: int = 64) -> int:
     return default if result is None else result
 
 
-def _integer_from_token(text: str, bits: int) -> int | None:
-    minimum, maximum = (INT32_MIN, INT32_MAX) if bits == 32 else (INT64_MIN, INT64_MAX)  # noqa: PLR2004
-    negative = text.startswith("-")
-    body = text[1:] if negative else text
-    mantissa, marker, exponent_text = body.lower().partition("e")
-    integer_part, _, fraction_part = mantissa.partition(".")
-    digits = (integer_part + fraction_part).lstrip("0")
-    if not digits:
-        return 0
-    exponent = _token_exponent(exponent_text) if marker else 0
-    if exponent is None:
-        return None
-    value = _scaled_integer(digits, exponent - len(fraction_part))
-    if value is None:
-        return None
-    if negative:
-        value = -value
-    return value if minimum <= value <= maximum else None
-
-
-def _token_exponent(text: str) -> int | None:
-    negative = text.startswith("-")
-    digits = text.lstrip("+-").lstrip("0") or "0"
-    if len(digits) > 18:  # noqa: PLR2004
-        return None
-    value = int(digits)
-    return -value if negative else value
-
-
-def _scaled_integer(digits: str, scale: int) -> int | None:
-    if scale >= 0:
-        if len(digits) + scale > INT64_DIGITS:
-            return None
-        return int(digits + "0" * scale)
-    fractional = -scale
-    if fractional >= len(digits):
-        return None
-    if any(character != "0" for character in digits[-fractional:]):
-        return None
-    integer_digits = digits[:-fractional]
-    if len(integer_digits) > INT64_DIGITS:
-        return None
-    return int(integer_digits)
-
-
 def _boolean(value: object, default: bool | None = False) -> bool | None:
     return value if isinstance(value, bool) else default
 
 
 def _number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float | _JsonNumber):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     try:
-        number = float(value.text) if isinstance(value, _JsonNumber) else float(value)
+        number = float(value)
     except (OverflowError, ValueError):
         return None
     return number if math.isfinite(number) else None
@@ -318,20 +233,7 @@ def decode_field_errors(wire: object) -> tuple[FieldError, ...]:
 
 
 def _canonical(value: object) -> str:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        default=_json_default,
-    )
-
-
-def _json_default(value: object) -> str:
-    if isinstance(value, _JsonNumber):
-        return value.text
-    msg = f"Object of type {type(value).__name__} is not JSON serializable"
-    raise TypeError(msg)
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
 def _descendants(result: JsonObject) -> list[JsonObject]:
@@ -422,36 +324,8 @@ def normalise_v1(body: JsonObject) -> JsonObject:
     return out
 
 
-def _reject_json_constant(constant: str) -> object:
-    msg = f"invalid JSON constant {constant}"
-    raise ValueError(msg)
-
-
-def _parse_int(text: str) -> int | _JsonNumber:
-    # A JSON integer token with more than 19 digits is outside the int64 range. Keeping its raw
-    # token accepts the JSON without hitting Python's int digit limit; integer fields reject it
-    # exactly, coordinates convert it to a finite double, and unknown fields ignore it.
-    sign = -1 if text.startswith("-") else 1
-    digits = text[1:] if sign < 0 else text
-    if len(digits) > INT64_DIGITS:
-        return _JsonNumber(text)
-    return int(digits) * sign
-
-
-def _parse_float(text: str) -> _JsonNumber:
-    return _JsonNumber(text)
-
-
 def _parse_json(text: str) -> object:
-    return cast(
-        "object",
-        json.loads(
-            text,
-            parse_constant=_reject_json_constant,
-            parse_int=_parse_int,
-            parse_float=_parse_float,
-        ),
-    )
+    return cast("object", json.loads(text))
 
 
 def decode_webhook(raw: bytes) -> WebhookEvent:

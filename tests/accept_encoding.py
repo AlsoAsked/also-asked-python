@@ -2,7 +2,7 @@
 
 httpx2 builds its Accept-Encoding header from the decoders it can import, so what a test runtime
 asks for depends on its Python version and its installed packages. Tests gate on what is asked for,
-as the API does, not on what the SDK can decode: a gate on the SDK's side can't fail.
+as the API does: the HTTP stack negotiates and decodes, and a gate on the SDK's side can't fail.
 """
 
 from __future__ import annotations

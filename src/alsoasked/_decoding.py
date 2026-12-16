@@ -1,23 +1,21 @@
-"""Content-encoding decoders that prove a compressed body arrived whole.
+"""Check response content encodings around the HTTP stack's decoding.
 
-The HTTP stack's own decoders don't all notice a stream that ends early: deflate without its
-Adler-32 trailer, or brotli through the ``brotli`` package, decode what arrived and report success.
-Every response body is read raw and decoded here, so a body cut short is an error in the same
-place for gzip, deflate, brotli and zstd, and a connection-level failure the retry policy handles.
+httpx2 negotiates and decodes response compression itself. Its gzip and brotli decoders accept
+a stream that ends early, so a small completeness check turns a cut compressed body into a
+connection failure. An encoding httpx2 can't decode is reported to the caller by name.
 """
 
 import importlib
 import zlib
 from collections.abc import Callable
-from typing import Final, Protocol, cast, final
+from typing import Protocol, cast, final
 
-__all__ = ["BodyDecodeError", "BodyDecoder", "UnsupportedEncodingError"]
-
-GZIP_MAGIC: Final[bytes] = b"\x1f\x8b"
-ZLIB_METHOD_MASK: Final[int] = 0x0F
-ZLIB_METHOD_DEFLATE: Final[int] = 8
-ZLIB_HEADER_MODULUS: Final[int] = 31
-BYTE_BITS: Final[int] = 8
+__all__ = [
+    "BodyDecodeError",
+    "UnsupportedEncodingError",
+    "encoding_validator",
+    "unsupported_encoding",
+]
 
 
 @final
@@ -33,265 +31,174 @@ class UnsupportedEncodingError(Exception):
         self.body: bytes = b""
 
 
-class _Inflater(Protocol):
+class _Validator(Protocol):
+    def feed(self, chunk: bytes) -> None: ...
+
+    def finish(self) -> None: ...
+
+
+class _Zlib:
+    def __init__(self, wbits: int, message: str) -> None:
+        self._decompressor = zlib.decompressobj(wbits)
+        self._message = message
+        self._seen = False
+
+    def feed(self, chunk: bytes) -> None:
+        if not chunk:
+            return
+        self._seen = True
+        try:
+            _ = self._decompressor.decompress(chunk)
+        except zlib.error as exc:
+            raise BodyDecodeError(self._message) from exc
+
+    def finish(self) -> None:
+        if self._seen and not self._decompressor.eof:
+            raise BodyDecodeError(self._message)
+
+
+class _ZlibStream(Protocol):
     @property
     def eof(self) -> bool: ...
 
-    @property
-    def unused_data(self) -> bytes: ...
-
-    def decompress(self, data: bytes, /, max_length: int = 0) -> bytes: ...
+    def decompress(self, data: bytes, /) -> bytes: ...
 
 
-class _Stage(Protocol):
-    def feed(self, data: bytes) -> bytes: ...
-
-    def finish(self) -> bytes: ...
-
-
-@final
-class _Identity:
-    def feed(self, data: bytes) -> bytes:
-        return data
-
-    def finish(self) -> bytes:
-        return b""
-
-
-@final
-class _Gzip:
-    def __init__(self) -> None:
-        self._decompressor: _Inflater | None = None
-        self._pending: bytes = b""
-        self._members: int = 0
-
-    def feed(self, data: bytes) -> bytes:
-        out: list[bytes] = []
-        data = self._pending + data
-        self._pending = b""
-        while data:
-            if self._decompressor is None:
-                if len(data) < len(GZIP_MAGIC):
-                    self._pending = data
-                    break
-                if not data.startswith(GZIP_MAGIC):
-                    if self._members == 0:
-                        msg = "the gzip body is corrupt"
-                        raise BodyDecodeError(msg)
-                    break
-                self._decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)
-            try:
-                out.append(self._decompressor.decompress(data))
-            except zlib.error as exc:
-                msg = "the gzip body is corrupt"
-                raise BodyDecodeError(msg) from exc
-            if not self._decompressor.eof:
-                break
-            data = self._decompressor.unused_data
-            self._decompressor = None
-            self._members += 1
-        return b"".join(out)
-
-    def finish(self) -> bytes:
-        if self._decompressor is not None or (self._pending and self._members == 0):
-            msg = "gzip stream ended before its end-of-stream marker"
-            raise BodyDecodeError(msg)
-        return b""
-
-
-@final
 class _Deflate:
     def __init__(self) -> None:
-        self._decompressor: _Inflater | None = None
-        self._head: bytes = b""
+        self._decompressor: _ZlibStream | None = None
+        self._head = b""
+        self._seen = False
 
-    def feed(self, data: bytes) -> bytes:
+    def feed(self, chunk: bytes) -> None:
+        if not chunk:
+            return
+        self._seen = True
         if self._decompressor is None:
-            self._head += data
-            if len(self._head) < len(GZIP_MAGIC):
-                return b""
+            self._head += chunk
+            if len(self._head) < 2:  # noqa: PLR2004 - a zlib header is two bytes
+                return
             data, self._head = self._head, b""
-            return self._first(data)
-        return self._decompress(self._decompressor, data)
-
-    def _first(self, data: bytes) -> bytes:
-        # A raw deflate stream can't begin like a zlib header: the first byte's low nibble would
-        # need to be 8, which no block header produces.
-        has_zlib_header = (data[0] & ZLIB_METHOD_MASK) == ZLIB_METHOD_DEFLATE and (
-            (data[0] << BYTE_BITS) | data[1]
-        ) % ZLIB_HEADER_MODULUS == 0
-        self._decompressor = zlib.decompressobj(
-            zlib.MAX_WBITS if has_zlib_header else -zlib.MAX_WBITS
-        )
-        return self._decompress(self._decompressor, data)
-
-    @staticmethod
-    def _decompress(decompressor: _Inflater, data: bytes) -> bytes:
+            has_zlib_header = (data[0] & 0x0F) == 8 and ((data[0] << 8) | data[1]) % 31 == 0  # noqa: PLR2004
+            wbits = zlib.MAX_WBITS if has_zlib_header else -zlib.MAX_WBITS
+            self._decompressor = cast("_ZlibStream", zlib.decompressobj(wbits))
+            try:
+                _ = self._decompressor.decompress(data)
+            except zlib.error as exc:
+                msg = "the deflate body is corrupt"
+                raise BodyDecodeError(msg) from exc
+            return
         try:
-            return decompressor.decompress(data)
+            _ = self._decompressor.decompress(chunk)
         except zlib.error as exc:
             msg = "the deflate body is corrupt"
             raise BodyDecodeError(msg) from exc
 
-    def finish(self) -> bytes:
-        if self._decompressor is None:
-            if self._head:
-                msg = "the deflate body is too short to be a stream"
-                raise BodyDecodeError(msg)
-            return b""
-        if not self._decompressor.eof:
+    def finish(self) -> None:
+        if not self._seen:
+            return
+        if self._decompressor is None or not self._decompressor.eof:
             msg = "deflate stream ended before its end-of-stream marker"
             raise BodyDecodeError(msg)
-        return b""
 
 
 class _BrotliDecompressor(Protocol):
     def process(self, data: bytes, /) -> bytes: ...
 
+    def decompress(self, data: bytes, /) -> bytes: ...
+
 
 class _BrotliModule(Protocol):
     error: type[Exception]
-    Decompressor: Callable[[], _BrotliDecompressor]
+    Decompressor: Callable[[], object]
 
 
-@final
 class _Brotli:
-    def __init__(self, module: _BrotliModule) -> None:
-        self._decompressor: _BrotliDecompressor = module.Decompressor()
-        self._error: type[Exception] = module.error
-        self._fed: bool = False
+    def __init__(self, module: object) -> None:
+        typed = cast("_BrotliModule", module)
+        self._decompressor: object = typed.Decompressor()
+        self._error: type[Exception] = typed.error
+        decompressor = cast("_BrotliDecompressor", self._decompressor)
+        self._decompress: Callable[[bytes], bytes] = (
+            decompressor.decompress if hasattr(decompressor, "decompress") else decompressor.process
+        )
+        self._seen = False
 
-    def feed(self, data: bytes) -> bytes:
-        self._fed = self._fed or bool(data)
+    def feed(self, chunk: bytes) -> None:
+        if not chunk:
+            return
+        self._seen = True
         try:
-            return self._decompressor.process(data)
+            _ = self._decompress(chunk)
         except self._error as exc:
             msg = "the brotli body is corrupt"
             raise BodyDecodeError(msg) from exc
 
-    def finish(self) -> bytes:
-        if self._fed and not self._finished():
+    def finish(self) -> None:
+        if not self._seen:
+            return
+        is_finished = getattr(self._decompressor, "is_finished", None)
+        if callable(is_finished) and not cast("Callable[[], bool]", is_finished)():
             msg = "brotli stream ended before its end-of-stream marker"
             raise BodyDecodeError(msg)
-        return b""
-
-    def _finished(self) -> bool:
-        # ``brotli`` has ``is_finished``; ``brotlicffi``'s ``finish`` raises on a short stream.
-        is_finished = cast(
-            "Callable[[], bool] | None", getattr(self._decompressor, "is_finished", None)
-        )
-        if is_finished is not None:
-            return bool(is_finished())
-        finish = cast("Callable[[], object]", getattr(self._decompressor, "finish", None))
-        try:
-            _ = finish()
-        except self._error:
-            return False
-        return True
+        finish = getattr(self._decompressor, "finish", None)
+        if callable(finish):
+            try:
+                _ = cast("Callable[[], object]", finish)()
+            except self._error as exc:
+                msg = "brotli stream ended before its end-of-stream marker"
+                raise BodyDecodeError(msg) from exc
 
 
-class _ZstdDecompressor(Protocol):
-    eof: bool
-
-    def decompress(self, data: bytes, /) -> bytes: ...
-
-
-class _ZstdModule(Protocol):
-    ZstdError: type[Exception]
-    ZstdDecompressor: Callable[[], _ZstdDecompressor]
-
-
-class _ZstandardDecompressor(Protocol):
-    def decompressobj(self) -> _ZstdDecompressor: ...
-
-
-class _ZstandardModule(Protocol):
-    ZstdError: type[Exception]
-    ZstdDecompressor: Callable[[], _ZstandardDecompressor]
-
-
-@final
-class _Zstd:
-    def __init__(self, decompressor: _ZstdDecompressor, error: type[Exception]) -> None:
-        self._decompressor: _ZstdDecompressor = decompressor
-        self._error: type[Exception] = error
-        self._fed: bool = False
-
-    def feed(self, data: bytes) -> bytes:
-        self._fed = self._fed or bool(data)
-        try:
-            return self._decompressor.decompress(data)
-        except self._error as exc:
-            msg = "the zstd body is corrupt"
-            raise BodyDecodeError(msg) from exc
-
-    def finish(self) -> bytes:
-        if self._fed and not self._decompressor.eof:
-            msg = "zstd stream ended before its end-of-stream marker"
-            raise BodyDecodeError(msg)
-        return b""
-
-
-def _import_optional(name: str) -> object | None:
+def _importable(name: str) -> bool:
     try:
-        return importlib.import_module(name)
+        _ = importlib.import_module(name)
     except ImportError:
-        return None
+        return False
+    return True
 
 
-def _brotli() -> _Stage | None:
+def _supported(name: str) -> bool:
+    if name in {"", "identity", "gzip", "deflate"}:
+        return True
+    if name == "br":
+        return _importable("brotli") or _importable("brotlicffi")
+    if name == "zstd":
+        return _importable("compression.zstd") or _importable("backports.zstd")
+    return False
+
+
+def unsupported_encoding(content_encoding: str | None) -> str | None:
+    names = [item.strip().lower() for item in (content_encoding or "").split(",") if item.strip()]
+    for name in reversed(names):
+        if not _supported(name):
+            return name
+    return None
+
+
+def _brotli_validator() -> _Validator | None:
     for name in ("brotli", "brotlicffi"):
-        module = _import_optional(name)
-        if module is not None:
-            return _Brotli(cast("_BrotliModule", module))
+        try:
+            module = importlib.import_module(name)
+        except ImportError:
+            continue
+        return _Brotli(module)
     return None
 
 
-def _zstd() -> _Stage | None:
-    # httpx2 asks for zstd when compression.zstd (Python 3.14 or later) or backports.zstd
-    # imports, so both must decode it here; zstandard covers a server that sends zstd unasked.
-    for name in ("compression.zstd", "backports.zstd"):
-        native = _import_optional(name)
-        if native is not None:
-            module = cast("_ZstdModule", native)
-            return _Zstd(module.ZstdDecompressor(), module.ZstdError)
-    package = _import_optional("zstandard")
-    if package is not None:
-        wrapped = cast("_ZstandardModule", package)
-        return _Zstd(wrapped.ZstdDecompressor().decompressobj(), wrapped.ZstdError)
+def encoding_validator(content_encoding: str | None) -> _Validator | None:
+    names = [
+        item.strip().lower()
+        for item in (content_encoding or "").split(",")
+        if item.strip() and item.strip().lower() != "identity"
+    ]
+    if not names:
+        return None
+    name = names[-1]
+    if name == "gzip":
+        return _Zlib(zlib.MAX_WBITS | 16, "gzip stream ended before its end-of-stream marker")
+    if name == "deflate":
+        return _Deflate()
+    if name == "br":
+        return _brotli_validator()
     return None
-
-
-def _stage(name: str) -> _Stage:
-    found: _Stage | None = None
-    if name in {"", "identity"}:
-        found = _Identity()
-    elif name in {"gzip", "x-gzip"}:
-        found = _Gzip()
-    elif name == "deflate":
-        found = _Deflate()
-    elif name == "br":
-        found = _brotli()
-    elif name == "zstd":
-        found = _zstd()
-    if found is None:
-        raise UnsupportedEncodingError(name)
-    return found
-
-
-@final
-class BodyDecoder:
-    def __init__(self, content_encoding: str | None) -> None:
-        names = [item.strip().lower() for item in (content_encoding or "").split(",")]
-        self._stages: list[_Stage] = [_stage(name) for name in reversed(names) if name]
-
-    def feed(self, chunk: bytes) -> bytes:
-        for stage in self._stages:
-            chunk = stage.feed(chunk)
-        return chunk
-
-    def finish(self) -> bytes:
-        carry = b""
-        for stage in self._stages:
-            carry = (stage.feed(carry) if carry else b"") + stage.finish()
-        return carry

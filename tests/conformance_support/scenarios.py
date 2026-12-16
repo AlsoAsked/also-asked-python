@@ -231,7 +231,7 @@ def runtime_requirement(requirement: str) -> bool:
     """Return whether a case's runtime requirement holds.
 
     An encoding case runs when httpx2 asks for that encoding, as the scenario says: the API sends
-    it only then, so a runtime that asks for an encoding the SDK can't decode fails the case.
+    it only then, so a runtime that asks for an encoding the stack can't decode fails the case.
     """
     from accept_encoding import asked_for  # the tests directory is on sys.path
 

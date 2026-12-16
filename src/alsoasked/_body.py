@@ -1,6 +1,8 @@
 """Read a response body within the call's time bounds."""
 
 import asyncio
+import sys
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable, Iterator
 from typing import cast, final
 
 import httpx2
@@ -10,9 +12,49 @@ from alsoasked._call import (
     Deadline,
 )
 from alsoasked._config import Clock
-from alsoasked._decoding import BodyDecodeError, BodyDecoder, UnsupportedEncodingError
+from alsoasked._decoding import (
+    BodyDecodeError,
+    UnsupportedEncodingError,
+    encoding_validator,
+    unsupported_encoding,
+)
 from alsoasked._messages import redact_text
 from alsoasked._response import Response
+
+if sys.version_info >= (3, 12):
+    from typing import override
+else:
+    from typing_extensions import override
+
+
+class _ObservingStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+    def __init__(self, stream: object, feed: Callable[[bytes], None]) -> None:
+        self._stream: object = stream
+        self._feed: Callable[[bytes], None] = feed
+
+    @override
+    def __iter__(self) -> Iterator[bytes]:
+        for chunk in cast("Iterable[bytes]", self._stream):
+            self._feed(chunk)
+            yield chunk
+
+    @override
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for chunk in cast("AsyncIterable[bytes]", self._stream):
+            self._feed(chunk)
+            yield chunk
+
+    @override
+    def close(self) -> None:
+        inner = self._stream
+        if isinstance(inner, httpx2.SyncByteStream):
+            inner.close()
+
+    @override
+    async def aclose(self) -> None:
+        inner = self._stream
+        if isinstance(inner, httpx2.AsyncByteStream):
+            await inner.aclose()
 
 
 @final
@@ -70,57 +112,64 @@ class BodyReader:
         deadline: Deadline | None = None,
         wait_deadline: Deadline | None = None,
     ) -> bytes:
+        encoding = raw.headers.get("Content-Encoding")
+        unsupported = unsupported_encoding(encoding)
         if raw.is_stream_consumed:
-            # Mock and in-memory transports hand back an already-decoded response.
             body = raw.read()
-            try:
-                _ = BodyDecoder(raw.headers.get("Content-Encoding"))
-            except UnsupportedEncodingError as exc:
+            if unsupported is not None:
+                exc = UnsupportedEncodingError(unsupported)
                 exc.body = body
-                raise
+                raise exc
             return body
-        try:
-            decoder = BodyDecoder(raw.headers.get("Content-Encoding"))
-        except UnsupportedEncodingError as exc:
+        if unsupported is not None:
             chunks: list[bytes] = []
             for chunk in raw.iter_raw():
                 BodyReader.check_body_bounds(deadline, wait_deadline)
                 chunks.append(chunk)
+            exc = UnsupportedEncodingError(unsupported)
             exc.body = b"".join(chunks)
-            raise
+            raise exc
+        validator = encoding_validator(encoding)
+        if validator is not None:
+            raw.stream = _ObservingStream(raw.stream, validator.feed)
         decoded: list[bytes] = []
-        for chunk in raw.iter_raw():
+        for chunk in raw.iter_bytes():
             BodyReader.check_body_bounds(deadline, wait_deadline)
-            decoded.append(decoder.feed(chunk))
-        decoded.append(decoder.finish())
+            decoded.append(chunk)
+        if validator is not None:
+            validator.finish()
         return b"".join(decoded)
 
     @staticmethod
     async def read_body_bytes_async(
         raw: httpx2.Response, *, wait_deadline: Deadline | None = None
     ) -> bytes:
+        encoding = raw.headers.get("Content-Encoding")
+        unsupported = unsupported_encoding(encoding)
         if raw.is_stream_consumed:
             body = await raw.aread()
-            try:
-                _ = BodyDecoder(raw.headers.get("Content-Encoding"))
-            except UnsupportedEncodingError as exc:
+            if unsupported is not None:
+                exc = UnsupportedEncodingError(unsupported)
                 exc.body = body
-                raise
+                raise exc
             return body
-        try:
-            decoder = BodyDecoder(raw.headers.get("Content-Encoding"))
-        except UnsupportedEncodingError as exc:
+        if unsupported is not None:
             chunks: list[bytes] = []
             async for chunk in raw.aiter_raw():
                 BodyReader.check_body_bounds(None, wait_deadline)
                 chunks.append(chunk)
+            exc = UnsupportedEncodingError(unsupported)
             exc.body = b"".join(chunks)
-            raise
+            raise exc
+        validator = encoding_validator(encoding)
+        if validator is not None:
+            raw.stream = _ObservingStream(raw.stream, validator.feed)
         decoded: list[bytes] = []
-        async for chunk in raw.aiter_raw():
+        async for chunk in raw.aiter_bytes():
             BodyReader.check_body_bounds(None, wait_deadline)
-            decoded.append(decoder.feed(chunk))
-        decoded.append(decoder.finish())
+            decoded.append(chunk)
+        if validator is not None:
+            validator.finish()
         return b"".join(decoded)
 
     @staticmethod

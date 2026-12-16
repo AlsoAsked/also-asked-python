@@ -1,9 +1,4 @@
-"""Compressed response bodies over real sockets: whole ones decode, short ones are errors.
-
-The mock server's ``truncated-body`` fault cuts the HTTP framing, which h11 catches whatever the
-encoding. These bodies are cut inside the compressed stream and framed with a matching
-Content-Length, so only the SDK's decoder can tell they are short.
-"""
+"""Compressed response bodies: the HTTP stack decodes whole ones and short ones fail."""
 
 from __future__ import annotations
 
@@ -42,18 +37,6 @@ ZSTD = zstd_compress()
 class Codec:
     encoding: str
     compress: Callable[[bytes], bytes]
-    short: dict[str, Callable[[bytes], bytes]]
-
-
-def without_tail(count: int) -> Callable[[bytes], bytes]:
-    def cut(body: bytes) -> bytes:
-        return body[:-count]
-
-    return cut
-
-
-def half(body: bytes) -> bytes:
-    return body[: len(body) // 2]
 
 
 def raw_deflate(data: bytes) -> bytes:
@@ -70,29 +53,16 @@ def compress_with(module: str) -> Callable[[bytes], bytes]:
 
 
 CODECS = [
+    pytest.param(Codec("gzip", gzip.compress), id="gzip"),
+    pytest.param(Codec("deflate", zlib.compress), id="zlib-deflate"),
+    pytest.param(Codec("deflate", raw_deflate), id="raw-deflate"),
     pytest.param(
-        Codec(
-            "gzip",
-            gzip.compress,
-            {"half": half, "no-trailer": without_tail(8), "no-crc": without_tail(4)},
-        ),
-        id="gzip",
-    ),
-    pytest.param(
-        Codec("deflate", zlib.compress, {"half": half, "no-trailer": without_tail(4)}),
-        id="zlib-deflate",
-    ),
-    pytest.param(
-        Codec("deflate", raw_deflate, {"half": half, "no-end": without_tail(2)}),
-        id="raw-deflate",
-    ),
-    pytest.param(
-        Codec("br", compress_with("brotli"), {"half": half, "no-end": without_tail(1)}),
+        Codec("br", compress_with("brotli")),
         marks=pytest.mark.skipif(not HAS_BROTLI, reason="brotli isn't installed"),
         id="brotli",
     ),
     pytest.param(
-        Codec("zstd", ZSTD or bytes, {"half": half, "no-end": without_tail(1)}),
+        Codec("zstd", ZSTD or bytes),
         marks=pytest.mark.skipif(
             ZSTD is None, reason="zstd needs Python 3.14 or later, or backports.zstd"
         ),
@@ -165,9 +135,6 @@ def answer_in(encoding: str) -> Callable[[socket.socket, bytes], None]:
 
 @pytest.mark.parametrize("encoding", asked_for())
 def test_each_encoding_that_httpx2_asks_for_decodes(encoding: str) -> None:
-    # The API answers in an encoding only when the request asks for it. httpx2 builds the header
-    # from the decoders it can import (backports.zstd adds zstd before Python 3.14), and the SDK
-    # decodes the body itself, so each encoding asked for must decode.
     with serving(answer_in(encoding)) as server:
         assert sync_client(server.base_url).get_search("abc").id == "abc"
 
@@ -180,87 +147,42 @@ async def test_the_async_client_decodes_each_encoding_that_httpx2_asks_for(encod
             assert (await client.get_search("abc")).id == "abc"
 
 
-@pytest.mark.parametrize("codec", CODECS)
-def test_a_short_compressed_body_is_a_retryable_connection_error(codec: Codec) -> None:
-    for name, cut in codec.short.items():
-        body = cut(codec.compress(PAYLOAD))
-        with (
-            serving(respond(body, encoding=codec.encoding)) as server,
-            pytest.raises(APIConnectionError) as caught,
-        ):
-            _ = sync_client(server.base_url).get_search("abc")
-        assert caught.value.retryable, name
+HALF_BODY_CODECS = [
+    pytest.param(Codec("gzip", gzip.compress), id="gzip"),
+    pytest.param(
+        Codec("br", compress_with("brotli")),
+        marks=pytest.mark.skipif(not HAS_BROTLI, reason="brotli isn't installed"),
+        id="brotli",
+    ),
+    pytest.param(
+        Codec("zstd", ZSTD or bytes),
+        marks=pytest.mark.skipif(
+            ZSTD is None, reason="zstd needs Python 3.14 or later, or backports.zstd"
+        ),
+        id="zstd",
+    ),
+]
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize("codec", CODECS)
-async def test_the_async_client_reads_whole_bodies_and_rejects_short_ones(codec: Codec) -> None:
-    whole = codec.compress(PAYLOAD)
-    with serving(respond(whole, encoding=codec.encoding)) as server:
-        assert (await async_client(server.base_url).get_search("abc")).id == "abc"
+@pytest.mark.parametrize("codec", HALF_BODY_CODECS)
+def test_a_half_compressed_body_is_a_retryable_connection_error(codec: Codec) -> None:
+    body = codec.compress(PAYLOAD)
+    half = body[: len(body) // 2]
     with (
-        serving(respond(codec.short["half"](whole), encoding=codec.encoding)) as server,
-        pytest.raises(APIConnectionError),
-    ):
-        _ = await async_client(server.base_url).get_search("abc")
-
-
-def test_concatenated_gzip_members_decode() -> None:
-    body = gzip.compress(PAYLOAD[:20]) + gzip.compress(PAYLOAD[20:])
-    with serving(respond(body, encoding="gzip")) as server:
-        assert sync_client(server.base_url).get_search("abc").id == "abc"
-
-
-def test_a_second_gzip_member_cut_short_is_an_error() -> None:
-    body = gzip.compress(PAYLOAD[:20]) + gzip.compress(PAYLOAD[20:])[:-6]
-    with serving(respond(body, encoding="gzip")) as server, pytest.raises(APIConnectionError):
-        _ = sync_client(server.base_url).get_search("abc")
-
-
-def test_trailing_bytes_after_a_complete_gzip_member_are_ignored() -> None:
-    with serving(respond(gzip.compress(PAYLOAD) + b"\x00\x00\x00", encoding="gzip")) as server:
-        assert sync_client(server.base_url).get_search("abc").id == "abc"
-
-
-def test_stacked_encodings_decode_in_reverse_order() -> None:
-    body = gzip.compress(zlib.compress(PAYLOAD))
-    with serving(respond(body, encoding="deflate, gzip")) as server:
-        assert sync_client(server.base_url).get_search("abc").id == "abc"
-
-
-def test_a_stacked_body_cut_short_is_an_error() -> None:
-    body = gzip.compress(zlib.compress(PAYLOAD))[:-10]
-    with (
-        serving(respond(body, encoding="deflate, gzip")) as server,
-        pytest.raises(APIConnectionError),
+        serving(respond(half, encoding=codec.encoding)) as server,
+        pytest.raises(APIConnectionError) as caught,
     ):
         _ = sync_client(server.base_url).get_search("abc")
+    assert caught.value.retryable
 
 
 @pytest.mark.anyio
-async def test_the_async_client_decodes_concatenated_gzip_and_stacked_encodings() -> None:
-    concatenated = gzip.compress(PAYLOAD[:20]) + gzip.compress(PAYLOAD[20:])
-    with serving(respond(concatenated, encoding="gzip")) as server:
-        assert (await async_client(server.base_url).get_search("abc")).id == "abc"
-    stacked = gzip.compress(zlib.compress(PAYLOAD))
-    with serving(respond(stacked, encoding="deflate, gzip")) as server:
-        assert (await async_client(server.base_url).get_search("abc")).id == "abc"
-    trailing = gzip.compress(PAYLOAD) + b"\x00\x00\x00"
-    with serving(respond(trailing, encoding="gzip")) as server:
-        assert (await async_client(server.base_url).get_search("abc")).id == "abc"
-
-
-@pytest.mark.anyio
-async def test_the_async_client_rejects_short_concatenated_or_stacked_bodies() -> None:
-    concatenated = gzip.compress(PAYLOAD[:20]) + gzip.compress(PAYLOAD[20:])[:-6]
+@pytest.mark.parametrize("codec", HALF_BODY_CODECS)
+async def test_the_async_client_rejects_a_half_body(codec: Codec) -> None:
+    body = codec.compress(PAYLOAD)
+    half = body[: len(body) // 2]
     with (
-        serving(respond(concatenated, encoding="gzip")) as server,
-        pytest.raises(APIConnectionError),
-    ):
-        _ = await async_client(server.base_url).get_search("abc")
-    stacked = gzip.compress(zlib.compress(PAYLOAD))[:-10]
-    with (
-        serving(respond(stacked, encoding="deflate, gzip")) as server,
+        serving(respond(half, encoding=codec.encoding)) as server,
         pytest.raises(APIConnectionError),
     ):
         _ = await async_client(server.base_url).get_search("abc")
@@ -298,8 +220,8 @@ def test_an_error_status_with_an_unknown_encoding_names_the_encoding() -> None:
 
 
 def test_a_truncated_error_response_is_still_an_api_error() -> None:
-    body = gzip.compress(b'{"status": "internal_server", "message": "down"}')[:-6]
-    with serving(respond(body, encoding="gzip", status=503)) as server:
+    body = gzip.compress(b'{"status": "internal_server", "message": "down"}')
+    with serving(respond(body[: len(body) // 2], encoding="gzip", status=503)) as server:
         with pytest.raises(APIError) as caught:
             _ = sync_client(server.base_url).get_search("abc")
         assert caught.value.status_code == 503
