@@ -359,7 +359,7 @@ default-groups = ["dev", "brotli", "zstd"]
 module-name = "alsoasked"
 module-root = "src"
 # The sdist carries the sources and the package's tests' own files only: the examples, the skips file and the
-# conformance data stay in the repo (contract), and local caches never ship.
+# conformance data stay in the repo, and local caches never ship.
 source-exclude = [
   "conformance/**",
   "conformance-skips.json",
