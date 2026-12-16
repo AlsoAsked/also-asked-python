@@ -28,6 +28,8 @@ jobs:
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
     # END template: runner
+    env:
+      MISE_TOOLS: actionlint rumdl shellcheck tombi typos uv vale zizmor
     steps:
       # BEGIN template: checkout
       - name: Check out
@@ -59,11 +61,9 @@ jobs:
       # END template: install-mise
       # BEGIN template: install-tools
       - name: Install tools
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MISE_LOCKED_VERIFY_PROVENANCE: "true"
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: mise install --locked
+        uses: ./.github/actions/install-tools  # zizmor: ignore[self-repository] actionlint rejects the $/ form
+        with:
+          tools: ${{ env.MISE_TOOLS }}
       # END template: install-tools
       - name: Lint
         run: mise run lint
@@ -88,6 +88,8 @@ jobs:
           - "3.14.3t"
           - "3.15.2"
           - "3.15.2t"
+    env:
+      MISE_TOOLS: uv
     steps:
       # BEGIN template: checkout
       - name: Check out
@@ -117,11 +119,9 @@ jobs:
       # END template: install-mise
       # BEGIN template: install-tools
       - name: Install tools
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MISE_LOCKED_VERIFY_PROVENANCE: "true"
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: mise install --locked
+        uses: ./.github/actions/install-tools  # zizmor: ignore[self-repository] actionlint rejects the $/ form
+        with:
+          tools: ${{ env.MISE_TOOLS }}
       # END template: install-tools
       - name: Leave brotli out of the free-threaded cells
         if: ${{ endsWith(matrix.python, 't') }}
@@ -161,6 +161,8 @@ jobs:
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
     # END template: runner
+    env:
+      MISE_TOOLS: uv
     steps:
       # BEGIN template: checkout
       - name: Check out
@@ -190,11 +192,9 @@ jobs:
       # END template: install-mise
       # BEGIN template: install-tools
       - name: Install tools
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MISE_LOCKED_VERIFY_PROVENANCE: "true"
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: mise install --locked
+        uses: ./.github/actions/install-tools  # zizmor: ignore[self-repository] actionlint rejects the $/ form
+        with:
+          tools: ${{ env.MISE_TOOLS }}
       # END template: install-tools
       - name: Install the lowest direct dependencies and test
         run: mise run lowest-direct
@@ -210,6 +210,8 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.11.18", "3.15.2"]
+    env:
+      MISE_TOOLS: uv
     steps:
       # BEGIN template: checkout
       - name: Check out
@@ -239,11 +241,9 @@ jobs:
       # END template: install-mise
       # BEGIN template: install-tools
       - name: Install tools
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MISE_LOCKED_VERIFY_PROVENANCE: "true"
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: mise install --locked
+        uses: ./.github/actions/install-tools  # zizmor: ignore[self-repository] actionlint rejects the $/ form
+        with:
+          tools: ${{ env.MISE_TOOLS }}
       # END template: install-tools
       - name: Build, check contents and install the wheel
         env:
@@ -261,6 +261,8 @@ jobs:
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
     # END template: runner
+    env:
+      MISE_TOOLS: uv
     steps:
       # BEGIN template: checkout
       - name: Check out
@@ -291,11 +293,9 @@ jobs:
       # END template: install-mise
       # BEGIN template: install-tools
       - name: Install tools
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MISE_LOCKED_VERIFY_PROVENANCE: "true"
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: mise install --locked
+        uses: ./.github/actions/install-tools  # zizmor: ignore[self-repository] actionlint rejects the $/ form
+        with:
+          tools: ${{ env.MISE_TOOLS }}
       # END template: install-tools
       - name: Example lint and type checks
         run: mise run examples-lint
@@ -315,6 +315,8 @@ jobs:
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
     # END template: runner
+    env:
+      MISE_TOOLS: uv
     steps:
       # BEGIN template: checkout
       - name: Check out
@@ -344,11 +346,9 @@ jobs:
       # END template: install-mise
       # BEGIN template: install-tools
       - name: Install tools
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MISE_LOCKED_VERIFY_PROVENANCE: "true"
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: mise install --locked
+        uses: ./.github/actions/install-tools  # zizmor: ignore[self-repository] actionlint rejects the $/ form
+        with:
+          tools: ${{ env.MISE_TOOLS }}
       # END template: install-tools
       - name: Fetch tags and history
         run: git fetch --tags --force --quiet --unshallow origin || git fetch --tags --force --quiet origin
@@ -362,6 +362,8 @@ jobs:
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
     # END template: runner
+    env:
+      MISE_TOOLS: uv
     steps:
       # BEGIN template: checkout
       - name: Check out
@@ -391,11 +393,9 @@ jobs:
       # END template: install-mise
       # BEGIN template: install-tools
       - name: Install tools
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MISE_LOCKED_VERIFY_PROVENANCE: "true"
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: mise install --locked
+        uses: ./.github/actions/install-tools  # zizmor: ignore[self-repository] actionlint rejects the $/ form
+        with:
+          tools: ${{ env.MISE_TOOLS }}
       # END template: install-tools
       - name: Audit runtime dependencies
         run: mise run audit
