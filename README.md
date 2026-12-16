@@ -271,10 +271,12 @@ with AlsoAskedClient.from_env(environment=Environment.SANDBOX, max_retries=0) as
 | `http_client` | created by the SDK | Your own `httpx2.Client` (`httpx2.AsyncClient` for the async client). The SDK turns redirects off on every request, so a redirect can't send your API key to another host. |
 | `base_url` | from the key | Another server, such as a mock. `from_env()` also reads `ALSOASKED_BASE_URL`. |
 | `user_agent_suffix` | none | Text added to the `User-Agent` header. |
+| `logger` | none | A callable that receives one human-readable diagnostic string per request attempt, retry or response. It never includes your API key or signing key. |
 
-Every method that calls the API also takes `deadline=`, a number of seconds that bounds the whole call, retries
-included; the async client has none, so use `asyncio.timeout()` there. `perform_search()` and `wait_for_search()` take
-`wait_timeout=`, 20 minutes by default.
+Every method that calls the API also takes `request_timeout=`, `max_retries=` and `max_retry_wait=` overrides for that
+call, including its retries and polls. It also takes `deadline=`, a number of seconds that bounds the whole call,
+retries included; the async client has none, so use `asyncio.timeout()` there. `perform_search()` and
+`wait_for_search()` take `wait_timeout=`, 20 minutes by default.
 
 ### Network
 

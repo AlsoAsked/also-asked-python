@@ -52,6 +52,7 @@ class ClientConfig:
     user_agent_suffix: str | None
     user_agent: str
     clock: Clock = field(default_factory=Clock, compare=False)
+    logger: Callable[[str], None] | None = field(default=None, compare=False, repr=False)
 
 
 def _runtime_user_agent() -> str:
@@ -179,7 +180,7 @@ def _infer_environment(api_key: str) -> Environment | None:
     return None
 
 
-def make_config(  # noqa: C901 - one check per option
+def make_config(  # noqa: C901, PLR0912 - one check per option
     api_key: str,
     *,
     environment: Environment | str | None,
@@ -188,6 +189,7 @@ def make_config(  # noqa: C901 - one check per option
     max_retries: int,
     max_retry_wait: float,
     user_agent_suffix: str | None,
+    logger: Callable[[str], None] | None = None,
 ) -> ClientConfig:
     validate_api_key(api_key)
     if request_timeout is not None and (
@@ -209,6 +211,10 @@ def make_config(  # noqa: C901 - one check per option
         or any(_is_control(character) for character in user_agent_suffix)
     ):
         msg = "user_agent_suffix must be ASCII text without control characters."
+        raise ConfigurationError(msg)
+    raw_logger = cast("object", logger)
+    if raw_logger is not None and not callable(raw_logger):
+        msg = "logger must be callable or None."
         raise ConfigurationError(msg)
     inferred = _infer_environment(api_key)
     if environment is not None:
@@ -243,6 +249,7 @@ def make_config(  # noqa: C901 - one check per option
         max_retry_wait=float(max_retry_wait),
         user_agent_suffix=user_agent_suffix,
         user_agent=agent,
+        logger=logger,
     )
 
 
@@ -302,6 +309,35 @@ def validate_search_options(
         if value is not None and not isinstance(value, bool):
             msg = f"{name} must be a boolean."
             raise InvalidArgumentError(name, msg)
+
+
+def validate_call_overrides(
+    request_timeout: object,
+    max_retries: object,
+    max_retry_wait: object,
+) -> tuple[float | None, int | None, float | None]:
+    if request_timeout is not None and (
+        not _is_number(request_timeout)
+        or not math.isfinite(cast("float", request_timeout))
+        or cast("float", request_timeout) <= 0
+    ):
+        msg = "request_timeout must be a finite number of seconds, greater than zero."
+        raise InvalidArgumentError("request_timeout", msg)
+    if max_retries is not None and (not _is_integer(max_retries) or cast("int", max_retries) < 0):
+        msg = "max_retries must be a non-negative integer."
+        raise InvalidArgumentError("max_retries", msg)
+    if max_retry_wait is not None and (
+        not _is_number(max_retry_wait)
+        or not math.isfinite(cast("float", max_retry_wait))
+        or cast("float", max_retry_wait) < 0
+    ):
+        msg = "max_retry_wait must be a finite number of seconds, at least zero."
+        raise InvalidArgumentError("max_retry_wait", msg)
+    return (
+        None if request_timeout is None else float(cast("float", request_timeout)),
+        None if max_retries is None else cast("int", max_retries),
+        None if max_retry_wait is None else float(cast("float", max_retry_wait)),
+    )
 
 
 def validate_seconds(name: str, value: object, *, optional: bool = False) -> None:

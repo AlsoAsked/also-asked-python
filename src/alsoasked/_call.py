@@ -70,6 +70,8 @@ class CallOptions(TypedDict, total=False):
     idempotency_key: str | None
     request_timeout: float | None
     max_retries: int | None
+    max_retry_wait: float | None
+    timeout_is_default: bool | None
     search_state: SearchState | None
     search_id: str | None
     is_post: bool

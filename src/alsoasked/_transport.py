@@ -136,6 +136,8 @@ class Transport:
     ) -> Call:
         request_timeout = options.get("request_timeout")
         max_retries = options.get("max_retries")
+        max_retry_wait = options.get("max_retry_wait")
+        timeout_is_default = options.get("timeout_is_default")
         return Call(
             method=method,
             path=path,
@@ -144,9 +146,15 @@ class Transport:
             body=options.get("body"),
             idempotency_key=options.get("idempotency_key"),
             request_timeout=REQUEST_TIMEOUT_OTHER if request_timeout is None else request_timeout,
-            timeout_is_default=self.config.request_timeout is None,
+            timeout_is_default=(
+                self.config.request_timeout is None
+                if timeout_is_default is None
+                else timeout_is_default
+            ),
             max_retries=self.config.max_retries if max_retries is None else max_retries,
-            max_retry_wait=self.config.max_retry_wait,
+            max_retry_wait=(
+                self.config.max_retry_wait if max_retry_wait is None else max_retry_wait
+            ),
             search_state=options.get("search_state"),
             search_id=options.get("search_id"),
             async_decider=options.get("async_decider"),
@@ -188,6 +196,7 @@ class Transport:
                 is_post=call.is_post,
             ),
             api_key=self.config.api_key,
+            log=self.config.logger,
         )
 
     def _without_request(self, sent: Sent) -> Sent:
@@ -275,6 +284,7 @@ class Transport:
                 request_timeout=effect.timeout,
                 deadline=call.deadline,
                 max_retries=call.max_retries,
+                max_retry_wait=call.max_retry_wait,
             )
             return Sent(
                 response, timed_out=False, error=None, sent_at=sent_at, confirmed_deleted=confirmed
@@ -348,6 +358,7 @@ class Transport:
                 call.delete_search_id or "",
                 request_timeout=effect.timeout,
                 max_retries=call.max_retries,
+                max_retry_wait=call.max_retry_wait,
             )
             return Sent(
                 response, timed_out=False, error=None, sent_at=sent_at, confirmed_deleted=confirmed
@@ -379,6 +390,7 @@ class Transport:
         request_timeout: float,
         deadline: Deadline | None,
         max_retries: int,
+        max_retry_wait: float,
     ) -> bool:
         try:
             response, _ = self.request_sync(
@@ -388,6 +400,7 @@ class Transport:
                 request_timeout=request_timeout,
                 deadline=deadline,
                 max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
             )
             wire = self.errors.body_json(response)
             if not isinstance(wire, dict):
@@ -404,6 +417,7 @@ class Transport:
         *,
         request_timeout: float,
         max_retries: int,
+        max_retry_wait: float,
     ) -> bool:
         try:
             response, _ = await self.request_async(
@@ -412,6 +426,7 @@ class Transport:
                 f"/search/{search_id}",
                 request_timeout=request_timeout,
                 max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
             )
             wire = self.errors.body_json(response)
             if not isinstance(wire, dict):

@@ -5,7 +5,7 @@ import datetime as dt
 import os
 import threading
 import types
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from typing import Self, Unpack, final
 
 import httpx2
@@ -13,6 +13,7 @@ import httpx2
 from alsoasked._call import CallOptions, Deadline, SearchState
 from alsoasked._config import (
     make_config,
+    validate_call_overrides,
     validate_coordinates,
     validate_idempotency_key,
     validate_search_id,
@@ -70,9 +71,10 @@ class AsyncAlsoAskedClient:
     The client is immutable after construction and safe to share across tasks. Create it in each
     worker process after a fork. Use it as an async context manager, or call ``close``, to close
     the HTTP client it created; closing is optional, and an injected ``http_client`` is never
-    closed. Every duration is in seconds. Under the defaults a call that isn't a wait can block
-    for about 2.5 minutes before its last response headers, and reading a large body adds time
-    that only an asyncio timeout bounds.
+    closed. Every duration is in seconds. Every call also accepts ``request_timeout``,
+    ``max_retries`` and ``max_retry_wait`` overrides for that call. Under the defaults a call that
+    isn't a wait can block for about 2.5 minutes before its last response headers, and reading a
+    large body adds time that only an asyncio timeout bounds.
     """
 
     def __init__(
@@ -86,6 +88,7 @@ class AsyncAlsoAskedClient:
         max_retry_wait: float = MAX_RETRY_WAIT,
         http_client: httpx2.AsyncClient | None = None,
         user_agent_suffix: str | None = None,
+        logger: Callable[[str], None] | None = None,
     ) -> None:
         """Create a client for an API key.
 
@@ -117,6 +120,8 @@ class AsyncAlsoAskedClient:
                 ``follow_redirects=False`` on every request. Unit tests pass
                 ``httpx2.AsyncClient(transport=httpx2.MockTransport(...))``.
             user_agent_suffix: Text appended to the User-Agent after a space.
+            logger: An optional callable that receives one diagnostic string per request attempt,
+                retry or response. It never includes the API key or the signing key.
 
         Examples:
             >>> from alsoasked import AsyncAlsoAskedClient
@@ -132,6 +137,7 @@ class AsyncAlsoAskedClient:
             max_retries=max_retries,
             max_retry_wait=max_retry_wait,
             user_agent_suffix=user_agent_suffix,
+            logger=logger,
         )
         self._transport = Transport(self._config)
         self._http = http_client if http_client is not None else httpx2.AsyncClient()
@@ -152,6 +158,7 @@ class AsyncAlsoAskedClient:
         max_retry_wait: float = MAX_RETRY_WAIT,
         http_client: httpx2.AsyncClient | None = None,
         user_agent_suffix: str | None = None,
+        logger: Callable[[str], None] | None = None,
     ) -> Self:
         """Create a client from ``ALSOASKED_API_KEY`` and, if set, ``ALSOASKED_BASE_URL``.
 
@@ -166,6 +173,7 @@ class AsyncAlsoAskedClient:
             max_retry_wait: As for the constructor, in seconds.
             http_client: As for the constructor.
             user_agent_suffix: As for the constructor.
+            logger: As for the constructor.
 
         Returns:
             The client.
@@ -196,6 +204,7 @@ class AsyncAlsoAskedClient:
             max_retry_wait=max_retry_wait,
             http_client=http_client,
             user_agent_suffix=user_agent_suffix,
+            logger=logger,
         )
 
     @property
@@ -290,16 +299,32 @@ class AsyncAlsoAskedClient:
         path: str,
         **options: Unpack[CallOptions],
     ) -> tuple[Response, ResponseMeta]:
-        options["request_timeout"] = self._transport.resolve_request_timeout(
-            options.get("request_timeout")
-        )
+        raw_timeout = options.get("request_timeout")
+        if "timeout_is_default" not in options:
+            options["timeout_is_default"] = (
+                raw_timeout is None and self._config.request_timeout is None
+            )
+        options["request_timeout"] = self._transport.resolve_request_timeout(raw_timeout)
         return await self._transport.request_async(self._http, method, path, **options)
 
-    async def get_account(self) -> Account:
+    async def get_account(
+        self,
+        *,
+        request_timeout: float | None = None,
+        max_retries: int | None = None,
+        max_retry_wait: float | None = None,
+    ) -> Account:
         """Get the account the API key belongs to, with its credits.
 
         Under the defaults it can block for about 2.5 minutes before its last response
         headers; bound it with ``asyncio.timeout``.
+
+        Args:
+            request_timeout: For this call only, the seconds per attempt to the response
+                headers, over the client's ``request_timeout``.
+            max_retries: For this call only, the retry limit, over the client's ``max_retries``.
+            max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
+                ``max_retry_wait``.
 
         Returns:
             The account, with the response's ``meta``.
@@ -309,8 +334,17 @@ class AsyncAlsoAskedClient:
             >>> account.credits >= 0
             True
         """
+        request_timeout, max_retries, max_retry_wait = validate_call_overrides(
+            request_timeout, max_retries, max_retry_wait
+        )
         async with self._call_scope():
-            response, meta = await self._request("GET", "/account")
+            response, meta = await self._request(
+                "GET",
+                "/account",
+                request_timeout=request_timeout,
+                max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
+            )
             return decode_or_unexpected(response, meta, "account", method="GET", path="/account")
 
     async def list_searches(
@@ -318,6 +352,9 @@ class AsyncAlsoAskedClient:
         *,
         page: int | None = None,
         count: int | None = None,
+        request_timeout: float | None = None,
+        max_retries: int | None = None,
+        max_retry_wait: float | None = None,
     ) -> SearchPage:
         """Get one page of the search history, newest first.
 
@@ -330,6 +367,11 @@ class AsyncAlsoAskedClient:
         Args:
             page: The page number. The server's default is 1.
             count: Searches per page, 1 to 100. The server's default is 10.
+            request_timeout: For this call only, the seconds per attempt to the response
+                headers, over the client's ``request_timeout``.
+            max_retries: For this call only, the retry limit, over the client's ``max_retries``.
+            max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
+                ``max_retry_wait``.
 
         Returns:
             The page.
@@ -339,6 +381,9 @@ class AsyncAlsoAskedClient:
             >>> len(page.results) <= 20
             True
         """
+        request_timeout, max_retries, max_retry_wait = validate_call_overrides(
+            request_timeout, max_retries, max_retry_wait
+        )
         async with self._call_scope():
             check_page_count(page, count)
             query: list[str] = []
@@ -347,14 +392,23 @@ class AsyncAlsoAskedClient:
             if count is not None:
                 query.append(f"count={count}")
             path = "/search" + ("?" + "&".join(query) if query else "")
-            response, meta = await self._request("GET", path)
+            response, meta = await self._request(
+                "GET",
+                path,
+                request_timeout=request_timeout,
+                max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
+            )
             return decode_or_unexpected(response, meta, "page", method="GET", path="/search")
 
-    async def iterate_searches(
+    def iterate_searches(
         self,
         *,
         page: int = 1,
         count: int = 100,
+        request_timeout: float | None = None,
+        max_retries: int | None = None,
+        max_retry_wait: float | None = None,
     ) -> AsyncIterator[SearchSummary]:
         """Iterate over the whole search history, newest first, deleted searches included.
 
@@ -365,23 +419,52 @@ class AsyncAlsoAskedClient:
         Args:
             page: The page to start from.
             count: Searches per page request, 1 to 100.
+            request_timeout: For each page request of this iterator, the seconds per attempt to
+                the response headers, over the client's ``request_timeout``.
+            max_retries: For each page request of this iterator, the retry limit, over the
+                client's ``max_retries``.
+            max_retry_wait: For each page request of this iterator, the longest 429 wait in
+                seconds, over the client's ``max_retry_wait``.
 
-        Yields:
-            SearchSummary: Each search summary in the history, newest first.
-
-        Raises:
-            RateLimitError: When a 429's ``Retry-After`` exceeds ``max_retry_wait``.
+        Returns:
+            An async iterator over each search summary in the history, newest first.
 
         Examples:
             >>> async for summary in client.iterate_searches(count=100):
             ...     print(summary.id, summary.terms)
         """
+        request_timeout, max_retries, max_retry_wait = validate_call_overrides(
+            request_timeout, max_retries, max_retry_wait
+        )
         check_page_count(page, count)
+        return self._iterate_searches(
+            page=page,
+            count=count,
+            request_timeout=request_timeout,
+            max_retries=max_retries,
+            max_retry_wait=max_retry_wait,
+        )
+
+    async def _iterate_searches(
+        self,
+        *,
+        page: int,
+        count: int,
+        request_timeout: float | None,
+        max_retries: int | None,
+        max_retry_wait: float | None,
+    ) -> AsyncIterator[SearchSummary]:
         seen: set[str] = set()
         current = page
         while True:
             try:
-                result = await self.list_searches(page=current, count=count)
+                result = await self.list_searches(
+                    page=current,
+                    count=count,
+                    request_timeout=request_timeout,
+                    max_retries=max_retries,
+                    max_retry_wait=max_retry_wait,
+                )
             except RateLimitError as error:
                 if error.page is None:
                     error._set_resume_page(current)  # noqa: SLF001
@@ -394,7 +477,14 @@ class AsyncAlsoAskedClient:
                 return
             current += 1
 
-    async def get_search(self, search_id: str) -> Search:
+    async def get_search(
+        self,
+        search_id: str,
+        *,
+        request_timeout: float | None = None,
+        max_retries: int | None = None,
+        max_retry_wait: float | None = None,
+    ) -> Search:
         """Get a search by its ID, with its results.
 
         A search that isn't in the search history raises ``NotFoundError``.
@@ -404,6 +494,11 @@ class AsyncAlsoAskedClient:
 
         Args:
             search_id: The search ID, ASCII letters and digits.
+            request_timeout: For this call only, the seconds per attempt to the response
+                headers, over the client's ``request_timeout``.
+            max_retries: For this call only, the retry limit, over the client's ``max_retries``.
+            max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
+                ``max_retry_wait``.
 
         Returns:
             The search, with the response's ``meta``.
@@ -413,14 +508,30 @@ class AsyncAlsoAskedClient:
             >>> search.is_complete
             True
         """
+        request_timeout, max_retries, max_retry_wait = validate_call_overrides(
+            request_timeout, max_retries, max_retry_wait
+        )
         async with self._call_scope():
             valid = validate_search_id(search_id)
-            response, meta = await self._request("GET", f"/search/{valid}")
+            response, meta = await self._request(
+                "GET",
+                f"/search/{valid}",
+                request_timeout=request_timeout,
+                max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
+            )
             return decode_or_unexpected(
                 response, meta, "search", method="GET", path=f"/search/{valid}"
             )
 
-    async def delete_search(self, search_id: str) -> ResponseMeta:
+    async def delete_search(
+        self,
+        search_id: str,
+        *,
+        request_timeout: float | None = None,
+        max_retries: int | None = None,
+        max_retry_wait: float | None = None,
+    ) -> ResponseMeta:
         """Delete a search from the search history.
 
         Under the defaults it can block for about 2.5 minutes before its last response
@@ -428,6 +539,11 @@ class AsyncAlsoAskedClient:
 
         Args:
             search_id: The search ID, ASCII letters and digits.
+            request_timeout: For this call only, the seconds per attempt to the response
+                headers, over the client's ``request_timeout``.
+            max_retries: For this call only, the retry limit, over the client's ``max_retries``.
+            max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
+                ``max_retry_wait``.
 
         Returns:
             The response metadata of the ``DELETE``.
@@ -437,9 +553,19 @@ class AsyncAlsoAskedClient:
             >>> meta.request_id is not None
             True
         """
+        request_timeout, max_retries, max_retry_wait = validate_call_overrides(
+            request_timeout, max_retries, max_retry_wait
+        )
         async with self._call_scope():
             valid = validate_search_id(search_id)
-            _, meta = await self._request("DELETE", f"/search/{valid}", delete_search_id=valid)
+            _, meta = await self._request(
+                "DELETE",
+                f"/search/{valid}",
+                request_timeout=request_timeout,
+                max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
+                delete_search_id=valid,
+            )
             return meta
 
     async def _perform_or_start(
@@ -454,6 +580,9 @@ class AsyncAlsoAskedClient:
         coordinates: Coordinates | None,
         idempotency_key: str | None,
         wait_timeout: float,
+        request_timeout: float | None,
+        max_retries: int | None,
+        max_retry_wait: float | None,
         wait: bool,
     ) -> Search:
         values = validate_terms(terms)
@@ -492,15 +621,23 @@ class AsyncAlsoAskedClient:
         post_default = (
             REQUEST_TIMEOUT_SYNC_POST if wait and len(values) == 1 else REQUEST_TIMEOUT_OTHER
         )
+        if request_timeout is not None:
+            post_timeout = request_timeout
+            timeout_is_default = False
+        elif self._config.request_timeout is not None:
+            post_timeout = self._config.request_timeout
+            timeout_is_default = False
+        else:
+            post_timeout = post_default
+            timeout_is_default = True
         response, meta = await self._request(
             "POST",
             "/search",
             body=body,
-            request_timeout=(
-                self._config.request_timeout
-                if self._config.request_timeout is not None
-                else post_default
-            ),
+            request_timeout=post_timeout,
+            timeout_is_default=timeout_is_default,
+            max_retries=max_retries,
+            max_retry_wait=max_retry_wait,
             idempotency_key=key,
             search_state=state,
             is_post=True,
@@ -517,6 +654,9 @@ class AsyncAlsoAskedClient:
                 state=state,
                 wait_deadline=wait_bound,
                 poll_index=0,
+                request_timeout=request_timeout,
+                max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
             )
         except AlsoAskedError as error:
             forbid_resend(error)
@@ -534,6 +674,9 @@ class AsyncAlsoAskedClient:
         coordinates: Coordinates | None = None,
         idempotency_key: str | None = None,
         wait_timeout: float = WAIT_TIMEOUT,
+        request_timeout: float | None = None,
+        max_retries: int | None = None,
+        max_retry_wait: float | None = None,
     ) -> Search:
         """Perform a search and wait until it is complete. It costs credits.
 
@@ -582,6 +725,12 @@ class AsyncAlsoAskedClient:
             wait_timeout: The overall bound on the search, in seconds, including reading the
                 final body; 20 minutes by default. Past it the call raises
                 ``SearchWaitTimeoutError``.
+            request_timeout: For this call only, including its retries and polls, the seconds per
+                attempt to the response headers, over the client's ``request_timeout``.
+            max_retries: For this call only, including its retries and polls, the retry limit,
+                over the client's ``max_retries``.
+            max_retry_wait: For this call only, including its retries and polls, the longest 429
+                wait in seconds, over the client's ``max_retry_wait``.
 
         Returns:
             The complete search.
@@ -591,6 +740,9 @@ class AsyncAlsoAskedClient:
             >>> search.is_complete
             True
         """
+        request_timeout, max_retries, max_retry_wait = validate_call_overrides(
+            request_timeout, max_retries, max_retry_wait
+        )
         async with self._call_scope():
             return await self._perform_or_start(
                 terms,
@@ -602,6 +754,9 @@ class AsyncAlsoAskedClient:
                 coordinates=coordinates,
                 idempotency_key=idempotency_key,
                 wait_timeout=wait_timeout,
+                request_timeout=request_timeout,
+                max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
                 wait=True,
             )
 
@@ -616,6 +771,9 @@ class AsyncAlsoAskedClient:
         notify_webhooks: bool | None = None,
         coordinates: Coordinates | None = None,
         idempotency_key: str | None = None,
+        request_timeout: float | None = None,
+        max_retries: int | None = None,
+        max_retry_wait: float | None = None,
     ) -> Search:
         """Start a search and return at once, before it is complete. It costs credits.
 
@@ -650,6 +808,11 @@ class AsyncAlsoAskedClient:
                 re-run; by default the SDK generates one. A resend must keep the same terms in
                 the same order. A key reused for a different search raises
                 ``IdempotencyKeyMismatchError``.
+            request_timeout: For this call only, the seconds per attempt to the response
+                headers, over the client's ``request_timeout``.
+            max_retries: For this call only, the retry limit, over the client's ``max_retries``.
+            max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
+                ``max_retry_wait``.
 
         Returns:
             The search as created, usually still running.
@@ -659,6 +822,9 @@ class AsyncAlsoAskedClient:
             >>> (await client.wait_for_search(search.id)).is_complete
             True
         """
+        request_timeout, max_retries, max_retry_wait = validate_call_overrides(
+            request_timeout, max_retries, max_retry_wait
+        )
         async with self._call_scope():
             return await self._perform_or_start(
                 terms,
@@ -670,6 +836,9 @@ class AsyncAlsoAskedClient:
                 coordinates=coordinates,
                 idempotency_key=idempotency_key,
                 wait_timeout=WAIT_TIMEOUT,
+                request_timeout=request_timeout,
+                max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
                 wait=False,
             )
 
@@ -678,6 +847,9 @@ class AsyncAlsoAskedClient:
         search_id: str,
         *,
         wait_timeout: float = WAIT_TIMEOUT,
+        request_timeout: float | None = None,
+        max_retries: int | None = None,
+        max_retry_wait: float | None = None,
     ) -> Search:
         """Wait until an existing search is complete.
 
@@ -689,6 +861,12 @@ class AsyncAlsoAskedClient:
             wait_timeout: The overall bound, in seconds; 20 minutes by default. Past it the call
                 raises ``SearchWaitTimeoutError``. It doesn't cut the first poll, so 0 reads the
                 search once and returns it if it is complete.
+            request_timeout: For this call only, including its retries and polls, the seconds per
+                attempt to the response headers, over the client's ``request_timeout``.
+            max_retries: For this call only, including its retries and polls, the retry limit,
+                over the client's ``max_retries``.
+            max_retry_wait: For this call only, including its retries and polls, the longest 429
+                wait in seconds, over the client's ``max_retry_wait``.
 
         Returns:
             The complete search.
@@ -698,6 +876,9 @@ class AsyncAlsoAskedClient:
             >>> search.is_complete
             True
         """
+        request_timeout, max_retries, max_retry_wait = validate_call_overrides(
+            request_timeout, max_retries, max_retry_wait
+        )
         async with self._call_scope():
             valid = validate_search_id(search_id)
             validate_seconds("wait_timeout", wait_timeout)
@@ -713,6 +894,9 @@ class AsyncAlsoAskedClient:
                 wait_deadline=Deadline(wait_timeout, self._transport.clock.monotonic),
                 poll_index=0,
                 immediate=True,
+                request_timeout=request_timeout,
+                max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
             )
 
     async def _wait(
@@ -722,6 +906,9 @@ class AsyncAlsoAskedClient:
         state: SearchState,
         wait_deadline: Deadline,
         poll_index: int,
+        request_timeout: float | None,
+        max_retries: int | None,
+        max_retry_wait: float | None,
         immediate: bool = False,
     ) -> Search:
         while True:
@@ -735,7 +922,9 @@ class AsyncAlsoAskedClient:
             await self._transport._async_sleep(  # noqa: SLF001
                 bounded_sleep(gap, Deadline(None, self._transport.clock.monotonic), wait_deadline)
             )
-            configured = self._config.request_timeout
+            configured = (
+                request_timeout if request_timeout is not None else self._config.request_timeout
+            )
             default_timeout = REQUEST_TIMEOUT_OTHER if configured is None else configured
             # wait_for_search's first GET isn't capped by wait_timeout, so a wait_timeout of 0
             # still reads one search; every later attempt is.
@@ -750,6 +939,8 @@ class AsyncAlsoAskedClient:
                     if remaining is None
                     else min(default_timeout, max(0.0, remaining))
                 ),
+                max_retries=max_retries,
+                max_retry_wait=max_retry_wait,
                 search_state=state,
                 search_id=search_id,
                 idempotency_key=state.idempotency_key,

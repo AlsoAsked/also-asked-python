@@ -6,6 +6,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ## [Unreleased]
 
+### Added
+
+- Add a `logger` client option that receives human-readable diagnostics for requests and retries, without secrets.
+- Every API method accepts `request_timeout`, `max_retries` and `max_retry_wait` overrides for that call.
+
 ### Changed
 
 - The package metadata no longer marks the release as beta.

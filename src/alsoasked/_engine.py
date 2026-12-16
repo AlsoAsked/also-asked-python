@@ -84,6 +84,7 @@ class Engine:
         meta: Callable[[ResponseLike, str | None], ResponseMeta],
         raise_response_error: Callable[[ResponseLike], NoReturn],
         api_key: str = "",
+        log: Callable[[str], None] | None = None,
     ) -> None:
         self.call: Call = call
         self.now: Callable[[], float] = now
@@ -93,7 +94,12 @@ class Engine:
         self._meta: Callable[[ResponseLike, str | None], ResponseMeta] = meta
         self._raise_response_error: Callable[[ResponseLike], NoReturn] = raise_response_error
         self._api_key: str = api_key
+        self._log_hook: Callable[[str], None] | None = log
         self._last_sent: Sent | None = None
+
+    def _emit(self, message: str) -> None:
+        if self._log_hook is not None:
+            self._log_hook(message)
 
     def run(self) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta]]:
         call = self.call
@@ -101,11 +107,26 @@ class Engine:
         while True:
             self._raise_if_bounded(last)
             call.attempt_number += 1
-            sent = yield self._send_effect()
+            effect = self._send_effect()
+            self._emit(
+                f"{call.method} {call.path} attempt {call.attempt_number} "
+                f"(timeout {effect.timeout:g}s)"
+            )
+            sent = yield effect
             if not isinstance(sent, Sent):
                 msg = "the driver must return Sent"
                 raise TypeError(msg)
             response = sent.response
+            if response is not None:
+                self._emit(
+                    f"{call.method} {call.path} response {response.status} "
+                    f"(attempt {call.attempt_number})"
+                )
+            else:
+                failure = type(sent.error).__name__ if sent.error is not None else "no response"
+                self._emit(
+                    f"{call.method} {call.path} attempt {call.attempt_number} failed: {failure}"
+                )
             last = response
             self._last_sent = sent
             call.last_attempt_at = sent.sent_at
@@ -172,6 +193,11 @@ class Engine:
         sleep, cut = bounded_delay(
             backoff(call.retry_number, self.draw()),
             [call.deadline, call.wait_deadline],
+        )
+        failure = type(sent.error).__name__ if sent.error is not None else "no response"
+        self._emit(
+            f"{call.method} {call.path} retrying in {sleep:g}s after {failure} "
+            f"(retry {call.retry_number})"
         )
         yield Sleep(sleep)
         if cut:
@@ -252,6 +278,10 @@ class Engine:
         if action.conflict:
             bounds.append(call.conflict_deadline)
         sleep, cut = bounded_delay(action.delay, bounds)
+        self._emit(
+            f"{call.method} {call.path} retrying after status {response.status} in {sleep:g}s "
+            f"(retry {call.retry_number})"
+        )
         yield Sleep(sleep)
         self._after_retry_sleep(action, response, cut=cut)
 
