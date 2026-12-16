@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -31,7 +32,7 @@ from merge_results import merge  # noqa: E402
 
 def _git_in_contract(*args: str) -> str:
     return subprocess.check_output(
-        ["/usr/bin/git", "-C", str(ROOT / "conformance"), *args], text=True
+        [shutil.which("git") or "git", "-C", str(ROOT / "conformance"), *args], text=True
     ).strip()
 
 

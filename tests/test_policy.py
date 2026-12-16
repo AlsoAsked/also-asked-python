@@ -15,92 +15,96 @@ class _Bound:
         return self._remaining
 
 
-def test_classify_response_classes() -> None:
-    draw = iter([0.0]).__next__
-    assert isinstance(
-        classify(
-            200,
-            typed_status=None,
-            is_post=False,
-            poll=False,
-            retry_after=None,
-            retry_number=1,
-            conflict_attempt=1,
-            max_retry_wait=60.0,
-            draw=draw,
-        ),
-        Done,
+def action(
+    status: int,
+    *,
+    typed_status: str | None = None,
+    is_post: bool = False,
+    poll: bool = False,
+    retry_after: float | None = None,
+    retry_number: int = 1,
+    conflict_attempt: int = 1,
+    max_retry_wait: float = 60.0,
+    draw: float = 0.0,
+) -> Done | Raise | Retry:
+    return classify(
+        status,
+        typed_status=typed_status,
+        is_post=is_post,
+        poll=poll,
+        retry_after=retry_after,
+        retry_number=retry_number,
+        conflict_attempt=conflict_attempt,
+        max_retry_wait=max_retry_wait,
+        draw=lambda: draw,
     )
-    assert isinstance(
-        classify(
-            302,
-            typed_status=None,
-            is_post=False,
-            poll=False,
-            retry_after=None,
-            retry_number=1,
-            conflict_attempt=1,
-            max_retry_wait=60.0,
-            draw=draw,
-        ),
-        Raise,
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (200, Done),
+        (204, Done),
+        (302, Raise),
+        (400, Raise),
+        (401, Raise),
+        (402, Raise),
+        (403, Raise),
+        (404, Raise),
+        (422, Raise),
+        (525, Raise),
+        (526, Raise),
+    ],
+)
+def test_classify_response_classes(status: int, expected: type[Done | Raise]) -> None:
+    assert isinstance(action(status), expected)
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 599])
+@pytest.mark.parametrize(("typed_status", "ambiguous"), [(None, True), ("internal_server", False)])
+def test_classify_untyped_and_typed_server_retries(
+    status: int, typed_status: str | None, ambiguous: bool
+) -> None:
+    result = action(status, typed_status=typed_status, is_post=True)
+    assert isinstance(result, Retry)
+    assert result.ambiguous is ambiguous
+    assert result.rate_limited is False
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "poll", "max_retry_wait", "expected"),
+    [
+        (None, False, 60.0, Retry),
+        (60.0, False, 60.0, Retry),
+        (60.1, False, 60.0, Raise),
+        (61.0, True, 60.0, Retry),
+        (None, True, 60.0, Retry),
+    ],
+)
+def test_classify_429_retry_table(
+    retry_after: float | None, poll: bool, max_retry_wait: float, expected: type[Raise | Retry]
+) -> None:
+    result = action(
+        429,
+        poll=poll,
+        retry_after=retry_after,
+        max_retry_wait=max_retry_wait,
     )
-    assert isinstance(
-        classify(
-            400,
-            typed_status=None,
-            is_post=False,
-            poll=False,
-            retry_after=None,
-            retry_number=1,
-            conflict_attempt=1,
-            max_retry_wait=60.0,
-            draw=draw,
-        ),
-        Raise,
-    )
-    assert isinstance(
-        classify(
-            409,
-            typed_status=None,
-            is_post=False,
-            poll=False,
-            retry_after=None,
-            retry_number=1,
-            conflict_attempt=1,
-            max_retry_wait=60.0,
-            draw=draw,
-        ),
-        Raise,
-    )
-    assert isinstance(
-        classify(
-            525,
-            typed_status=None,
-            is_post=False,
-            poll=False,
-            retry_after=None,
-            retry_number=1,
-            conflict_attempt=1,
-            max_retry_wait=60.0,
-            draw=draw,
-        ),
-        Raise,
-    )
-    assert isinstance(
-        classify(
-            526,
-            typed_status=None,
-            is_post=False,
-            poll=False,
-            retry_after=None,
-            retry_number=1,
-            conflict_attempt=1,
-            max_retry_wait=60.0,
-            draw=draw,
-        ),
-        Raise,
-    )
+    assert isinstance(result, expected)
+    if isinstance(result, Retry):
+        assert result.rate_limited is True
+
+
+@pytest.mark.parametrize("is_post", [False, True])
+@pytest.mark.parametrize("typed_status", [None, "conflict", "idempotency_key_in_progress"])
+def test_classify_409_table(is_post: bool, typed_status: str | None) -> None:
+    result = action(409, typed_status=typed_status, is_post=is_post, retry_after=1.0)
+    conflict = is_post and typed_status == "idempotency_key_in_progress"
+    if conflict:
+        assert isinstance(result, Retry)
+        assert result.conflict is True
+    else:
+        assert isinstance(result, Raise)
 
 
 def test_conflict_retry_uses_its_own_counter() -> None:
@@ -169,6 +173,7 @@ def test_backoff_and_bounded_delay() -> None:
     assert backoff(2, 1.0) == 2.0
     assert bounded_delay(10.0, [_Bound(1.5), None]) == (1.5, True)
     assert bounded_delay(1.0, [_Bound(2.0)]) == (1.0, False)
+    assert bounded_delay(1.0, [_Bound(1.0)]) == (1.0, True)
 
 
 @pytest.mark.parametrize("status", [500, 502, 503])

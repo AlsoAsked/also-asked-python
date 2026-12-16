@@ -1,5 +1,6 @@
 """Deliver the mock server's production-shaped webhooks to a running Django app."""
 
+import logging
 import os
 import threading
 from collections.abc import Iterator
@@ -16,7 +17,8 @@ from django.core.servers.basehttp import (
     WSGIRequestHandler,
     get_internal_wsgi_application,
 )
-from webhook_delivery import MockDeliveries, free_port
+
+from webhook_delivery import DeliveryResult, MockDeliveries, free_port
 
 if not settings.configured:
     settings.configure(
@@ -29,6 +31,10 @@ if not settings.configured:
         INSTALLED_APPS=[],
     )
     django.setup()
+
+import views
+
+SEARCH_ID = "9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba"
 
 
 @pytest.fixture
@@ -46,7 +52,9 @@ def live_url() -> Iterator[str]:
         server.server_close()
 
 
-def test_mock_deliveries(live_url: str) -> None:
+def test_mock_deliveries(
+    live_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """Every production delivery shape gets the expected response."""
     expected = {
         "valid": 204,
@@ -56,11 +64,33 @@ def test_mock_deliveries(live_url: str) -> None:
         "other-environment": 204,
         "large": 204,
     }
+    queued: list[str] = []
+
+    def record(search_id: str) -> None:
+        queued.append(search_id)
+
+    monkeypatch.setattr(views, "queue_search", record)
+    caplog.set_level(logging.INFO)
+    results: dict[str, DeliveryResult] = {}
     with MockDeliveries() as mock:
-        results = {kind: mock.deliver(live_url, kind) for kind in expected}
-    for kind, status in expected.items():
-        result = results[kind]
-        assert result["status"] == status, (kind, result)
+        for kind, status in expected.items():
+            caplog.clear()
+            queued.clear()
+            result = mock.deliver(live_url, kind)
+            results[kind] = result
+            assert result["status"] == status, (kind, result)
+            if kind in {"valid", "large"}:
+                assert queued == [SEARCH_ID], (kind, queued)
+            else:
+                assert queued == [], (kind, queued)
+            messages = list(caplog.messages)
+            if kind in {"tampered", "stale"}:
+                assert any("failed verification" in message for message in messages), (
+                    kind,
+                    messages,
+                )
+            if kind == "empty":
+                assert any("unusable body" in message for message in messages), (kind, messages)
     sent = {name.lower() for name, _ in results["large"]["sent"]}
     assert "x-alsoasked-signature" in sent
     assert "content-length" in sent

@@ -227,22 +227,37 @@ def test_a_replayed_deleted_post_carries_retry_after() -> None:
     assert "Perform a new search with a new idempotency_key" in str(caught.value)
 
 
-def test_wait_timeout_in_the_first_poll_gap_keeps_the_posts_metadata() -> None:
+def test_a_poll_429_sleep_cut_by_wait_timeout_keeps_the_429_metadata() -> None:
     client = _client(
         [
-            httpx2.Response(502, text="bad gateway", headers={"Content-Type": "text/html"}),
-            httpx2.Response(200, json=_search("running"), headers=SEARCH_HEADERS),
+            httpx2.Response(
+                200,
+                json=_search("running"),
+                headers={
+                    "X-Request-Id": "post_req",
+                    "CF-Ray": "post-ray",
+                    "X-AlsoAsked-Credits": "7",
+                },
+            ),
             httpx2.Response(
                 429,
                 json={"status": "rate_limit_exceeded", "message": "slow"},
-                headers={**SEARCH_HEADERS, "Retry-After": "600"},
+                headers={
+                    "X-Request-Id": "poll_req",
+                    "CF-Ray": "poll-ray",
+                    "X-AlsoAsked-Credits": "99",
+                    "Retry-After": "600",
+                },
             ),
         ]
     )
     with pytest.raises(alsoasked.SearchWaitTimeoutError) as caught:
-        _ = client.perform_search(["a", "b"], wait_timeout=60)
-    assert caught.value.ray_id == "8f01-LHR"
-    assert caught.value.credits == 7
+        _ = client.perform_search(["a", "b"], wait_timeout=20)
+    error = caught.value
+    assert error.request_id == "poll_req"
+    assert error.ray_id == "poll-ray"
+    assert error.credits == 99
+    assert error.retry_after == 600.0
 
 
 def test_deadline_cutting_a_5xx_backoff_keeps_the_last_responses_metadata() -> None:

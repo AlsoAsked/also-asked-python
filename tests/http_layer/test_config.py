@@ -193,6 +193,36 @@ def test_base_url_rejects_malformed_forms(url: str) -> None:
         validate_base_url(url)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/v1.1/..",
+        "https://example.com/v1.1/.",
+        "https://example.com/v1.1/./gateway",
+        "https://example.com/v1.1/../gateway",
+        "https://example.com/v1.1/%2e%2e",
+        "https://example.com/v1.1/%2E%2E/gateway",
+        "https://example.com/v1.1/%2e",
+        "https://example.com/v1.1/%2E/gateway",
+        "https://example.com/v1.1/.%2e/gateway",
+        "https://example.com/v1.1\\gateway",
+        "https://example.com\\v1.1",
+        "https://example.com/v1.1/a\\b",
+        "https://example.com/v1\t.1",
+        "https://example.com/v1.1/a b",
+        "https://example.com/v1.1/\x00",
+        "https://example.com/v1.1/\x1f",
+    ],
+)
+def test_base_url_rejects_dot_segments_backslashes_and_controls(url: str) -> None:
+    with pytest.raises(ConfigurationError):
+        validate_base_url(url)
+
+
+def test_base_url_allows_a_dot_inside_a_segment() -> None:
+    assert validate_base_url("https://example.com/v1.1/a.b") == "https://example.com/v1.1/a.b"
+
+
 def test_a_non_string_base_url_is_a_configuration_error() -> None:
     with pytest.raises(ConfigurationError):
         validate_base_url(cast("str", cast("object", None)))

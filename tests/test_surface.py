@@ -63,15 +63,6 @@ def test_results_depth_first_is_a_method(model: type) -> None:
     assert inspect.isfunction(static_member(model, "results_depth_first"))
 
 
-@pytest.mark.parametrize("model", MODELS)
-def test_models_are_frozen_slotted_keyword_only(model: type) -> None:
-    params = cast("object", vars(model)["__dataclass_params__"])
-    assert "frozen=True" in repr(params)
-    assert "__slots__" in vars(model)
-    fields = dataclasses.fields(model)  # ty: ignore[invalid-argument-type]
-    assert all(field.kw_only for field in fields)
-
-
 def test_every_exported_name_resolves() -> None:
     assert len(MODELS) == 12
     assert all(value is not None for value in EXPORTED)

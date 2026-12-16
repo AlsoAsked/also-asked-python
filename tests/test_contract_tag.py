@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -11,10 +12,12 @@ import pytest
 if TYPE_CHECKING:
     from pathlib import Path
 
-GIT = "/usr/bin/git"
+GIT = shutil.which("git")
 
 
 def run(cwd: Path, *args: str) -> None:
+    if GIT is None:
+        pytest.skip("git is required for the contract tag tests")
     _ = subprocess.run([GIT, "-c", "protocol.file.allow=always", *args], cwd=cwd, check=True)
 
 

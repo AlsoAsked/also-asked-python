@@ -44,6 +44,7 @@ from alsoasked._errors import (
     AlsoAskedError,
     ConfigurationError,
 )
+from alsoasked._messages import redact_text
 from alsoasked._models import ResponseMeta
 from alsoasked._response import Response, parse_retry_after
 from alsoasked._response_errors import ResponseErrors
@@ -79,8 +80,8 @@ class Transport:
         self._clock: Clock = clock or config.clock
         self.random: Callable[[], float] = randomness or random.random
         self.key_factory: Callable[[], str] = key_factory or (lambda: str(uuid.uuid4()))
-        self.errors: ResponseErrors = ResponseErrors()
-        self.body: BodyReader = BodyReader(self._clock, body_inactivity_limit)
+        self.errors: ResponseErrors = ResponseErrors(config.api_key)
+        self.body: BodyReader = BodyReader(self._clock, body_inactivity_limit, config.api_key)
         self._async_sleep_seam: Callable[[float], Awaitable[None]] | None = async_sleep
 
     @property
@@ -235,10 +236,10 @@ class Transport:
                 identity=call.identity(),
                 is_post=call.is_post,
             ),
+            api_key=self.config.api_key,
         )
 
-    @staticmethod
-    def _without_request(sent: Sent) -> Sent:
+    def _without_request(self, sent: Sent) -> Sent:
         """Swap an httpx2 error for a copy that holds no request, so ``X-Api-Key`` can't leak.
 
         The copy keeps the message, ``__cause__`` and traceback. A type that can't be built from
@@ -254,9 +255,9 @@ class Transport:
         if not isinstance(error, httpx2.HTTPError):
             return sent
         try:
-            clean: httpx2.HTTPError = type(error)(str(error))
+            clean: httpx2.HTTPError = type(error)(redact_text(str(error), self.config.api_key))
         except TypeError:
-            clean = httpx2.TransportError(str(error))
+            clean = httpx2.TransportError(redact_text(str(error), self.config.api_key))
         clean.__cause__ = error.__cause__
         clean.__traceback__ = error.__traceback__
         return dataclasses.replace(sent, error=clean)

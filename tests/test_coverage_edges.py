@@ -98,7 +98,7 @@ def test_normalise_v1_rejects_bad_shapes() -> None:
         normalise_v1({"queries": [{"results": [1]}]})
 
 
-def test_normalise_v1_nested_results_and_unsuccessful() -> None:
+def test_normalise_v1_nested_results() -> None:
     body = {
         "status": "success",
         "queries": [
@@ -138,11 +138,49 @@ def test_normalise_v1_nested_results_and_unsuccessful() -> None:
     assert empty["queries"] == []
 
 
-def test_decode_response_json_wraps_malformed_json_and_ignores_unusable_coordinates(
+def test_normalise_v1_unsuccessful_queries_and_partial_failure() -> None:
+    no_results = normalise_v1(
+        cast("Any", {"status": "no_results", "queries": [{"term": "x", "results": []}]})
+    )
+    assert no_results["queries"] == []
+    errored = normalise_v1(
+        cast("Any", {"status": "error", "queries": [{"term": "x", "results": []}]})
+    )
+    assert errored["queries"] == []
+    without_queries = normalise_v1(cast("Any", {"status": "error", "queries": None}))
+    assert without_queries["queries"] is None
+    partial = cast(
+        "dict[str, list[dict[str, object]]]",
+        normalise_v1(
+            cast(
+                "Any",
+                {
+                    "status": "success",
+                    "queries": [
+                        {"term": "with", "results": [{"question": "q", "results": []}]},
+                        {"term": "without", "results": []},
+                    ],
+                },
+            )
+        ),
+    )
+    assert len(partial["queries"]) == 2
+    assert [item["term"] for item in partial["queries"]] == ["with", "without"]
+    assert partial["queries"][0]["status"] == "success"
+    assert partial["queries"][1]["status"] is None
+
+
+def test_decode_response_json_accepts_large_json_numbers_and_wraps_malformed_json(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    wire = decode_response_json(b'{"id": "abc", "n": ' + b"9" * 5000 + b"}")
+    assert isinstance(wire, dict)
+    assert decode_search(wire).id == "abc"
     with pytest.raises(DecodeError):
-        decode_response_json(b'{"n": ' + b"9" * 5000 + b"}")
+        decode_response_json(b"{")
+    status_wire = decode_response_json(b'{"status": "internal_server", "n": ' + b"9" * 5000 + b"}")
+    assert isinstance(status_wire, dict)
+    assert status_wire["status"] == "internal_server"
 
     def too_deep(*_args: object, **_kwargs: object) -> object:
         raise RecursionError("too deep")
@@ -155,6 +193,7 @@ def test_decode_response_json_wraps_malformed_json_and_ignores_unusable_coordina
         decode_response_json(b'{"latitude": NaN, "longitude": 0}')
     for body in (
         b'{"latitude": ' + b"9" * 400 + b', "longitude": 1}',
+        b'{"latitude": ' + b"9" * 5000 + b', "longitude": 1}',
         b'{"latitude": 1e400, "longitude": 1}',
     ):
         wire = decode_response_json(body)
@@ -304,6 +343,8 @@ def test_error_pickle_roundtrip_and_json() -> None:
     assert "boom" in error_json(restored)
     # __setstate__ tolerates None and rebuilds all classes.
     restored.__setstate__(None)
+    base = alsoasked.AlsoAskedError("x")
+    assert pickle.loads(pickle.dumps(base)).message == "x"  # noqa: S301
     for cls in (
         alsoasked.AuthenticationError,
         alsoasked.InsufficientPlanError,
@@ -311,6 +352,7 @@ def test_error_pickle_roundtrip_and_json() -> None:
         alsoasked.BadRequestError,
         alsoasked.NotFoundError,
         alsoasked.UnknownEndpointError,
+        alsoasked.IdempotencyKeyMismatchError,
         alsoasked.ServerError,
     ):
         instance = cls("x", status_code=500)

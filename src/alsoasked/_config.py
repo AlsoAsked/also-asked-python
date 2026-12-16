@@ -127,6 +127,10 @@ def _check_base_path(path: str, candidate: str) -> None:
     if "//" in path or path.endswith("/"):
         msg = "The base URL's path must not contain empty segments."
         raise ConfigurationError(msg)
+    for segment in path.split("/"):
+        if segment in {".", ".."} or urllib.parse.unquote(segment) in {".", ".."}:
+            msg = "The base URL's path must not contain a dot segment."
+            raise ConfigurationError(msg)
     if path.rsplit("/", 1)[-1] == "v1":
         msg = (
             f"The base URL {candidate} points at API v1, which this SDK doesn't support. "
@@ -147,7 +151,8 @@ def _check_port(netloc: str, port: int | None) -> None:
 def validate_base_url(base_url: str) -> str:
     """Validate an origin plus version path, removing one trailing slash.
 
-    Leading or trailing whitespace is refused, never trimmed.
+    Leading or trailing whitespace, whitespace or control characters anywhere, backslashes and
+    dot segments (including percent-encoded forms) are refused.
 
     Args:
         base_url: The base URL, including the API version.
@@ -169,6 +174,9 @@ def validate_base_url(base_url: str) -> str:
         raise ConfigurationError(msg)
     if _has_bad_key_characters(base_url) or not base_url.isascii():
         msg = "The base URL contains whitespace, control or non-ASCII characters."
+        raise ConfigurationError(msg)
+    if "\\" in base_url:
+        msg = "The base URL must not contain a backslash."
         raise ConfigurationError(msg)
     candidate = base_url.removesuffix("/")
     try:

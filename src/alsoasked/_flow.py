@@ -19,7 +19,13 @@ from alsoasked._defaults import ASYNC_FIRST_MARGIN, SERVER_SYNCHRONOUS_WAIT
 from alsoasked._errors import InvalidArgumentError, SearchWaitTimeoutError, UnexpectedResponseError
 from alsoasked._failures import deleted_error, unexpected_response_error, wait_timeout_error
 from alsoasked._locales import Language, Region
-from alsoasked._messages import RequestIdentity, body_excerpt, decode_failure_message
+from alsoasked._messages import (
+    RequestIdentity,
+    body_excerpt,
+    decode_failure_message,
+    redact_identity,
+    redact_meta,
+)
 from alsoasked._models import (
     Account,
     Coordinates,
@@ -57,13 +63,16 @@ def response_identity(
     Returns:
         The identity for the request-ID sentence.
     """
-    return RequestIdentity(
-        response.request_ids,
-        response.ray_ids,
-        method,
-        path,
-        last_response_at=response.arrived_at,
-        known_search_id=known_search_id,
+    return redact_identity(
+        RequestIdentity(
+            response.request_ids,
+            response.ray_ids,
+            method,
+            path,
+            last_response_at=response.arrived_at,
+            known_search_id=known_search_id,
+        ),
+        response.secret,
     )
 
 
@@ -99,6 +108,7 @@ def unexpected_decode(
     identity = response_identity(
         response, method, path, known_search_id=search_id if search_known else None
     )
+    meta = redact_meta(meta, response.secret)
     return unexpected_response_error(
         decode_failure_message(
             response.status,
@@ -111,8 +121,8 @@ def unexpected_decode(
         meta=meta,
         attempts=response.attempts,
         key=key,
-        content_type=response.header("Content-Type"),
-        excerpt=body_excerpt(response.body),
+        content_type=response.display_header("Content-Type"),
+        excerpt=body_excerpt(response.body, response.secret),
         retry_after=parse_retry_after(response, now=response.arrived_at),
         search_id=search_id,
         cause=cause,
@@ -227,7 +237,7 @@ def started_search(
             search.id,
             key=key,
             identity=response_identity(response, "POST", "/search"),
-            meta=meta,
+            meta=redact_meta(meta, response.secret),
             while_waiting=False,
             retry_after=retry_after,
         )
@@ -283,7 +293,7 @@ def polled_search(
             search.id,
             key=key,
             identity=response_identity(response, "GET", path),
-            meta=meta,
+            meta=redact_meta(meta, response.secret),
             while_waiting=True,
             retry_after=state.last_retry_after,
         )
@@ -293,7 +303,11 @@ def polled_search(
 
 
 def wait_timed_out(
-    state: SearchState, search_id: str, *, not_sent: bool = False
+    state: SearchState,
+    search_id: str,
+    *,
+    not_sent: bool = False,
+    secret: str | None = None,
 ) -> SearchWaitTimeoutError:
     """Build the error for a wait that outlived its bound.
 
@@ -301,6 +315,7 @@ def wait_timed_out(
         state: The search state, holding the last request the call sent.
         search_id: The search that is still running.
         not_sent: Whether no request of this wait was sent before its bound passed.
+        secret: The client's API key, scrubbed from error text.
 
     Returns:
         The error.
@@ -314,12 +329,15 @@ def wait_timed_out(
             path=f"/search/{search_id}",
             not_sent=True,
         )
+    if identity is not None:
+        identity = redact_identity(identity, secret)
+    meta = None if not_sent or state.last_meta is None else redact_meta(state.last_meta, secret)
     return wait_timeout_error(
         search_id,
         key=state.idempotency_key,
         last_search=None if not_sent else state.last_search,
         identity=identity,
-        meta=None if not_sent else state.last_meta,
+        meta=meta,
         retry_after=None if not_sent else state.last_retry_after,
     )
 

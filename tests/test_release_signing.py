@@ -3,14 +3,24 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-pytest.importorskip("pypi_attestations")
-pytest.importorskip("sigstore")
+_MISSING = [
+    name for name in ("pypi_attestations", "sigstore") if importlib.util.find_spec(name) is None
+]
+if _MISSING:
+    if os.environ.get("ALSOASKED_REQUIRE_RELEASE") == "1":
+        msg = f"the release dependency group is missing {', '.join(_MISSING)}"
+        raise RuntimeError(msg)
+    pytest.skip(
+        f"install the release dependency group: missing {', '.join(_MISSING)}",
+        allow_module_level=True,
+    )
 
 if TYPE_CHECKING:
     from types import ModuleType

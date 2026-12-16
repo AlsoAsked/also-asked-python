@@ -2,9 +2,55 @@
 
 import datetime as dt
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import cast
 
 from alsoasked._defaults import BODY_EXCERPT_LIMIT, IDEMPOTENCY_KEY_RETENTION
+from alsoasked._models import ResponseMeta
+
+REDACTED = "[redacted]"
+
+
+def redact_text(text: str, secret: str | None) -> str:
+    """Replace a secret in text that came from outside the SDK.
+
+    Args:
+        text: The text from the server, or a transport exception.
+        secret: The client's API key, or ``None``/empty for no redaction.
+
+    Returns:
+        The text with every occurrence of ``secret`` replaced by ``[redacted]``.
+    """
+    if not secret:
+        return text
+    # Existing placeholders are left alone so applying redaction to text that already passed
+    # through an error path cannot replace part of a placeholder when the key is short.
+    if REDACTED not in text:
+        return text.replace(secret, REDACTED)
+    return REDACTED.join(part.replace(secret, REDACTED) for part in text.split(REDACTED))
+
+
+def redact_json(value: object, secret: str | None) -> object:
+    """Return a JSON value with every string redacted of the client's API key.
+
+    Args:
+        value: A decoded JSON value.
+        secret: The client's API key, or ``None``/empty for no redaction.
+
+    Returns:
+        The value with string contents redacted; keys and non-strings are unchanged.
+    """
+    if not secret:
+        return value
+    if isinstance(value, str):
+        return redact_text(value, secret)
+    if isinstance(value, list):
+        items = cast("list[object]", value)
+        return [redact_json(item, secret) for item in items]
+    if isinstance(value, dict):
+        mapping = cast("dict[object, object]", value)
+        return {key: redact_json(item, secret) for key, item in mapping.items()}
+    return value
 
 
 def rfc3339(moment: dt.datetime) -> str:
@@ -34,16 +80,17 @@ def call_perform_with_key(key: str) -> str:
     )
 
 
-def body_excerpt(body: bytes) -> str:
-    """Return the UTF-8 replacement text of at most the excerpt limit.
+def body_excerpt(body: bytes, secret: str | None = None) -> str:
+    """Return the UTF-8 replacement text of at most the excerpt limit, redacted of a secret.
 
     Args:
         body: The raw body.
+        secret: The client's API key to replace with ``[redacted]``, if any.
 
     Returns:
-        The excerpt.
+        The excerpt, redacted before truncating so no part of a repeated key remains.
     """
-    return body.decode("utf-8", errors="replace")[:BODY_EXCERPT_LIMIT]
+    return redact_text(body.decode("utf-8", errors="replace"), secret)[:BODY_EXCERPT_LIMIT]
 
 
 def _moment(timestamp: float | None) -> str:
@@ -137,6 +184,44 @@ class RequestIdentity:
         if self.known_search_id is None:
             return self.request_sentence
         return f" {search_known_sentence(self.known_search_id)}{self.request_sentence}"
+
+
+def redact_identity(identity: RequestIdentity, secret: str | None) -> RequestIdentity:
+    """Return an identity with the client's API key scrubbed from its server IDs.
+
+    Args:
+        identity: The request identity.
+        secret: The client's API key.
+
+    Returns:
+        The identity with request and Ray IDs redacted.
+    """
+    if not secret:
+        return identity
+    return replace(
+        identity,
+        request_ids=tuple(redact_text(item, secret) for item in identity.request_ids),
+        ray_ids=tuple(redact_text(item, secret) for item in identity.ray_ids),
+    )
+
+
+def redact_meta(meta: ResponseMeta, secret: str | None) -> ResponseMeta:
+    """Return metadata with the client's API key scrubbed from its server IDs.
+
+    Args:
+        meta: The response metadata.
+        secret: The client's API key.
+
+    Returns:
+        The metadata with request and Ray IDs redacted.
+    """
+    if not secret:
+        return meta
+    return replace(
+        meta,
+        request_id=None if meta.request_id is None else redact_text(meta.request_id, secret),
+        ray_id=None if meta.ray_id is None else redact_text(meta.ray_id, secret),
+    )
 
 
 def search_known_sentence(search_id: str) -> str:

@@ -92,6 +92,10 @@ run = [
   "uv run --locked coverage report",
 ]
 
+[tasks."test:release"]
+description = "The PEP 740 signing tests with the release dependency group"
+run = "ALSOASKED_REQUIRE_RELEASE=1 uv run --locked --group release pytest -q tests/test_release_signing.py"
+
 [tasks.names]
 description = "Compare the exported names with the conformance names table"
 run = [
@@ -101,7 +105,7 @@ run = [
 
 [tasks.check]
 description = "Run every check CI runs on a push, except the version matrix"
-depends = ["lint", "test", "coverage", "names", "results", "package", "package:quickstart", "examples:run", "examples:test", "snippets", "docs:check", "api-break", "audit", "lowest-direct"]
+depends = ["lint", "test", "test:release", "coverage", "names", "results", "package", "package:quickstart", "examples:run", "examples:test", "snippets", "docs:check", "api-break", "audit", "lowest-direct"]
 
 [tasks.sync-shared]
 description = "Copy the shared blocks of mise.toml, .editorconfig and .gitattributes into this repo"

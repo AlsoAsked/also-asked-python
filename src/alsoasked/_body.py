@@ -11,6 +11,7 @@ from alsoasked._call import (
 )
 from alsoasked._config import Clock
 from alsoasked._decoding import BodyDecodeError, BodyDecoder, UnsupportedEncodingError
+from alsoasked._messages import redact_text
 from alsoasked._response import Response
 
 
@@ -18,15 +19,17 @@ from alsoasked._response import Response
 class BodyReader:
     """Read response bodies for the sync and async drivers."""
 
-    def __init__(self, clock: Clock, inactivity_limit: float) -> None:
+    def __init__(self, clock: Clock, inactivity_limit: float, secret: str | None = None) -> None:
         """Create the reader.
 
         Args:
             clock: The clock seam, real time unless a test replaces it.
             inactivity_limit: The longest gap, in seconds, without body bytes.
+            secret: The client's API key, kept out of error text.
         """
         self.clock: Clock = clock
         self.inactivity_limit: float = inactivity_limit
+        self.secret: str | None = secret
 
     def read_response(
         self,
@@ -204,13 +207,18 @@ class BodyReader:
         self, raw: httpx2.Response, body: bytes, *, unsupported_encoding: str | None = None
     ) -> Response:
         return Response(
-            unsupported_encoding=unsupported_encoding,
+            unsupported_encoding=(
+                None
+                if unsupported_encoding is None
+                else redact_text(unsupported_encoding, self.secret)
+            ),
             status=raw.status_code,
             headers=[
                 (key.decode("latin-1"), value.decode("latin-1")) for key, value in raw.headers.raw
             ],
             body=body,
             arrived_at=self.clock.now(),
+            secret=self.secret,
         )
 
 

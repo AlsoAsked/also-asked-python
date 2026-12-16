@@ -7,6 +7,7 @@ docstring on the attribute itself; this test reads the parsed section instead.
 """
 
 from pathlib import Path
+from typing import cast
 
 import griffe
 import pytest
@@ -43,6 +44,11 @@ EXPORTED = exported()
 CLASSES = [obj for obj in EXPORTED if obj.is_class]
 
 
+def lookup(path: str) -> griffe.Object | griffe.Alias:
+    """Return a member by dotted path."""
+    return cast("griffe.Object | griffe.Alias", PACKAGE[path])
+
+
 @pytest.mark.parametrize("obj", EXPORTED, ids=[obj.path for obj in EXPORTED])
 def test_exported_name_has_a_docstring(obj: griffe.Object | griffe.Alias) -> None:
     assert obj.docstring is not None, obj.path
@@ -61,3 +67,81 @@ def test_class_members_are_documented(cls: griffe.Object | griffe.Alias) -> None
             assert member.docstring is not None, f"{cls.path}.{name}"
         elif member.is_attribute:
             assert name in attributes, f"{cls.path}.{name} isn't in the Attributes section"
+
+
+def parameter_docs(obj: griffe.Object | griffe.Alias) -> dict[str, str]:
+    """Return the parsed parameter descriptions of an object's docstring."""
+    if obj.docstring is None:
+        return {}
+    out: dict[str, str] = {}
+    for section in obj.docstring.parsed:
+        if isinstance(section, griffe.DocstringSectionParameters):
+            out.update(
+                {
+                    parameter.name: " ".join(parameter.description.split())
+                    for parameter in section.value
+                }
+            )
+    return out
+
+
+@pytest.mark.parametrize("name", ["perform_search", "start_search"])
+def test_search_docstrings_state_the_credit_cost(name: str) -> None:
+    obj = lookup(f"AlsoAskedClient.{name}")
+    assert obj.docstring is not None
+    text = " ".join(obj.docstring.value.split())
+    assert "It costs credits." in text
+    assert (
+        "One credit per unique term without stored results at depth 1 or 2, four at depth 3" in text
+    )
+    assert "On the sandbox every term costs sandbox credits" in text
+    assert "terms that become equal after the server's trimming count once" in text
+    assert "identical terms are refused" in text
+    assert "performSearch" not in text
+    assert "startSearch" not in text
+
+
+@pytest.mark.parametrize("name", ["perform_search", "start_search"])
+def test_search_docstrings_state_server_defaults_and_the_key_contract(name: str) -> None:
+    obj = lookup(f"AlsoAskedClient.{name}")
+    params = parameter_docs(obj)
+    assert "default is ``en``" in params["language"]
+    assert "default is ``us``" in params["region"]
+    assert "default is 2" in params["depth"]
+    assert "four credits" in params["depth"]
+    assert "default is false" in params["fresh"]
+    assert "charging every term" in params["fresh"]
+    assert "default is true" in params["notify_webhooks"]
+    idempotency = params["idempotency_key"]
+    for phrase in (
+        "stored",
+        "retries",
+        "queue redelivery",
+        "cron",
+        "same terms in the same order",
+        "IdempotencyKeyMismatchError",
+    ):
+        assert phrase in idempotency, phrase
+
+
+@pytest.mark.parametrize("client", ["AlsoAskedClient", "AsyncAlsoAskedClient"])
+def test_duration_docstrings_name_their_unit(client: str) -> None:
+    constructor = lookup(f"{client}.__init__")
+    params = parameter_docs(constructor)
+    assert "in seconds" in params["max_retry_wait"]
+    assert "seconds" in params["request_timeout"].lower()
+    wait = parameter_docs(lookup(f"{client}.wait_for_search"))
+    assert "in seconds" in wait["wait_timeout"]
+    assert "20 minutes" in wait["wait_timeout"]
+    if client == "AlsoAskedClient":
+        assert "in seconds" in wait["deadline"]
+        assert "none by default" in wait["deadline"]
+    search = parameter_docs(lookup(f"{client}.perform_search"))
+    assert "in seconds" in search["wait_timeout"]
+    assert "20 minutes" in search["wait_timeout"]
+
+
+def test_list_searches_docstrings_state_the_server_defaults() -> None:
+    params = parameter_docs(lookup("AlsoAskedClient.list_searches"))
+    assert "default is 1" in params["page"]
+    assert "default is 10" in params["count"]

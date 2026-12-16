@@ -237,6 +237,35 @@ def test_a_stacked_body_cut_short_is_an_error() -> None:
         _ = sync_client(server.base_url).get_search("abc")
 
 
+@pytest.mark.anyio
+async def test_the_async_client_decodes_concatenated_gzip_and_stacked_encodings() -> None:
+    concatenated = gzip.compress(PAYLOAD[:20]) + gzip.compress(PAYLOAD[20:])
+    with serving(respond(concatenated, encoding="gzip")) as server:
+        assert (await async_client(server.base_url).get_search("abc")).id == "abc"
+    stacked = gzip.compress(zlib.compress(PAYLOAD))
+    with serving(respond(stacked, encoding="deflate, gzip")) as server:
+        assert (await async_client(server.base_url).get_search("abc")).id == "abc"
+    trailing = gzip.compress(PAYLOAD) + b"\x00\x00\x00"
+    with serving(respond(trailing, encoding="gzip")) as server:
+        assert (await async_client(server.base_url).get_search("abc")).id == "abc"
+
+
+@pytest.mark.anyio
+async def test_the_async_client_rejects_short_concatenated_or_stacked_bodies() -> None:
+    concatenated = gzip.compress(PAYLOAD[:20]) + gzip.compress(PAYLOAD[20:])[:-6]
+    with (
+        serving(respond(concatenated, encoding="gzip")) as server,
+        pytest.raises(APIConnectionError),
+    ):
+        _ = await async_client(server.base_url).get_search("abc")
+    stacked = gzip.compress(zlib.compress(PAYLOAD))[:-10]
+    with (
+        serving(respond(stacked, encoding="deflate, gzip")) as server,
+        pytest.raises(APIConnectionError),
+    ):
+        _ = await async_client(server.base_url).get_search("abc")
+
+
 def test_an_unknown_encoding_is_an_unexpected_response_naming_it() -> None:
     with serving(respond(b"\x01\x02", encoding="compress")) as server:
         with pytest.raises(UnexpectedResponseError) as caught:

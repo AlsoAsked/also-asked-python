@@ -64,6 +64,8 @@ jobs:
       - name: Lint
         run: mise run lint
       - name: PEP 740 signing tests with the release dependencies
+        env:
+          ALSOASKED_REQUIRE_RELEASE: "1"
         run: mise exec -- uv run --locked --group release pytest -q tests/test_release_signing.py
       - name: ty (advisory)
         continue-on-error: true

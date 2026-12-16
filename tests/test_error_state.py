@@ -68,6 +68,7 @@ def _instances() -> list[alsoasked.AlsoAskedError]:
         alsoasked.InsufficientPlanError("m", status_code=402),
         alsoasked.InsufficientCreditsError("m", status_code=402),
         alsoasked.BadRequestError("m", status_code=400),
+        alsoasked.IdempotencyKeyMismatchError("m", status_code=422),
         alsoasked.NotFoundError("m", status_code=404),
         alsoasked.UnknownEndpointError("m", status_code=404),
         alsoasked.ServerError("m", status_code=500),

@@ -2,8 +2,9 @@
 
 import datetime as dt
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from alsoasked._messages import redact_text
 from alsoasked._models import RateLimit, ResponseMeta
 
 
@@ -20,6 +21,7 @@ class Response:
         ray_ids: The CF-Ray values seen so far.
         attempts: The number of attempts made so far.
         unsupported_encoding: The Content-Encoding no decoder handles, when the body is undecoded.
+        secret: The client's API key, kept out of every string an error shows.
     """
 
     status: int
@@ -30,6 +32,18 @@ class Response:
     ray_ids: tuple[str, ...] = ()
     attempts: int = 0
     unsupported_encoding: str | None = None
+    secret: str | None = field(default=None, repr=False, compare=False)
+
+    def redact(self, text: str) -> str:
+        """Replace the client's API key in server text.
+
+        Args:
+            text: Text from the server.
+
+        Returns:
+            The text with the API key replaced by ``[redacted]``.
+        """
+        return redact_text(text, self.secret)
 
     def header(self, name: str) -> str | None:
         """Return a header's value, case-insensitively, when it occurs exactly once.
@@ -61,6 +75,18 @@ class Response:
         if value is None or value == "" or "," in value:
             return None
         return value
+
+    def display_header(self, name: str) -> str | None:
+        """Return a header's value redacted of the client's API key, for error display.
+
+        Args:
+            name: The header name.
+
+        Returns:
+            The redacted value, or ``None`` when absent or repeated.
+        """
+        value = self.header(name)
+        return None if value is None else self.redact(value)
 
     @property
     def replayed(self) -> bool:

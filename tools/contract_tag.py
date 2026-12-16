@@ -7,12 +7,13 @@ Usage:
     uv run --locked python tools/contract_tag.py
 """
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 CONFORMANCE = Path(__file__).resolve().parent.parent / "conformance"
-GIT = "/usr/bin/git"
+GIT = shutil.which("git") or "git"
 
 
 def git(*args: str) -> str:

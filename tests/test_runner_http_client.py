@@ -515,6 +515,37 @@ def test_test_conformance_skips_outside_ci_without_the_corpus(tmp_path: Path) ->
     assert "git submodule update --init" in failed.stdout + failed.stderr
 
 
+def test_test_webhook_vectors_skips_outside_ci_without_the_corpus(tmp_path: Path) -> None:
+    root = tmp_path / "sdk"
+    tests = root / "tests"
+    tests.mkdir(parents=True)
+    source = Path(__file__).resolve().parent
+    _ = shutil.copy(source / "test_webhook_vectors.py", tests / "test_webhook_vectors.py")
+    _ = shutil.copytree(
+        source / "conformance_support",
+        tests / "conformance_support",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    env = os.environ.copy()
+    _ = env.pop("CI", None)
+    command = [sys.executable, "-m", "pytest", str(tests / "test_webhook_vectors.py"), "-q", "-rs"]
+    skipped = subprocess.run(
+        command, cwd=root, env=env, capture_output=True, text=True, check=False
+    )
+    assert skipped.returncode == 0, skipped.stdout + skipped.stderr
+    assert "git submodule update --init" in skipped.stdout + skipped.stderr
+    failed = subprocess.run(
+        command,
+        cwd=root,
+        env={**env, "CI": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert failed.returncode != 0
+    assert "git submodule update --init" in failed.stdout + failed.stderr
+
+
 def test_distinct_steps_fail_for_equal_or_missing_values() -> None:
     scenario: dict[str, Any] = {"expect": {"distinctSteps": ["s1", "s2"]}}
     assert runner._distinct_step_failures(scenario, {"s1": "a", "s2": "b"}) == []

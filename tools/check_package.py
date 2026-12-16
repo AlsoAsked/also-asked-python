@@ -26,6 +26,7 @@ SDIST_ALLOWED = {
 }
 SDIST_ALLOWED_PREFIXES = ("src/alsoasked/", "tests/")
 SDIST_SECRET_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx")
+WHEEL_SECRET_SUFFIXES = SDIST_SECRET_SUFFIXES
 SDIST_ALLOWED_HIDDEN = {".python-version"}
 FORBIDDEN_PARTS = {
     "conformance",
@@ -45,14 +46,23 @@ def check_wheel(path: Path) -> list[str]:
         if "alsoasked/__init__.py" not in names:
             problems.append(f"{path.name}: the wheel holds no alsoasked package")
         for name in names:
-            parts = set(Path(name).parts)
+            path_parts = Path(name).parts
+            parts = set(path_parts)
             if FORBIDDEN_PARTS & parts:
                 problems.append(f"{path.name}: {name} is forbidden")
+                continue
             if name.endswith("/"):
                 continue
-            if name.startswith(WHEEL_ALLOWED_PREFIXES) or any(
-                part.endswith(".dist-info") for part in Path(name).parts
-            ):
+            if any(part.startswith(".") for part in path_parts):
+                problems.append(f"{path.name}: {name} looks like a local or secret file")
+                continue
+            if name.endswith(WHEEL_SECRET_SUFFIXES):
+                problems.append(f"{path.name}: {name} looks like a local or secret file")
+                continue
+            top = path_parts[0]
+            if top.startswith("alsoasked-") and top.endswith(".dist-info"):
+                continue
+            if name.startswith(WHEEL_ALLOWED_PREFIXES):
                 continue
             problems.append(f"{path.name}: {name} isn't in the wheel allow-list")
     return problems
@@ -62,7 +72,14 @@ def check_sdist(path: Path) -> list[str]:
     """Return allow-list violations in an sdist."""
     problems: list[str] = []
     with tarfile.open(path) as archive:
-        for name in archive.getnames():
+        for member in archive.getmembers():
+            name = member.name
+            if name.startswith("/") or ".." in Path(name).parts:
+                problems.append(f"{path.name}: {name} is an unsafe path")
+                continue
+            if member.issym() or member.islnk():
+                problems.append(f"{path.name}: {name} is a link")
+                continue
             relative = name.split("/", 1)[1] if "/" in name else ""
             if not relative:
                 continue

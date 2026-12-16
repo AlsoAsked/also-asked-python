@@ -1,7 +1,6 @@
 """httpx2 client injection, ownership and lifecycle tests."""
 
-import inspect
-from typing import cast
+from typing import cast, get_type_hints
 
 import httpx2
 import pytest
@@ -41,9 +40,12 @@ async def test_mock_transport_answers_an_async_client() -> None:
     ("client", "expected"),
     [(AlsoAskedClient, httpx2.Client), (AsyncAlsoAskedClient, httpx2.AsyncClient)],
 )
-def test_http_client_takes_the_httpx2_client(client: type, expected: type) -> None:
-    annotation = cast("object", inspect.signature(client).parameters["http_client"].annotation)
-    assert annotation == expected | None
+def test_http_client_takes_the_httpx2_client(
+    client: type[AlsoAskedClient] | type[AsyncAlsoAskedClient],
+    expected: type[httpx2.Client] | type[httpx2.AsyncClient],
+) -> None:
+    hints = cast("dict[str, object]", get_type_hints(client.__init__))
+    assert hints["http_client"] == expected | None
 
 
 def _is_closed(http: httpx2.Client | httpx2.AsyncClient) -> bool:

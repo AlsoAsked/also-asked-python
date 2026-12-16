@@ -24,6 +24,7 @@ from alsoasked._errors import (
     SearchOutcomeUnknownError,
 )
 from alsoasked._failures import outcome_unknown_error, wait_timeout_error
+from alsoasked._messages import redact_identity, redact_meta
 from alsoasked._models import ResponseMeta
 from alsoasked._policy import (
     Done,
@@ -107,6 +108,7 @@ class Engine:
         retry_after: Callable[[ResponseLike], float | None],
         meta: Callable[[ResponseLike, str | None], ResponseMeta],
         raise_response_error: Callable[[ResponseLike], NoReturn],
+        api_key: str = "",
     ) -> None:
         """Create an engine.
 
@@ -118,6 +120,7 @@ class Engine:
             retry_after: Parses the response's Retry-After.
             meta: Builds response metadata.
             raise_response_error: Raises the contract's error for a response.
+            api_key: The client's API key, scrubbed from error text.
         """
         self.call: Call = call
         self.now: Callable[[], float] = now
@@ -126,6 +129,7 @@ class Engine:
         self._retry_after: Callable[[ResponseLike], float | None] = retry_after
         self._meta: Callable[[ResponseLike, str | None], ResponseMeta] = meta
         self._raise_response_error: Callable[[ResponseLike], NoReturn] = raise_response_error
+        self._api_key: str = api_key
         self._last_sent: Sent | None = None
 
     def run(self) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta]]:
@@ -389,15 +393,20 @@ class Engine:
             self._raise_outcome_unknown(response)
         known_id = call.search_id or (call.search_state.search_id if call.search_state else None)
         meta, retry_after = self._answer(response, call.idempotency_key)
+        identity = redact_identity(call.identity(), self._api_key)
+        if meta is not None:
+            meta = redact_meta(meta, self._api_key)
         if known_id is not None:
             state = call.search_state
             state_meta = state.last_meta if state else None
+            if state_meta is not None:
+                state_meta = redact_meta(state_meta, self._api_key)
             state_retry_after = state.last_retry_after if state else None
             raise wait_timeout_error(
                 known_id,
                 key=call.idempotency_key,
                 last_search=state.last_search if state else None,
-                identity=call.identity() if call.attempt_number else None,
+                identity=identity if call.attempt_number else None,
                 # Before this request's first attempt the last response is the previous poll's;
                 # after one, it is this request's last, and a request that got none carries none.
                 meta=meta if call.attempt_number else state_meta,
@@ -409,11 +418,11 @@ class Engine:
             "The call's deadline passed before a response arrived."
             if response is None
             else "The call's deadline passed while waiting to retry."
-        ) + call.identity().suffix
+        ) + identity.suffix
         raise APITimeoutError(
             message,
-            request_ids=tuple(call.request_ids),
-            ray_ids=tuple(call.ray_ids),
+            request_ids=identity.request_ids,
+            ray_ids=identity.ray_ids,
             attempts=call.attempt_number,
             idempotency_key=call.idempotency_key,
             search_id=known_id,
@@ -464,10 +473,13 @@ class Engine:
             "The request timed out." if sent.timed_out else "No response from the AlsoAsked API."
         )
         meta, retry_after = self._answer(sent.response, call.idempotency_key)
+        identity = redact_identity(call.identity(), self._api_key)
+        if meta is not None:
+            meta = redact_meta(meta, self._api_key)
         return cls(
-            message + call.identity().suffix,
-            request_ids=tuple(call.request_ids),
-            ray_ids=tuple(call.ray_ids),
+            message + identity.suffix,
+            request_ids=identity.request_ids,
+            ray_ids=identity.ray_ids,
             attempts=call.attempt_number,
             idempotency_key=call.idempotency_key,
             search_id=call.search_id
@@ -496,12 +508,15 @@ class Engine:
             msg = "outcome-unknown needs search state"
             raise RuntimeError(msg)
         meta, retry_after = self._answer(response, state.idempotency_key)
+        identity = redact_identity(call.identity(), self._api_key)
+        if meta is not None:
+            meta = redact_meta(meta, self._api_key)
         if cause is None:
             cause = self._last_attempt_cause(response)
         raise outcome_unknown_error(
             state,
             attempts=call.attempt_number,
-            identity=call.identity(),
+            identity=identity,
             meta=meta,
             retry_after=retry_after,
             cause=cause,

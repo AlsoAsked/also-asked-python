@@ -1,9 +1,11 @@
 """The asyncio client. asyncio only in v1; trio isn't supported."""
 
+import contextlib
 import datetime as dt
 import os
+import threading
 import types
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import Self, Unpack, final
 
 import httpx2
@@ -100,7 +102,9 @@ class AsyncAlsoAskedClient:
                 ``http://127.0.0.1:8080/v1.1``. It turns off the prefix inference. ``https`` is
                 required, except to ``localhost``, ``127.x.y.z`` or ``[::1]``. A URL whose path
                 ends in ``/v1`` (API v1, which this SDK doesn't support), or that has whitespace
-                at either end, credentials, a query or a fragment, raises ``ConfigurationError``.
+                or a control character anywhere, a backslash, a dot path segment (including a
+                percent-encoded one), credentials, a query or a fragment, raises
+                ``ConfigurationError``.
             request_timeout: Seconds per attempt, to the response headers. Leave it out for 130
                 seconds on a synchronous ``POST /search`` and 30 seconds elsewhere; when set, it
                 applies to every request.
@@ -133,6 +137,9 @@ class AsyncAlsoAskedClient:
         self._http = http_client if http_client is not None else httpx2.AsyncClient()
         self._owns_http = http_client is None
         self._closed = False
+        self._http_closed = False
+        self._active_calls = 0
+        self._state_lock = threading.Lock()
 
     @classmethod
     def from_env(
@@ -212,12 +219,48 @@ class AsyncAlsoAskedClient:
     async def close(self) -> None:
         """Close the HTTP client this client created; an injected ``http_client`` stays open.
 
-        After ``close`` every call raises ``ConfigurationError`` before sending anything.
+        Calls already in progress, including their retries and wait polls, finish first. The SDK
+        closes an HTTP client it created once the last of them finishes. After ``close`` every new
+        call, and the next page of ``iterate_searches``, raises ``ConfigurationError`` before
+        sending anything. ``new_idempotency_key`` still works.
         """
-        if not self._closed:
+        close_now = False
+        with self._state_lock:
+            if self._closed:
+                return
             self._closed = True
-            if self._owns_http:
+            if self._owns_http and self._active_calls == 0 and not self._http_closed:
+                self._http_closed = True
+                close_now = True
+        if close_now:
+            await self._http.aclose()
+
+    @contextlib.asynccontextmanager
+    async def _call_scope(self) -> AsyncGenerator[None]:
+        with self._state_lock:
+            if self._closed:
+                msg = "The client is closed: create a new client to make more calls."
+                raise ConfigurationError(msg)
+            self._active_calls += 1
+        try:
+            yield
+        finally:
+            if self._leave_call():
                 await self._http.aclose()
+
+    def _leave_call(self) -> bool:
+        close_now = False
+        with self._state_lock:
+            self._active_calls -= 1
+            if (
+                self._closed
+                and self._active_calls == 0
+                and self._owns_http
+                and not self._http_closed
+            ):
+                self._http_closed = True
+                close_now = True
+        return close_now
 
     async def __aenter__(self) -> Self:
         """Return the client, so ``async with`` closes it at the end.
@@ -253,9 +296,6 @@ class AsyncAlsoAskedClient:
         path: str,
         **options: Unpack[CallOptions],
     ) -> tuple[Response, ResponseMeta]:
-        if self._closed:
-            msg = "The client is closed: create a new client to make more calls."
-            raise ConfigurationError(msg)
         options["request_timeout"] = self._transport.resolve_request_timeout(
             options.get("request_timeout")
         )
@@ -275,8 +315,9 @@ class AsyncAlsoAskedClient:
             >>> account.credits >= 0
             True
         """
-        response, meta = await self._request("GET", "/account")
-        return decode_or_unexpected(response, meta, "account", method="GET", path="/account")
+        async with self._call_scope():
+            response, meta = await self._request("GET", "/account")
+            return decode_or_unexpected(response, meta, "account", method="GET", path="/account")
 
     async def list_searches(
         self,
@@ -304,15 +345,16 @@ class AsyncAlsoAskedClient:
             >>> len(page.results) <= 20
             True
         """
-        check_page_count(page, count)
-        query: list[str] = []
-        if page is not None:
-            query.append(f"page={page}")
-        if count is not None:
-            query.append(f"count={count}")
-        path = "/search" + ("?" + "&".join(query) if query else "")
-        response, meta = await self._request("GET", path)
-        return decode_or_unexpected(response, meta, "page", method="GET", path="/search")
+        async with self._call_scope():
+            check_page_count(page, count)
+            query: list[str] = []
+            if page is not None:
+                query.append(f"page={page}")
+            if count is not None:
+                query.append(f"count={count}")
+            path = "/search" + ("?" + "&".join(query) if query else "")
+            response, meta = await self._request("GET", path)
+            return decode_or_unexpected(response, meta, "page", method="GET", path="/search")
 
     async def iterate_searches(
         self,
@@ -377,9 +419,12 @@ class AsyncAlsoAskedClient:
             >>> search.is_complete
             True
         """
-        valid = validate_search_id(search_id)
-        response, meta = await self._request("GET", f"/search/{valid}")
-        return decode_or_unexpected(response, meta, "search", method="GET", path=f"/search/{valid}")
+        async with self._call_scope():
+            valid = validate_search_id(search_id)
+            response, meta = await self._request("GET", f"/search/{valid}")
+            return decode_or_unexpected(
+                response, meta, "search", method="GET", path=f"/search/{valid}"
+            )
 
     async def delete_search(self, search_id: str) -> ResponseMeta:
         """Delete a search from the search history.
@@ -398,9 +443,10 @@ class AsyncAlsoAskedClient:
             >>> meta.request_id is not None
             True
         """
-        valid = validate_search_id(search_id)
-        _, meta = await self._request("DELETE", f"/search/{valid}", delete_search_id=valid)
-        return meta
+        async with self._call_scope():
+            valid = validate_search_id(search_id)
+            _, meta = await self._request("DELETE", f"/search/{valid}", delete_search_id=valid)
+            return meta
 
     async def _perform_or_start(
         self,
@@ -551,18 +597,19 @@ class AsyncAlsoAskedClient:
             >>> search.is_complete
             True
         """
-        return await self._perform_or_start(
-            terms,
-            language=language,
-            region=region,
-            depth=depth,
-            fresh=fresh,
-            notify_webhooks=notify_webhooks,
-            coordinates=coordinates,
-            idempotency_key=idempotency_key,
-            wait_timeout=wait_timeout,
-            wait=True,
-        )
+        async with self._call_scope():
+            return await self._perform_or_start(
+                terms,
+                language=language,
+                region=region,
+                depth=depth,
+                fresh=fresh,
+                notify_webhooks=notify_webhooks,
+                coordinates=coordinates,
+                idempotency_key=idempotency_key,
+                wait_timeout=wait_timeout,
+                wait=True,
+            )
 
     async def start_search(
         self,
@@ -618,18 +665,19 @@ class AsyncAlsoAskedClient:
             >>> (await client.wait_for_search(search.id)).is_complete
             True
         """
-        return await self._perform_or_start(
-            terms,
-            language=language,
-            region=region,
-            depth=depth,
-            fresh=fresh,
-            notify_webhooks=notify_webhooks,
-            coordinates=coordinates,
-            idempotency_key=idempotency_key,
-            wait_timeout=WAIT_TIMEOUT,
-            wait=False,
-        )
+        async with self._call_scope():
+            return await self._perform_or_start(
+                terms,
+                language=language,
+                region=region,
+                depth=depth,
+                fresh=fresh,
+                notify_webhooks=notify_webhooks,
+                coordinates=coordinates,
+                idempotency_key=idempotency_key,
+                wait_timeout=WAIT_TIMEOUT,
+                wait=False,
+            )
 
     async def wait_for_search(
         self,
@@ -656,21 +704,22 @@ class AsyncAlsoAskedClient:
             >>> search.is_complete
             True
         """
-        valid = validate_search_id(search_id)
-        validate_seconds("wait_timeout", wait_timeout)
-        state = SearchState(
-            idempotency_key=None,
-            search_inputs=None,
-            first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
-        )
-        state.search_id = valid
-        return await self._wait(
-            valid,
-            state=state,
-            wait_deadline=Deadline(wait_timeout, self._transport.clock.monotonic),
-            poll_index=0,
-            immediate=True,
-        )
+        async with self._call_scope():
+            valid = validate_search_id(search_id)
+            validate_seconds("wait_timeout", wait_timeout)
+            state = SearchState(
+                idempotency_key=None,
+                search_inputs=None,
+                first_sent_at=dt.datetime.fromtimestamp(self._transport.clock.now(), dt.UTC),
+            )
+            state.search_id = valid
+            return await self._wait(
+                valid,
+                state=state,
+                wait_deadline=Deadline(wait_timeout, self._transport.clock.monotonic),
+                poll_index=0,
+                immediate=True,
+            )
 
     async def _wait(
         self,
@@ -697,7 +746,7 @@ class AsyncAlsoAskedClient:
             # wait_for_search's first GET isn't capped by wait_timeout, so a wait_timeout of 0
             # still reads one search; every later attempt is.
             if not first and wait_deadline.expired():
-                raise wait_timed_out(state, search_id)
+                raise wait_timed_out(state, search_id, secret=self._config.api_key)
             remaining = None if first else wait_deadline.remaining()
             response, meta = await self._request(
                 "GET",
@@ -720,6 +769,8 @@ class AsyncAlsoAskedClient:
 
     def new_idempotency_key(self) -> str:
         """Return a new idempotency key, a random UUID v4, to store before the call.
+
+        It sends nothing and remains usable after ``close``.
 
         Returns:
             The key.

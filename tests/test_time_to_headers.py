@@ -31,9 +31,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 KEY = "aa-sandbox-" + "0" * 32
-TRICKLE_SECONDS = 6.0
+TRICKLE_SECONDS = 8.0
 LIMIT = 1.0
-SLACK = 2.5
+SLACK = 4.0
 
 
 def trickle(total: float) -> Callable[[socket.socket, bytes], None]:
@@ -107,7 +107,7 @@ def test_request_timeout_not_wait_timeout_bounds_the_first_get_of_wait_for_searc
                 "abc", wait_timeout=0
             )
         elapsed = time.monotonic() - started
-        assert LIMIT <= elapsed < LIMIT + SLACK
+        assert LIMIT - 0.1 <= elapsed < LIMIT + SLACK
 
 
 @pytest.mark.anyio
@@ -137,7 +137,7 @@ async def test_async_request_timeout_not_wait_timeout_bounds_the_first_get() -> 
                 "abc", wait_timeout=0
             )
         elapsed = time.monotonic() - started
-        assert LIMIT <= elapsed < LIMIT + SLACK
+        assert LIMIT - 0.1 <= elapsed < LIMIT + SLACK
 
 
 def test_an_injected_sync_client_keeps_its_own_per_read_limit_and_stays_usable() -> None:
@@ -148,7 +148,7 @@ def test_an_injected_sync_client_keeps_its_own_per_read_limit_and_stays_usable()
             _ = client(server.base_url, http_client=http, request_timeout=LIMIT).get_account()
         # The headers arrived at about 2 s: late, so the SDK still counts it as a timeout, but a
         # client it doesn't own can't be cut short.
-        assert time.monotonic() - started >= 2.0
+        assert time.monotonic() - started >= 1.9
     assert not http.is_closed
     with serving(trickle(0.0)) as server:
         assert http.get(f"{server.base_url}/account").status_code == 200

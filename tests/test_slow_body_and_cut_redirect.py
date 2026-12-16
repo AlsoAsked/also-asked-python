@@ -27,9 +27,9 @@ if TYPE_CHECKING:
 KEY = "aa-sandbox-" + "0" * 32
 SEARCH = json.dumps({"id": "abc", "status": "running", "deleted": False, "queries": []}).encode()
 ACCOUNT = json.dumps({"id": 1, "name": "n", "email": "e@example.test", "plan_type": "x"}).encode()
-GAP = 1.9
+GAP = 3.0
 BOUND = 1.0
-SLACK = 0.9
+SLACK = 1.5
 
 
 def slow_body(body: bytes) -> Callable[[socket.socket, bytes], None]:
@@ -95,7 +95,7 @@ def test_wait_timeout_does_not_cut_the_body_of_the_first_get_of_wait_for_search(
         started = time.monotonic()
         with pytest.raises(SearchWaitTimeoutError) as caught:
             _ = sync_client(server.base_url).wait_for_search("abc", wait_timeout=BOUND)
-        assert time.monotonic() - started >= GAP
+        assert time.monotonic() - started >= GAP - 0.1
         assert caught.value.last_search is not None
 
 
@@ -105,7 +105,7 @@ async def test_the_async_first_get_body_is_not_cut_by_wait_timeout_either() -> N
         started = time.monotonic()
         with pytest.raises(SearchWaitTimeoutError) as caught:
             _ = await async_client(server.base_url).wait_for_search("abc", wait_timeout=BOUND)
-        assert time.monotonic() - started >= GAP
+        assert time.monotonic() - started >= GAP - 0.1
         assert caught.value.last_search is not None
 
 

@@ -19,6 +19,7 @@ from alsoasked._errors import (
     APIError,
     AuthenticationError,
     BadRequestError,
+    RateLimitError,
     SearchOutcomeUnknownError,
     ServerError,
     UnexpectedResponseError,
@@ -52,7 +53,7 @@ def test_response_error_edge_classification() -> None:
             idempotency_key=None,
         )
     assert caught_plain.value.content_type == "text/plain"
-    with pytest.raises(APIError) as caught_retry:
+    with pytest.raises(RateLimitError) as caught_retry:
         client.errors.raise_response_error(
             response(
                 429,
@@ -70,7 +71,10 @@ def test_response_error_edge_classification() -> None:
     assert "Retry after 4 seconds" in str(caught_retry.value)
     assert client.errors.typed_body(response(body=b"[]")) == (None, None)
     assert client.errors.typed_body(response(body=b"")) == (None, None)
-    assert client.errors.typed_body(response(body=b'{"x": ' + b"9" * 5000 + b"}")) == (None, None)
+    status, typed = client.errors.typed_body(response(body=b'{"x": ' + b"9" * 5000 + b"}"))
+    assert status is None
+    assert isinstance(typed, dict)
+    assert "x" in typed
     assert client.errors.typed_body(response(body=b"[" * 2000 + b"]" * 2000)) == (None, None)
     with pytest.raises(DecodeError):
         client.errors.body_json(response(body=b""))
@@ -333,7 +337,7 @@ def test_an_outcome_unknown_error_chains_its_last_attempts_error() -> None:
     assert isinstance(plain._last_attempt_cause(response(500, body=internal)), ServerError)
 
 
-def test_malformed_json_and_unsupported_encoding_are_sdk_errors() -> None:
+def test_invalid_id_deep_json_and_unsupported_encoding_are_sdk_errors() -> None:
     for body in (b'{"id": ' + b"9" * 5000 + b"}", b"[" * 2000 + b"]" * 2000):
         for status, error_type in (
             (200, UnexpectedResponseError),
@@ -362,5 +366,19 @@ def test_malformed_json_and_unsupported_encoding_are_sdk_errors() -> None:
     client = AlsoAskedClient(KEY, environment=Environment.SANDBOX, http_client=http, max_retries=0)
     with pytest.raises(UnexpectedResponseError, match="compress"):
         client.get_account()
+    client.close()
+    http.close()
+
+
+def test_a_large_number_beside_a_typed_status_keeps_the_status() -> None:
+    body = b'{"status": "internal_server", "message": "down", "x": ' + b"9" * 5000 + b"}"
+    http = httpx2.Client(
+        transport=httpx2.MockTransport(lambda _request: httpx2.Response(500, content=body))
+    )
+    client = AlsoAskedClient(KEY, environment=Environment.SANDBOX, http_client=http, max_retries=0)
+    with pytest.raises(ServerError) as caught:
+        client.get_account()
+    assert caught.value.type == "internal_server"
+    assert caught.value.status_code == 500
     client.close()
     http.close()

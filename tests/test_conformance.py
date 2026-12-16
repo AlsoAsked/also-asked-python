@@ -33,7 +33,17 @@ def _scenario_entries() -> list[dict[str, Any]]:
 
 def test_conformance_corpus_is_present() -> None:
     _require_conformance()
-    assert scenarios.MANIFEST["count"] >= 200
+    manifest = scenarios.MANIFEST
+    entries = cast("list[dict[str, Any]]", manifest["scenarios"])
+    assert manifest["count"] == len(entries)
+    assert entries
+    expanded = list((CONFORMANCE / "scenarios" / "expanded").rglob("*.json"))
+    assert len(expanded) == len(entries)
+    for entry in entries:
+        assert (CONFORMANCE / entry["file"]).is_file(), entry["id"]
+    assert {entry["file"] for entry in entries} == {
+        str(path.relative_to(CONFORMANCE)) for path in expanded
+    }
 
 
 @pytest.mark.parametrize(
@@ -49,6 +59,9 @@ def test_conformance_corpus_is_present() -> None:
 )
 def test_sync_scenario_in_process(scenario_id: str, case: str | None) -> None:
     _require_conformance()
+    unmet = _unmet_conditions(scenario_id, case, "in-process")
+    if unmet:
+        pytest.skip(_skip_reason(unmet))
     result = runner.run_scenario(scenario_id, case)
     if "negative-control" in _tags(scenario_id):
         assert result["status"] == "failed", result
@@ -71,6 +84,9 @@ def test_sync_scenario_in_process(scenario_id: str, case: str | None) -> None:
 )
 def test_async_scenario_in_process(scenario_id: str, case: str | None) -> None:
     _require_conformance()
+    unmet = _unmet_conditions(scenario_id, case, "in-process")
+    if unmet:
+        pytest.skip(_skip_reason(unmet))
     result = runner.run_async_scenario(scenario_id, case)
     if "negative-control" in _tags(scenario_id):
         assert result["status"] == "failed", result
@@ -92,8 +108,9 @@ def test_async_scenario_in_process(scenario_id: str, case: str | None) -> None:
 )
 def test_sync_wire_scenario(scenario_id: str, case: str | None) -> None:
     _require_conformance()
-    if _runtime_requirement(case) is False:
-        pytest.skip(_requirement_reason(scenario_id, case))
+    unmet = _unmet_conditions(scenario_id, case, "socket")
+    if unmet:
+        pytest.skip(_skip_reason(unmet))
     server = mock_server.MockServer()
     server.start()
     try:
@@ -116,8 +133,9 @@ def test_sync_wire_scenario(scenario_id: str, case: str | None) -> None:
 )
 def test_async_wire_scenario(scenario_id: str, case: str | None) -> None:
     _require_conformance()
-    if _runtime_requirement(case) is False:
-        pytest.skip(_requirement_reason(scenario_id, case))
+    unmet = _unmet_conditions(scenario_id, case, "socket")
+    if unmet:
+        pytest.skip(_skip_reason(unmet))
     server = mock_server.MockServer()
     server.start()
     try:
@@ -132,19 +150,15 @@ def _tags(scenario_id: str) -> list[str]:
     return list(entry["tags"])
 
 
-def _runtime_requirement(case: str | None) -> bool | None:
-    if case is None:
-        return None
-    for entry in _scenario_entries():
-        for candidate in entry["cases"]:
-            if candidate["name"] == case and "requires" in candidate:
-                return scenarios.runtime_requirement(candidate["requires"])
-    return None
+def _unmet_conditions(scenario_id: str, case: str | None, mode: str) -> list[str]:
+    from conformance_support.run_results import unmet_conditions
 
-
-def _requirement_reason(scenario_id: str, case: str | None) -> str:
     entry = next(item for item in _scenario_entries() if item["id"] == scenario_id)
-    if case is None:
-        return "runtime requirement not met"
-    case_entry = next(item for item in entry["cases"] if item["name"] == case)
-    return f"{case_entry.get('requires', 'runtime requirement')} is not available on this runtime"
+    case_entry = (
+        None if case is None else next(item for item in entry["cases"] if item["name"] == case)
+    )
+    return unmet_conditions(mode, entry, case_entry)
+
+
+def _skip_reason(unmet: list[str]) -> str:
+    return "; ".join(f"doesn't hold on this runtime: {item}" for item in unmet)

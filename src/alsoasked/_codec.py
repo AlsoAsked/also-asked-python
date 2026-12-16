@@ -1,10 +1,13 @@
 """Wire decoding shared by the clients and webhook verification.
 
-Unknown fields are ignored. A missing or null non-nullable field takes the manifest's default;
+Unknown fields are ignored. A missing or null non-nullable field takes the manifest's default.
+Wrong-typed scalars, fractional numbers in integer fields and numbers outside the declared integer
+range decode like a missing field; integral JSON numbers are accepted for integer fields.
 ``id`` is the one field whose absence makes decoding fail.
 """
 
 import copy
+import dataclasses
 import datetime as dt
 import json
 import math
@@ -29,6 +32,18 @@ from alsoasked._models import (
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 MAX_OFFSET_HOURS = 23
 MAX_OFFSET_MINUTES = 59
+INT32_MIN = -(2**31)
+INT32_MAX = 2**31 - 1
+INT64_MIN = -(2**63)
+INT64_MAX = 2**63 - 1
+INT64_DIGITS = 19
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _JsonNumber:
+    """A JSON number token kept exactly as the wire wrote it."""
+
+    text: str
 
 
 class DecodeError(Exception):
@@ -90,13 +105,84 @@ def _optional_text(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _integer(value: object, default: int = 0) -> int:
+def _optional_integer(value: object, *, bits: int = 64) -> int | None:
     # bool is an int, but a wire boolean in an integer field decodes to the default instead.
-    return value if isinstance(value, int) and not isinstance(value, bool) else default
+    minimum, maximum = (INT32_MIN, INT32_MAX) if bits == 32 else (INT64_MIN, INT64_MAX)  # noqa: PLR2004
+    if isinstance(value, _JsonNumber):
+        return _integer_from_token(value.text, bits)
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return None
+        number = int(value)
+    else:
+        return None
+    return number if minimum <= number <= maximum else None
 
 
-def _optional_integer(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+def _integer(value: object, default: int = 0, *, bits: int = 64) -> int:
+    result = _optional_integer(value, bits=bits)
+    return default if result is None else result
+
+
+def _integer_from_token(text: str, bits: int) -> int | None:
+    """Return the exact integer a JSON number token names, if it is one in range.
+
+    The token is judged as written, never rounded through a float, so a fraction beyond a
+    float's precision or an out-of-range decimal is not mistaken for an integer.
+
+    Args:
+        text: The raw JSON number token.
+        bits: 32 or 64 for the target integer width.
+
+    Returns:
+        The integer, or ``None`` when the token is fractional or outside the range.
+    """
+    minimum, maximum = (INT32_MIN, INT32_MAX) if bits == 32 else (INT64_MIN, INT64_MAX)  # noqa: PLR2004
+    negative = text.startswith("-")
+    body = text[1:] if negative else text
+    mantissa, marker, exponent_text = body.lower().partition("e")
+    integer_part, _, fraction_part = mantissa.partition(".")
+    digits = (integer_part + fraction_part).lstrip("0")
+    if not digits:
+        return 0
+    exponent = _token_exponent(exponent_text) if marker else 0
+    if exponent is None:
+        return None
+    value = _scaled_integer(digits, exponent - len(fraction_part))
+    if value is None:
+        return None
+    if negative:
+        value = -value
+    return value if minimum <= value <= maximum else None
+
+
+def _token_exponent(text: str) -> int | None:
+    negative = text.startswith("-")
+    digits = text.lstrip("+-").lstrip("0") or "0"
+    if len(digits) > 18:  # noqa: PLR2004
+        return None
+    value = int(digits)
+    return -value if negative else value
+
+
+def _scaled_integer(digits: str, scale: int) -> int | None:
+    if scale >= 0:
+        if len(digits) + scale > INT64_DIGITS:
+            return None
+        return int(digits + "0" * scale)
+    fractional = -scale
+    if fractional >= len(digits):
+        return None
+    if any(character != "0" for character in digits[-fractional:]):
+        return None
+    integer_digits = digits[:-fractional]
+    if len(integer_digits) > INT64_DIGITS:
+        return None
+    return int(integer_digits)
 
 
 def _boolean(value: object, default: bool | None = False) -> bool | None:
@@ -104,10 +190,10 @@ def _boolean(value: object, default: bool | None = False) -> bool | None:
 
 
 def _number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    if isinstance(value, bool) or not isinstance(value, int | float | _JsonNumber):
         return None
     try:
-        number = float(value)
+        number = float(value.text) if isinstance(value, _JsonNumber) else float(value)
     except (OverflowError, ValueError):
         return None
     return number if math.isfinite(number) else None
@@ -136,7 +222,7 @@ def decode_result(wire: object) -> Result:
     data = _object(wire)
     return Result(
         question=_text(data.get("question")),
-        position=tuple(_integer(item) for item in _list(data.get("position"))),
+        position=tuple(_integer(item, bits=32) for item in _list(data.get("position"))),
         answer_excerpt=_optional_text(data.get("answer_excerpt")),
         answer_href=_optional_text(data.get("answer_href")),
         answer_page_title=_optional_text(data.get("answer_page_title")),
@@ -214,7 +300,7 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         coordinates=decode_coordinates(data),
         status=_optional_text(data.get("status")),
         deleted=_boolean(data.get("deleted"), False) is True,
-        depth=_optional_integer(data.get("depth")),
+        depth=_optional_integer(data.get("depth"), bits=32),
         cached=_boolean(data.get("cached"), None),
         created_at=parse_datetime(data.get("created_at"), default=EPOCH) or EPOCH,
         updated_at=parse_datetime(data.get("updated_at"), default=EPOCH) or EPOCH,
@@ -249,7 +335,7 @@ def decode_search_summary(wire: object) -> SearchSummary:
         coordinates=decode_coordinates(data),
         status=_optional_text(data.get("status")),
         deleted=_boolean(data.get("deleted"), False) is True,
-        depth=_optional_integer(data.get("depth")),
+        depth=_optional_integer(data.get("depth"), bits=32),
         cached=_boolean(data.get("cached"), None),
         created_at=parse_datetime(data.get("created_at"), default=EPOCH) or EPOCH,
         updated_at=parse_datetime(data.get("updated_at"), default=EPOCH) or EPOCH,
@@ -337,7 +423,20 @@ def decode_field_errors(wire: object) -> tuple[FieldError, ...]:
 
 
 def _canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(
+        value,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=_json_default,
+    )
+
+
+def _json_default(value: object) -> str:
+    if isinstance(value, _JsonNumber):
+        return value.text
+    msg = f"Object of type {type(value).__name__} is not JSON serializable"
+    raise TypeError(msg)
 
 
 def _descendants(result: JsonObject) -> list[JsonObject]:
@@ -457,8 +556,31 @@ def _reject_json_constant(constant: str) -> object:
     raise ValueError(msg)
 
 
+def _parse_int(text: str) -> int | _JsonNumber:
+    # A JSON integer token with more than 19 digits is outside the int64 range. Keeping its raw
+    # token accepts the JSON without hitting Python's int digit limit; integer fields reject it
+    # exactly, coordinates convert it to a finite double, and unknown fields ignore it.
+    sign = -1 if text.startswith("-") else 1
+    digits = text[1:] if sign < 0 else text
+    if len(digits) > INT64_DIGITS:
+        return _JsonNumber(text)
+    return int(digits) * sign
+
+
+def _parse_float(text: str) -> _JsonNumber:
+    return _JsonNumber(text)
+
+
 def _parse_json(text: str) -> object:
-    return cast("object", json.loads(text, parse_constant=_reject_json_constant))
+    return cast(
+        "object",
+        json.loads(
+            text,
+            parse_constant=_reject_json_constant,
+            parse_int=_parse_int,
+            parse_float=_parse_float,
+        ),
+    )
 
 
 def decode_webhook(raw: bytes) -> WebhookEvent:
@@ -526,13 +648,19 @@ def decode_response_json(body: bytes, unsupported_encoding: str | None = None) -
     if not body:
         msg = "empty body"
         raise DecodeError(msg)
+    text = ""
+    text_error: DecodeError | None = None
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as exc:
-        msg = f"body isn't UTF-8: {exc}"
-        raise DecodeError(msg) from exc
+        text_error = DecodeError(f"body isn't UTF-8: {exc}")
+        text_error.__cause__ = ValueError(str(exc))
+    if text_error is not None:
+        raise text_error
+    json_error: DecodeError | None = None
     try:
         return _parse_json(text)
     except (ValueError, RecursionError) as exc:
-        msg = f"body isn't valid JSON: {exc}"
-        raise DecodeError(msg) from exc
+        json_error = DecodeError(f"body isn't valid JSON: {exc}")
+        json_error.__cause__ = ValueError(str(exc))
+    raise json_error

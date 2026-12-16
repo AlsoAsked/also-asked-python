@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 import time
 
 import httpx2
@@ -640,7 +641,7 @@ def test_sync_retry_response_without_cf_ray() -> None:
 @pytest.mark.anyio
 async def test_async_retry_response_without_cf_ray() -> None:
     calls = 0
-    seen_async: list[object] = []
+    seen_async: list[bytes] = []
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
@@ -676,8 +677,9 @@ async def test_async_retry_response_without_cf_ray() -> None:
         search_state=state,
     )
     assert response.status == 200
-    assert state.async_retry is True
     assert len(seen_async) == 2
+    assert json.loads(seen_async[0])["async"] is False
+    assert json.loads(seen_async[1])["async"] is True
     await http.aclose()
 
 
@@ -733,10 +735,12 @@ async def test_async_unreadable_response_flips_async_before_retry() -> None:
         sleeps.append(seconds)
 
     client._async_sleep_seam = sleep
+    seen_bodies: list[bytes] = []
 
     class Broken(httpx2.AsyncBaseTransport):
         @override
         async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            seen_bodies.append(request.content)
             return httpx2.Response(
                 503,
                 headers={"Content-Encoding": "gzip", "X-Request-Id": "req"},
@@ -756,7 +760,8 @@ async def test_async_unreadable_response_flips_async_before_retry() -> None:
             is_post=True,
             search_state=state,
         )
-    assert state.async_retry is True
+    assert len(seen_bodies) == 2
+    assert all(json.loads(body)["async"] is True for body in seen_bodies)
     assert sleeps
     await http.aclose()
 
@@ -781,7 +786,7 @@ def test_async_retry_sleep_is_cancellable(monkeypatch: pytest.MonkeyPatch) -> No
                 KEY, base_url="https://example.invalid/v1.1", http_client=http
             )
             with pytest.raises(TimeoutError):
-                async with asyncio.timeout(0.05):
+                async with asyncio.timeout(1.0):
                     await client.get_account()
             assert calls["count"] == 1
 
@@ -895,15 +900,20 @@ def test_sync_header_timeout_closes_the_response() -> None:
     client = transport(max_retries=0)
     ticks = iter([0.0, 100.0])
     client.clock.monotonic = lambda: next(ticks, 100.0)
+    responses: list[httpx2.Response] = []
 
     class SlowTransport(httpx2.BaseTransport):
         @override
         def handle_request(self, request: httpx2.Request) -> httpx2.Response:
-            return httpx2.Response(200, json={})
+            response = httpx2.Response(200, json={})
+            responses.append(response)
+            return response
 
     http = httpx2.Client(transport=SlowTransport())
     with pytest.raises(APITimeoutError):
         client.request_sync(http, "GET", "/account", request_timeout=0.01, deadline=None)
+    assert len(responses) == 1
+    assert responses[0].is_closed
     http.close()
 
 

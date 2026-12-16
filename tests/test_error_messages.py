@@ -116,6 +116,8 @@ def test_a_redirect_on_the_first_attempt_is_an_unexpected_response() -> None:
     with pytest.raises(UnexpectedResponseError) as caught:
         client.start_search("beans")
     assert "redirects are never followed" in str(caught.value)
+    assert "https://elsewhere.invalid/" in str(caught.value)
+    assert caught.value.location == "https://elsewhere.invalid/"
 
 
 def test_request_id_sentence_omits_the_query_string() -> None:
@@ -408,6 +410,7 @@ def test_a_redirect_without_a_location_says_so() -> None:
         sync_client(moved, Clock(), max_retries=0).get_account()
     assert "None" not in str(caught.value)
     assert "without a Location header" in str(caught.value)
+    assert caught.value.location is None
 
 
 def test_the_cause_of_an_outcome_unknown_error_ends_with_the_request_id_sentence() -> None:
@@ -486,6 +489,9 @@ def test_an_untyped_409_after_a_lost_response_uses_the_generic_message(
 
 
 def test_the_stack_exception_on_cause_holds_no_request_and_so_no_api_key() -> None:
+    # The contract checks Python's error strings and serialised forms for the key; the stack's
+    # exception stays only as __cause__, replaced by a request-free copy of the same class and
+    # message. Its own message is not rewritten, matching the contract's cause wording.
     def refuse(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ConnectError("refused", request=request)
 

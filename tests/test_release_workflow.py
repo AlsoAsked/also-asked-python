@@ -10,6 +10,7 @@ from typing import cast
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+CI_WORKFLOW = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 JOB_HEADER = re.compile(r"^  ([a-z][a-z-]*):\n", re.MULTILINE)
 STEP_HEADER = re.compile(r"^      - name: ", re.MULTILINE)
 TEMPLATE_MARKER = re.compile(r"^ *# (BEGIN|END) template: .*\n", re.MULTILINE)
@@ -99,7 +100,9 @@ def test_the_rehearsal_verify_runs_the_same_steps_as_the_release_verify() -> Non
 
 def test_nothing_but_the_distributions_is_written_into_dist() -> None:
     assert "dist/runtime-requirements" not in WORKFLOW
-    assert "-o dist/" not in WORKFLOW.replace("-o dist\n", "")
+    for line in WORKFLOW.splitlines():
+        if re.search(r"(?:^|\s)(?:-o|--output-file|--output)\s+dist(?:/|\s|$)", line):
+            assert "uv build" in line, line
 
 
 def test_the_runtime_exports_leave_out_every_dependency_group() -> None:
@@ -117,3 +120,18 @@ def test_the_built_wheel_runs_the_smoke_suite_and_the_memory_budget() -> None:
         assert "wheel-venv/bin/python" in smoke
         assert "alsoasked.__file__.startswith(sys.prefix)" in smoke
         assert "wheel-venv/bin/python" in job["Memory budget on the built wheel"]
+
+
+def test_ci_and_check_run_the_release_signing_tests_with_the_release_group() -> None:
+    step = "uv run --locked --group release pytest -q tests/test_release_signing.py"
+    assert step in CI_WORKFLOW
+    assert 'ALSOASKED_REQUIRE_RELEASE: "1"' in CI_WORKFLOW
+    raw = (ROOT / "mise.toml").read_text(encoding="utf-8")
+    config = cast("dict[str, object]", tomllib.loads(raw))
+    tasks = cast("dict[str, object]", config["tasks"])
+    check = cast("dict[str, object]", tasks["check"])
+    assert "test:release" in cast("list[str]", check["depends"])
+    release = cast("dict[str, object]", tasks["test:release"])
+    run = cast("str", release["run"])
+    assert "ALSOASKED_REQUIRE_RELEASE=1" in run
+    assert step in run
