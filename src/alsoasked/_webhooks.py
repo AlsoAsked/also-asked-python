@@ -87,9 +87,9 @@ def verify_webhook(
     and ignore an event whose ``environment`` isn't the one your app is set up for.
 
     The checks run in a fixed order: both headers are present, the timestamp is well-formed, the
-    signature is well-formed, the signature matches, the timestamp is within 300 seconds either
-    way, the body is JSON (a body that starts with a byte order mark isn't), and its format is
-    known. A signing key that is empty, or whose first or last character is a space, a control
+    signature is well-formed, the timestamp is within 300 seconds either way, the signature
+    matches, the body is JSON (a body that starts with a byte order mark isn't), and its format
+    is known. A signing key that is empty, or whose first or last character is a space, a control
     character or outside printable ASCII, raises ``ConfigurationError``. This form has no body
     cap: you already hold the body.
 
@@ -145,6 +145,13 @@ def verify_webhook(
             WebhookVerificationReason.INVALID_SIGNATURE_FORMAT,
             "The webhook signature header isn't 96 hexadecimal characters.",
         )
+    now = _now()
+    skew = abs(now - int(timestamp))
+    if skew > TOLERANCE_SECONDS:
+        raise WebhookVerificationError(
+            WebhookVerificationReason.TIMESTAMP_OUTSIDE_TOLERANCE,
+            "The webhook is authentic but its timestamp is more than 300 seconds old or ahead.",
+        )
     mac = hmac.new(signing_key.encode("utf-8"), digestmod=hashlib.sha384)
     mac.update(raw_body)
     mac.update(b".")
@@ -162,13 +169,6 @@ def verify_webhook(
                 "was parsed and serialised again: verify the raw request body."
             )
         raise WebhookVerificationError(WebhookVerificationReason.SIGNATURE_MISMATCH, message)
-    now = _now()
-    skew = abs(now - int(timestamp))
-    if skew > TOLERANCE_SECONDS:
-        raise WebhookVerificationError(
-            WebhookVerificationReason.TIMESTAMP_OUTSIDE_TOLERANCE,
-            "The webhook is authentic but its timestamp is more than 300 seconds old or ahead.",
-        )
     try:
         return decode_webhook(raw_body)
     except DecodeError as exc:

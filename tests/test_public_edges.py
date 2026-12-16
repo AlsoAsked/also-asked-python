@@ -67,6 +67,13 @@ def test_webhook_valid_event_and_each_failure_reason() -> None:
         )
     assert caught.value.reason == "timestamp_outside_tolerance"
 
+    stale = _signed(body, timestamp=int(time.time()) - 301)
+    with pytest.raises(WebhookVerificationError) as caught:
+        _ = alsoasked.verify_webhook(
+            body, {**stale, "x-alsoasked-signature": "0" * 96}, SIGNING_KEY
+        )
+    assert caught.value.reason == "timestamp_outside_tolerance"
+
     with pytest.raises(WebhookVerificationError) as caught:
         _ = alsoasked.verify_webhook(body + b" ", headers, SIGNING_KEY)
     assert caught.value.reason == "signature_mismatch"

@@ -31,6 +31,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Fixed
 
+- `verify_webhook` checks the timestamp tolerance before the signature, so an expired delivery reports `timestamp_outside_tolerance`.
 - A poll that keeps getting `429` now backs off up to 8 seconds instead of retrying about every second.
 - A response field of the wrong type decodes as missing instead of failing the whole response.
 - Unusable JSON (huge numbers, deep nesting, `NaN`) raises an SDK error instead of `ValueError` or `RecursionError`.

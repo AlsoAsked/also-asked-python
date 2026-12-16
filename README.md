@@ -116,7 +116,7 @@ with AlsoAskedClient.from_env() as client:
 
 ## Webhooks
 
-`alsoasked.verify_webhook()` verifies the signature and the timestamp, then returns the event with its search. In
+`alsoasked.verify_webhook()` verifies the headers, timestamp and signature, then returns the event with its search. In
 Django:
 
 <!-- snippet: webhook_django -->
