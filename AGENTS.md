@@ -8,3 +8,5 @@
 - Run Python tools with `uv run --locked`, never `uvx` or a bare `python3`. Builds use the pinned
   `mise exec -- uv`; the machine's older standalone uv cannot complete the sdist build.
 - The release runbook is `release/RUNBOOK.md`; the version constant is `src/alsoasked/_version.py`.
+- `CHANGELOG.md` is for people skimming a release: one short line per change, saying what changed for the user,
+  with no edge cases, mechanism or test detail. That detail goes in `the changelog`, in the same commit.
