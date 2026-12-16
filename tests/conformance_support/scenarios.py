@@ -7,7 +7,6 @@ import datetime as dt
 import importlib
 import importlib.util
 import json
-import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -27,7 +26,6 @@ if TYPE_CHECKING:
     MANIFEST: dict[str, Any]
 
 _manifest_cache: dict[str, Any] | None = None
-_messages_cache: Any = None
 
 
 def manifest() -> dict[str, Any]:
@@ -46,14 +44,6 @@ def __getattr__(name: str) -> Any:
         return manifest()
     msg = f"module {__name__!r} has no attribute {name!r}"
     raise AttributeError(msg)
-
-
-def _messages() -> Any:
-    global _messages_cache  # noqa: PLW0603
-    if _messages_cache is None:
-        sys.path.insert(0, str(CONFORMANCE))
-        _messages_cache = importlib.import_module("tools.messages").Messages("python")
-    return _messages_cache
 
 
 def load_scenario(scenario_id: str, case: str | None = None) -> dict[str, Any]:
@@ -124,19 +114,6 @@ def owed_vector_names() -> list[str]:
         for item in manifest()["vectors"]
         if "python" in item.get("onlyFor", ["python"])
     )
-
-
-def scenario_secrets(scenario: dict[str, Any]) -> list[str]:
-    """Return the API key and the signing key of every webhook vector the scenario's steps use."""
-    secrets = [api_key(scenario)]
-    stack = list(scenario.get("steps", []))
-    while stack:
-        step = stack.pop()
-        stack.extend(step.get("parallel", []))
-        name = step.get("args", {}).get("vector")
-        if isinstance(name, str):
-            secrets.append(vector_signing_key(load_vector(name)))
-    return [secret for secret in secrets if secret.strip()]
 
 
 def verify_vector(vector: dict[str, Any]) -> Any:
@@ -238,32 +215,6 @@ def generated_search(terms: int, depth: int) -> list[bytes]:
     return [json.dumps(search, separators=(",", ":")).encode()]
 
 
-def fill_placeholder(text: str, scenario: dict[str, Any]) -> str:
-    values: dict[str, Any] = {
-        "arg.searchId": "search_id",
-        "input.coordinates": "coordinates",
-        "op.performSearch": "perform_search",
-        "helper.waitForSearch": "wait_for_search",
-        "input.terms": "terms",
-        "input.idempotencyKey": "idempotency_key",
-        "call.waitForSearch": 'wait_for_search("9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba")',
-    }
-    key = "00000000-0000-4000-8000-000000000001"
-    for exchange in scenario.get("exchanges", []):
-        required = exchange.get("request", {}).get("headers", {}).get("required", {})
-        candidate = required.get("Idempotency-Key")
-        if isinstance(candidate, str) and re.fullmatch(r"[0-9a-f-]{36}", candidate):
-            key = candidate
-            break
-    for step in scenario.get("steps", []):
-        candidate = step.get("args", {}).get("idempotencyKey")
-        if isinstance(candidate, str):
-            key = candidate
-            break
-    values["call.performSearchWithKey"] = f'perform_search(terms, idempotency_key="{key}")'
-    return cast("str", _messages().fill(text, values))
-
-
 def parse_time(value: str) -> float:
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
@@ -289,10 +240,3 @@ def runtime_requirement(requirement: str) -> bool:
     if "brotli" in requirement:
         return "br" in asked_for()
     return True
-
-
-def result(failures: list[str], pass_name: str) -> dict[str, Any]:
-    """Return a result entry for one scenario pass."""
-    if failures:
-        return {"status": "failed", "reason": "; ".join(failures[:8]), "pass": [pass_name]}
-    return {"status": "passed", "pass": [pass_name]}

@@ -1,8 +1,10 @@
-"""Run the frozen scenarios in process, through the mock server, and the wire cases.
+"""Drive the frozen scenarios through the SDK and record raw observations.
 
 The runner is deliberately test-only. It maps the contract's concept calls and argument forms to
-this SDK, drives internal clock/sleep/random/key seams, and writes the results document that
-``tools/check_results.py`` validates against the manifest.
+this SDK, drives internal clock/sleep/random/key seams, and writes a raw observation document for
+each scenario, case or webhook vector. The conformance repository's
+``tools/check_observations.py`` (called through ``conformance_support.checker``) checks those
+observations against the scenario's expectations and builds the results document.
 """
 
 from __future__ import annotations
@@ -11,7 +13,6 @@ import base64
 import contextlib
 import copy
 import hashlib
-import json
 import threading
 import time
 from typing import TYPE_CHECKING, Any, cast
@@ -19,15 +20,10 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx2
 
 import alsoasked
-from conformance_support.checks import (
-    check_outcome,
-    distinct_key_failures,
-    error_failures,
-    key_failures,
-    real_time_failures,
-    string_forms,
-)
+from conformance_support import checker
+from conformance_support.checks import display_forms, serialised_fields, string_forms
 from conformance_support.clients import (
+    KeySeam,
     build_client,
     environment_variables,
     expanded_environment,
@@ -35,14 +31,11 @@ from conformance_support.clients import (
     make_http,
 )
 from conformance_support.inprocess import Cancelled, InProcessTransport, VirtualClock
-from conformance_support.matchers import secret_failure
-from conformance_support.normalise import camel_to_snake, missing, normalise_error, normalise_value
+from conformance_support.normalise import camel_to_snake, normalise_error, normalise_value
 from conformance_support.scenarios import (
     load_scenario,
     load_vector,
     parse_time,
-    result,
-    scenario_secrets,
     synthetic_key,
     verify_vector,
 )
@@ -219,80 +212,193 @@ def _call(client: Any, call: str, args: dict[str, Any], steps: dict[str, Any]) -
     raise AssertionError(msg)
 
 
-def _construct(
+def _error_forms(expected: dict[str, Any] | None) -> dict[str, bool]:
+    error = (expected or {}).get("error") or {}
+    return {
+        "strings": bool(error.get("secretsAbsent")),
+        "serialised": "serialisedKeeps" in error or "serialisedDrops" in error,
+    }
+
+
+def _value_forms(expected: dict[str, Any] | None) -> dict[str, bool]:
+    expected = expected or {}
+    return {
+        "strings": bool(expected.get("secretsAbsent")),
+        "display": "stringFormsOmit" in expected,
+    }
+
+
+def _observe_error(error: BaseException, expected: dict[str, Any] | None) -> dict[str, Any]:
+    observation: dict[str, Any] = {
+        "kind": "error",
+        "type": type(error).__name__,
+        "error": normalise_error(error),
+        "cause": True if error.__cause__ is not None else None,
+    }
+    forms = _error_forms(expected)
+    if forms["strings"]:
+        observation["strings"] = string_forms(error)
+    if forms["serialised"]:
+        observation["serialised"] = serialised_fields(error)
+    return observation
+
+
+def _observe_outcome(outcome: Any, expected: dict[str, Any] | None) -> dict[str, Any]:
+    """Turn one SDK step outcome into the raw observation the central checker reads."""
+    if isinstance(outcome, Cancelled):
+        return {"kind": "cancelled", "type": "Cancelled"}
+    if isinstance(outcome, BindingError):
+        return {"kind": "binding-error", "type": "BindingError", "message": str(outcome)}
+    if isinstance(outcome, BaseException):
+        return _observe_error(outcome, expected)
+    observation: dict[str, Any] = {
+        "kind": "value",
+        "type": type(outcome).__name__,
+        "value": normalise_value(outcome),
+    }
+    forms = _value_forms(expected)
+    if forms["strings"]:
+        observation["strings"] = string_forms(outcome)
+    if forms["display"]:
+        observation["displayStrings"] = display_forms(outcome)
+    if isinstance(outcome, alsoasked.ResponseMeta):
+        observation["hasMeta"] = True
+        observation["meta"] = normalise_value(outcome)
+    elif isinstance(
+        outcome,
+        (
+            alsoasked.Search,
+            alsoasked.SearchSummary,
+            alsoasked.Account,
+            alsoasked.SearchPage,
+        ),
+    ):
+        observation["hasMeta"] = True
+        meta = getattr(outcome, "meta", None)
+        observation["meta"] = None if meta is None else normalise_value(meta)
+    else:
+        observation["hasMeta"] = False
+        observation["meta"] = None
+    return observation
+
+
+def _construct_observation(
     scenario: dict[str, Any],
     expected: dict[str, Any],
     clock: VirtualClock,
     transport: httpx2.BaseTransport | httpx2.AsyncBaseTransport | None,
     *,
     async_client: bool,
-) -> tuple[list[str], Any | None]:
-    """Run a construction check and return its failures and the client, if one was built."""
+) -> tuple[dict[str, Any], Any | None]:
+    """Run a construction check and return its raw observation and the client, if built."""
     try:
         client, _ = build_client(scenario, clock, transport, async_client=async_client)
     except BaseException as error:
-        if "error" not in expected:
-            return [f"unexpected construction error {error}"], None
-        return error_failures("c1", error, expected["error"], scenario), None
+        return _observe_error(error, expected), None
     if "error" in expected:
-        return [f"c1: expected error {expected['error']['class']}, construction succeeded"], client
+        return {"kind": "value", "type": type(client).__name__}, client
     value = {
         "environment": None if client.environment is None else str(client.environment),
         "baseUrl": client._base_url,
         "defaults": client._defaults(),
     }
-    failures = missing(value, expected["value"], "c1")
-    if expected.get("secretsAbsent"):
-        problem = secret_failure(scenario_secrets(scenario), string_forms(client))
-        if problem:
-            failures.append(f"c1: secretsAbsent: {problem}")
-        transport_forms = [repr(client._transport)]
-        problem = secret_failure(scenario_secrets(scenario), transport_forms)
-        if problem:
-            failures.append(f"c1: secretsAbsent: {problem}")
-    return failures, client
+    observation: dict[str, Any] = {
+        "kind": "value",
+        "type": type(client).__name__,
+        "value": value,
+    }
+    forms = _value_forms(expected)
+    if forms["strings"]:
+        observation["strings"] = [*string_forms(client), repr(client._transport)]
+    if forms["display"]:
+        observation["displayStrings"] = display_forms(client)
+    return observation, client
 
 
-def _run_construct(
+def _run_construct_observation(
     scenario: dict[str, Any],
     expected: dict[str, Any],
     clock: VirtualClock,
     transport: httpx2.BaseTransport | None,
-) -> list[str]:
-    """Run a construction check in process and return its failures.
-
-    Construction never needs a socket: the socket pass runs the steps of a scenario that also
-    checks construction, while this check always runs in process.
-    """
-    failures, client = _construct(scenario, expected, clock, transport, async_client=False)
+) -> dict[str, Any]:
+    """Run a construction check in process and return its raw observation."""
+    observation, client = _construct_observation(
+        scenario, expected, clock, transport, async_client=False
+    )
     if client is not None:
         client.close()
-    return failures
+    return observation
 
 
-async def _run_construct_async(
+async def _run_construct_observation_async(
     scenario: dict[str, Any],
     expected: dict[str, Any],
     clock: VirtualClock,
     transport: httpx2.AsyncBaseTransport | httpx2.BaseTransport | None,
-) -> list[str]:
-    """Run a construction check against the async client and return its failures."""
-    failures, client = _construct(scenario, expected, clock, transport, async_client=True)
+) -> dict[str, Any]:
+    """Run a construction check against the async client and return its raw observation."""
+    observation, client = _construct_observation(
+        scenario, expected, clock, transport, async_client=True
+    )
     if client is not None:
         await client.close()
-    return failures
+    return observation
 
 
-def run_scenario(
+def _common_observation(
+    *,
+    pass_name: str,
+    steps: dict[str, Any],
+    expected: dict[str, Any],
+    client: Any,
+    inprocess: InProcessTransport | None,
+    started_at: float,
+    elapsed: float,
+    real_started: float,
+    server: MockServer | None,
+    session_id: str | None,
+    record_proxy: bool,
+) -> dict[str, Any]:
+    """Build the observation of one scenario run from the SDK's outcomes and the seams."""
+    observation: dict[str, Any] = {
+        "kind": "scenario",
+        "pass": pass_name,
+        "steps": {
+            step_id: _observe_outcome(outcome, expected.get("steps", {}).get(step_id))
+            for step_id, outcome in steps.items()
+        },
+        "startedAt": started_at,
+        "elapsed": elapsed,
+        "realTime": time.monotonic() - real_started,
+    }
+    if inprocess is not None:
+        observation["requests"] = inprocess.requests
+    seam = getattr(client._transport, "key_factory", None)
+    observation["keysAsked"] = seam.asked if isinstance(seam, KeySeam) else 0
+    if session_id is not None:
+        assert server is not None
+        verdict = server.verdict(session_id)
+        observation["server"] = {
+            "failures": verdict.get("failures", []),
+            "unconsumed": verdict.get("unconsumed", []),
+            "unchecked": verdict.get("unchecked", []),
+        }
+    if record_proxy:
+        assert server is not None
+        observation["proxySawConnect"] = bool(server.connects())
+    return observation
+
+
+def observe_scenario(
     scenario_id: str,
     case: str | None = None,
     *,
     socket_pass: bool = False,
     server: MockServer | None = None,
 ) -> dict[str, Any]:
-    """Run one scenario (and case) and return its result entry."""
+    """Run one scenario (and case) and return its raw observation."""
     with contextlib.ExitStack() as stack:
-        return _run_scenario(
+        return _observe_scenario(
             scenario_id,
             case,
             socket_pass=socket_pass,
@@ -301,7 +407,7 @@ def run_scenario(
         )
 
 
-def _run_scenario(
+def _observe_scenario(
     scenario_id: str,
     case: str | None = None,
     *,
@@ -348,16 +454,18 @@ def _run_scenario(
     expected = scenario["expect"]
     pass_name = "socket" if socket_pass else "in-process"
     if "construct" in expected and not scenario.get("steps"):
-        construct_only_failures = _run_construct(scenario, expected["construct"], clock, transport)
-        return result(construct_only_failures, "in-process")
+        return {
+            "kind": "scenario",
+            "pass": "in-process",
+            "construct": _run_construct_observation(
+                scenario, expected["construct"], clock, transport
+            ),
+        }
+    construct: dict[str, Any] | None = None
     if "construct" in expected:
-        construct_failures = _run_construct(scenario, expected["construct"], clock, transport)
+        construct = _run_construct_observation(scenario, expected["construct"], clock, transport)
         if "error" in expected["construct"]:
-            # A failed construction has no client to run the steps with; the construction error
-            # is the whole result, on both passes.
-            return result(construct_failures, pass_name)
-    else:
-        construct_failures = []
+            return {"kind": "scenario", "pass": pass_name, "construct": construct}
     own_http = socket_pass and ("realTime" in expected or not injects_http_client(scenario))
     if socket_pass and http_client is not None and not own_http:
         client, inprocess = build_client(scenario, clock, transport, async_client=False)
@@ -368,7 +476,6 @@ def _run_scenario(
             scenario, clock, transport, async_client=False, own_http=own_http
         )
     steps: dict[str, Any] = {}
-    step_outcomes: dict[str, Any] = {}
     cancel_events = sorted(
         (step for step in scenario["steps"] if "cancel" in step), key=lambda item: item["at"]
     )
@@ -392,7 +499,6 @@ def _run_scenario(
             for call in calls:
                 results[call["id"]] = _invoke(call, client, steps)
             steps.update(results)
-            step_outcomes.update(results)
             continue
         if len(calls) > 1:
             threads = []
@@ -409,152 +515,38 @@ def _run_scenario(
         else:
             call = calls[0]
             results[call["id"]] = _invoke(call, client, steps)
-        step_outcomes.update(results)
         steps.update(results)
     elapsed = clock.mono - started_at
-    failures: list[str] = list(construct_failures)
-    failures.extend(_binding_failures(steps))
-    failures.extend(_distinct_step_failures(scenario, steps))
-    failures.extend(key_failures(client))
-    failures.extend(real_time_failures(expected, time.monotonic() - real_started))
-    failures.extend(distinct_key_failures(scenario, inprocess))
-    for step_id, outcome in expected.get("steps", {}).items():
-        actual = steps.get(step_id)
-        failures.extend(check_outcome(step_id, actual, outcome, scenario))
-    if "elapsed" in expected:
-        bounds = expected["elapsed"]
-        if not bounds.get("min", 0) <= elapsed <= bounds.get("max", float("inf")):
-            failures.append(f"elapsed {elapsed} outside {bounds}")
-    if inprocess is not None:
-        if inprocess.remaining:
-            failures.append(f"unconsumed exchanges: {inprocess.remaining}")
-        for exchange in inprocess.exchanges:
-            failures.extend(exchange.get("failures", []))
-        failures.extend(f"unexpected request {item}" for item in inprocess.unexpected)
-    if session_id is not None:
-        assert server is not None
-        verdict = server.verdict(session_id)
-        failures.extend(verdict.get("failures", []))
-        if verdict.get("unconsumed"):
-            failures.append(f"unconsumed {verdict['unconsumed']}")
-        unchecked = [
-            item
-            for item in verdict.get("unchecked", [])
-            if "the reset comes before it is read" not in item
-            and "(checked in process)" not in item
-        ]
-        if unchecked:
-            failures.append(f"unchecked {unchecked}")
+    observation = _common_observation(
+        pass_name=pass_name,
+        steps=steps,
+        expected=expected,
+        client=client,
+        inprocess=inprocess,
+        started_at=started_at,
+        elapsed=elapsed,
+        real_started=real_started,
+        server=server,
+        session_id=session_id,
+        record_proxy=record_proxy,
+    )
+    if construct is not None:
+        observation["construct"] = construct
     client.close()
-    if socket_pass:
-        entry = result(failures, pass_name)
-        assert server is not None
-        note = _proxy_note(server, record_proxy)
-        if note is not None:
-            entry["note"] = note
-        return entry
-    return _result_with_trace(failures, pass_name, inprocess, started_at, elapsed, steps)
+    return observation
 
 
-def _proxy_note(server: MockServer, record: bool) -> str | None:
-    """Return the proxy recording note for a socket result, if the scenario asks for one."""
-    if not record:
-        return None
-    connects = server.connects()
-    return "HTTPS_PROXY was used" if connects else "HTTPS_PROXY was not used"
-
-
-def _binding_failures(steps: dict[str, Any]) -> list[str]:
-    """Return a failure for each step whose argument binding was unresolved."""
-    return [
-        f"{step_id}: {outcome}"
-        for step_id, outcome in steps.items()
-        if isinstance(outcome, BindingError)
-    ]
-
-
-def _distinct_step_failures(scenario: dict[str, Any], steps: dict[str, Any]) -> list[str]:
-    """Return failures for ``expect.distinctSteps`` values that are missing or equal."""
-    names = scenario.get("expect", {}).get("distinctSteps") or []
-    if not names:
-        return []
-    failures: list[str] = []
-    seen: dict[str, str] = {}
-    for name in names:
-        if name not in steps:
-            failures.append(f"distinctSteps: step {name!r} returned no value")
-            continue
-        value = steps[name]
-        if value is None or isinstance(value, BaseException):
-            failures.append(f"distinctSteps: step {name!r} returned no value")
-            continue
-        normalised = normalise_value(value)
-        try:
-            key = json.dumps(normalised, sort_keys=True, separators=(",", ":"), default=repr)
-        except Exception:
-            key = repr(normalised)
-        if key in seen:
-            failures.append(
-                f"distinctSteps: steps {seen[key]!r} and {name!r} returned the same value"
-            )
-        else:
-            seen[key] = name
-    return failures
-
-
-async def _invoke_async(call: dict[str, Any], client: Any, steps: dict[str, Any]) -> Any:
-    if "call" not in call:
-        return None
-    try:
-        return await _call_async(client, call["call"], call.get("args", {}), steps)
-    except BaseException as error:
-        return error
-
-
-def _invoke(call: dict[str, Any], client: Any, steps: dict[str, Any]) -> Any:
-    if "call" not in call:
-        return None
-    try:
-        return _call(client, call["call"], call.get("args", {}), steps)
-    except BaseException as error:
-        return error
-
-
-def _result_with_trace(
-    failures: list[str],
-    pass_name: str,
-    inprocess: InProcessTransport | None,
-    started_at: float,
-    elapsed: float,
-    steps: dict[str, Any],
+def run_scenario(
+    scenario_id: str,
+    case: str | None = None,
+    *,
+    socket_pass: bool = False,
+    server: MockServer | None = None,
 ) -> dict[str, Any]:
-    """Return the result entry, with the normalised trace of an in-process run that passed."""
-    entry = result(failures, pass_name)
-    if failures or inprocess is None:
-        return entry
-    outcomes: dict[str, Any] = {}
-    for step_id, outcome in steps.items():
-        if isinstance(outcome, Cancelled):
-            outcomes[step_id] = {"cancelled": True}
-            continue
-        if not isinstance(outcome, BaseException):
-            outcomes[step_id] = {"ok": True}
-            continue
-        error = normalise_error(outcome)
-        outcomes[step_id] = {
-            "error": error["class"],
-            "retryable": error.get("retryable"),
-            "attempts": error.get("attempts"),
-        }
-    entry["trace"] = {
-        "elapsed": round(elapsed, 2),
-        "requests": [
-            {"request": request, "at": round(at - (started_at if origin is None else origin), 2)}
-            for request, at, origin in inprocess.log
-        ],
-        "steps": outcomes,
-    }
-    return entry
+    """Run one scenario (and case) and return its result entry through the central checker."""
+    observation = observe_scenario(scenario_id, case, socket_pass=socket_pass, server=server)
+    scenario = load_scenario(scenario_id, case)
+    return checker.result_for_scenario(scenario, observation)
 
 
 def run_async_scenario(
@@ -564,7 +556,20 @@ def run_async_scenario(
     socket_pass: bool = False,
     server: MockServer | None = None,
 ) -> dict[str, Any]:
-    """Run one scenario against the asyncio client."""
+    """Run one scenario against the asyncio client and return its result entry."""
+    observation = observe_async_scenario(scenario_id, case, socket_pass=socket_pass, server=server)
+    scenario = load_scenario(scenario_id, case)
+    return checker.result_for_scenario(scenario, observation)
+
+
+def observe_async_scenario(
+    scenario_id: str,
+    case: str | None = None,
+    *,
+    socket_pass: bool = False,
+    server: MockServer | None = None,
+) -> dict[str, Any]:
+    """Run one scenario against the asyncio client and return its raw observation."""
     import asyncio
 
     with contextlib.ExitStack() as stack:
@@ -609,25 +614,22 @@ def run_async_scenario(
                         "httpx2.AsyncClient", make_http(scenario, transport, async_client=True)
                     )
             expected = scenario["expect"]
+            pass_name = "socket" if socket_pass else "in-process"
             if "construct" in expected and not scenario.get("steps"):
-                construct_only_failures = await _run_construct_async(
-                    scenario,
-                    expected["construct"],
-                    clock,
-                    transport,
-                )
-                return result(construct_only_failures, "in-process")
+                return {
+                    "kind": "scenario",
+                    "pass": "in-process",
+                    "construct": await _run_construct_observation_async(
+                        scenario, expected["construct"], clock, transport
+                    ),
+                }
+            construct: dict[str, Any] | None = None
             if "construct" in expected:
-                construct_failures = await _run_construct_async(
-                    scenario,
-                    expected["construct"],
-                    clock,
-                    transport,
+                construct = await _run_construct_observation_async(
+                    scenario, expected["construct"], clock, transport
                 )
                 if "error" in expected["construct"]:
-                    return result(construct_failures, "socket" if socket_pass else "in-process")
-            else:
-                construct_failures = []
+                    return {"kind": "scenario", "pass": pass_name, "construct": construct}
             own_http = socket_pass and ("realTime" in expected or not injects_http_client(scenario))
             client, inprocess = build_client(
                 scenario,
@@ -664,65 +666,61 @@ def run_async_scenario(
                 for call in calls:
                     steps[call["id"]] = await _invoke_async(call, client, steps)
             elapsed = clock.mono - started_at
-            failures: list[str] = list(construct_failures)
-            failures.extend(_binding_failures(steps))
-            failures.extend(_distinct_step_failures(scenario, steps))
-            failures.extend(key_failures(client))
-            failures.extend(real_time_failures(expected, time.monotonic() - real_started))
-            failures.extend(distinct_key_failures(scenario, inprocess))
-            for step_id, outcome in expected.get("steps", {}).items():
-                actual = steps.get(step_id)
-                failures.extend(check_outcome(step_id, actual, outcome, scenario))
-            if "elapsed" in expected:
-                bounds = expected["elapsed"]
-                if not bounds.get("min", 0) <= elapsed <= bounds.get("max", float("inf")):
-                    failures.append(f"elapsed {elapsed} outside {bounds}")
-            if inprocess is not None:
-                if inprocess.remaining:
-                    failures.append(f"unconsumed exchanges: {inprocess.remaining}")
-                for exchange in inprocess.exchanges:
-                    failures.extend(exchange.get("failures", []))
-                failures.extend(f"unexpected request {item}" for item in inprocess.unexpected)
-            if session_id is not None:
-                assert server is not None
-                verdict = server.verdict(session_id)
-                failures.extend(verdict.get("failures", []))
-                if verdict.get("unconsumed"):
-                    failures.append(f"unconsumed {verdict['unconsumed']}")
-                unchecked = [
-                    item
-                    for item in verdict.get("unchecked", [])
-                    if "the reset comes before it is read" not in item
-                    and "(checked in process)" not in item
-                ]
-                if unchecked:
-                    failures.append(f"unchecked {unchecked}")
+            observation = _common_observation(
+                pass_name=pass_name,
+                steps=steps,
+                expected=expected,
+                client=client,
+                inprocess=inprocess,
+                started_at=started_at,
+                elapsed=elapsed,
+                real_started=real_started,
+                server=server,
+                session_id=session_id,
+                record_proxy=record_proxy,
+            )
+            if construct is not None:
+                observation["construct"] = construct
             await client.close()
-            if socket_pass:
-                entry = result(failures, "socket")
-                assert server is not None
-                note = _proxy_note(server, record_proxy)
-                if note is not None:
-                    entry["note"] = note
-                return entry
-            return _result_with_trace(failures, "in-process", inprocess, started_at, elapsed, steps)
+            return observation
 
         return asyncio.run(run())
 
 
-def run_vector(name: str) -> dict[str, Any]:
-    """Run one webhook vector Python owes through ``verify_webhook`` and return its result entry."""
+async def _invoke_async(call: dict[str, Any], client: Any, steps: dict[str, Any]) -> Any:
+    if "call" not in call:
+        return None
+    try:
+        return await _call_async(client, call["call"], call.get("args", {}), steps)
+    except BaseException as error:
+        return error
+
+
+def _invoke(call: dict[str, Any], client: Any, steps: dict[str, Any]) -> Any:
+    if "call" not in call:
+        return None
+    try:
+        return _call(client, call["call"], call.get("args", {}), steps)
+    except BaseException as error:
+        return error
+
+
+def observe_vector(name: str) -> dict[str, Any]:
+    """Run one webhook vector Python owes through ``verify_webhook`` and record it."""
     vector = load_vector(name)
     expect = vector["expect"]
     try:
         actual: Any = verify_vector(vector)
     except Exception as error:
         actual = error
-    if "error" in expect:
-        scenario = {"steps": [{"id": "v", "args": {"vector": name}}]}
-        failures = error_failures(name, actual, expect["error"], scenario)
-    elif isinstance(actual, BaseException):
-        failures = [f"{name}: unexpected {type(actual).__name__}: {actual}"]
-    else:
-        failures = missing(normalise_value(actual), expect["event"], name)
-    return result(failures, "in-process")
+    expected = {"error": expect["error"]} if "error" in expect else {"value": expect["event"]}
+    return {
+        "kind": "vector",
+        "pass": "in-process",
+        "outcome": _observe_outcome(actual, expected),
+    }
+
+
+def run_vector(name: str) -> dict[str, Any]:
+    """Run one webhook vector Python owes and return its result entry."""
+    return checker.result_for_vector(name, observe_vector(name))

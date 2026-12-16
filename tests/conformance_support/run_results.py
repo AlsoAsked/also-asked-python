@@ -1,4 +1,4 @@
-"""Run the frozen corpus and write the results document CONTRACT.md's runner section defines.
+"""Run the frozen corpus, dump raw observations, and write the results document.
 
 Examples, from the SDK root:
 
@@ -7,7 +7,10 @@ Examples, from the SDK root:
     uv run --locked python tests/conformance_support/run_results.py \
         --mode socket --client both --output .cache/results-socket.json
 
-Then merge the two files and validate with conformance/tools/check_results.py.
+Each pass writes its raw observations beside its results file
+(``observations-<mode>-<client>.json``) and asks the conformance repository's
+``tools/check_observations.py`` to check them into the results entries. Then merge the two results
+files and validate with conformance/tools/check_results.py.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from conformance_support import mock_server, runner, scenarios
+from conformance_support import checker, mock_server, runner, scenarios
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -63,9 +66,10 @@ def expected_results() -> list[tuple[str, dict[str, Any], dict[str, Any] | None,
 
 
 def run_vectors() -> dict[str, Any]:
-    """Run every file of ``webhooks/vectors/``, as the manifest lists them, and key the results."""
+    """Run every file of ``webhooks/vectors/``, as the manifest lists them, keyed by observation."""
     return {
-        f"webhook-vector/{name}": runner.run_vector(name) for name in scenarios.owed_vector_names()
+        f"webhook-vector/{name}": runner.observe_vector(name)
+        for name in scenarios.owed_vector_names()
     }
 
 
@@ -98,9 +102,10 @@ def left_out(unmet: list[str], *, wire_only: bool) -> dict[str, Any]:
     return {"status": "passed", "pass": [], "notApplicable": {"socket": reason}}
 
 
-def run_pass(mode: str, client: str) -> dict[str, Any]:
-    """Run every applicable scenario for one transport mode and client kind."""
-    results: dict[str, Any] = {}
+def run_pass(mode: str, client: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run every applicable scenario and return its observations and left-out results."""
+    observations: dict[str, Any] = {}
+    left_out_results: dict[str, Any] = {}
     server = mock_server.MockServer() if mode == "socket" else None
     if server is not None:
         server.start()
@@ -117,27 +122,26 @@ def run_pass(mode: str, client: str) -> dict[str, Any]:
                 continue
             unmet = unmet_conditions(mode, entry, case)
             if unmet:
-                results[key] = left_out(unmet, wire_only="wire-only" in tags)
+                left_out_results[key] = left_out(unmet, wire_only="wire-only" in tags)
                 continue
             if client == "async":
-                outcome = runner.run_async_scenario(
+                observations[key] = runner.observe_async_scenario(
                     scenario_id,
                     case["name"] if case else None,
                     socket_pass=mode == "socket",
                     server=server,
                 )
             else:
-                outcome = runner.run_scenario(
+                observations[key] = runner.observe_scenario(
                     scenario_id,
                     case["name"] if case else None,
                     socket_pass=mode == "socket",
                     server=server,
                 )
-            results[key] = outcome
     finally:
         if server is not None:
             server.stop()
-    return results
+    return observations, left_out_results
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -161,9 +165,28 @@ def main(argv: list[str] | None = None) -> int:
     if args.merge and args.output.exists():
         document = json.loads(args.output.read_text(encoding="utf-8"))
     for client in clients:
-        merge(document, run_pass(args.mode, client))
-    if args.mode == "in-process":
-        merge(document, run_vectors())
+        observations, left_out_results = run_pass(args.mode, client)
+        if args.mode == "in-process" and client == clients[0]:
+            observations.update(run_vectors())
+        observations_document: dict[str, Any] = {
+            "format": checker.module().FORMAT,
+            "sdk": document["sdk"],
+            "sdkVersion": document["sdkVersion"],
+            "contract": document["contract"],
+            "contractCommit": document["contractCommit"],
+            "runtime": document["runtime"],
+            "mode": args.mode,
+            "client": client,
+            "observations": observations,
+        }
+        observations_path = args.output.with_name(f"observations-{args.mode}-{client}.json")
+        observations_path.parent.mkdir(parents=True, exist_ok=True)
+        observations_path.write_text(
+            json.dumps(observations_document, indent=2) + "\n", encoding="utf-8"
+        )
+        checked = checker.check_document(observations_document)
+        merge(checked, left_out_results)
+        merge(document, checked["results"])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     failed = [

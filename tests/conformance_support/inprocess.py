@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 import threading
-import urllib.parse
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 from typing_extensions import override
 
-from conformance_support.scenarios import CONFORMANCE, api_key, parse_time, reply_body
+from conformance_support.scenarios import CONFORMANCE, parse_time, reply_body
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
@@ -87,8 +85,7 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
         self.exchanges = copy.deepcopy(scenario["exchanges"])
         self.index = 0
         self.base_path = base_path
-        self.unexpected: list[str] = []
-        self.log: list[tuple[str, float, float | None]] = []
+        self.requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._lane_exchanges: dict[int, list[dict[str, Any]]] = {}
         for exchange in self.exchanges:
@@ -165,106 +162,35 @@ class InProcessTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
     @override
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path[len(self.base_path) :] or "/"
-        sorted_query = urllib.parse.urlencode(sorted(request.url.params.multi_items()))
+        body = request.content
+        try:
+            body_json = json.loads(body)
+        except Exception:
+            body_json = None
+        record: dict[str, Any] = {
+            "exchange": None,
+            "method": request.method,
+            "path": path,
+            "urlPath": request.url.path,
+            "query": [[name, value] for name, value in request.url.params.multi_items()],
+            "headers": [[name, value] for name, value in request.headers.multi_items()],
+            "body": body_json,
+            "bodyPresent": bool(body),
+            "timeToHeaders": request.extensions.get("x-alsoasked-time-to-headers"),
+            "at": self.clock.mono,
+            "laneStartedAt": None,
+        }
         with self._lock:
             exchange = self._next_exchange(request, path)
+            record["at"] = self.clock.mono
             if exchange is None:
-                self.unexpected.append(f"{request.method} {request.url.path}")
+                self.requests.append(record)
                 return httpx2.Response(418, json={"message": "unexpected"})
-            lane_origin = (
-                self._lane_started.get(exchange["lane"])
-                if exchange.get("lane") is not None
-                else None
-            )
-            entry = f"{request.method} {path}{'?' + sorted_query if sorted_query else ''}"
-            self.log.append((entry, self.clock.mono, lane_origin))
+            if exchange.get("lane") is not None:
+                record["laneStartedAt"] = self._lane_started.get(exchange["lane"])
+            record["exchange"] = exchange["id"]
+            self.requests.append(record)
         expected = exchange["request"]
-        problems: list[str] = []
-        window = expected.get("window")
-        lane = exchange.get("lane")
-        if window is not None:
-            elapsed = (
-                self.clock.mono - self._lane_started.get(lane, 0.0)
-                if lane is not None
-                else self.clock.mono
-            )
-            if not float(window[0]) <= elapsed <= float(window[1]):
-                problems.append(f"request at {elapsed} outside window {window[0]}..{window[1]}")
-        expected_limit = expected.get("timeToHeaders")
-        if expected_limit is not None:
-            actual_limit = request.extensions.get("x-alsoasked-time-to-headers")
-            if actual_limit is None or abs(float(actual_limit) - float(expected_limit)) > 0.05:
-                problems.append(f"timeToHeaders {actual_limit} != {expected_limit}")
-        if request.method != expected["method"]:
-            problems.append(f"method {request.method} != {expected['method']}")
-        if path != expected["path"]:
-            problems.append(f"path {path} != {expected['path']}")
-        # Every expanded request has a query; an absent one means no query string at all.
-        expected_query = expected.get("query") or {}
-        pairs = request.url.params.multi_items()
-        query = dict(pairs)
-        if len(pairs) != len(query) or query != expected_query:
-            problems.append(f"query {pairs} != {expected_query}")
-        body = request.content
-        expected_body = expected.get("body")
-        if expected_body is not None:
-            try:
-                actual_json = json.loads(body)
-            except Exception:
-                actual_json = None
-            if actual_json != expected_body.get("json"):
-                problems.append(f"body {actual_json} != {expected_body.get('json')}")
-        elif body:
-            problems.append("unexpected body")
-        headers = {key.lower(): value for key, value in request.headers.items()}
-        required = expected.get("headers", {}).get("required", {})
-        for name, value in required.items():
-            actual = headers.get(name.lower())
-            sent = len(request.headers.get_list(name))
-            if sent > 1:
-                problems.append(f"required header {name} was sent {sent} times")
-                continue
-            if name == "X-Api-Key":
-                value = api_key(self.scenario)
-            if name == "Idempotency-Key" and isinstance(value, str) and value.startswith("$"):
-                if actual is None or re.fullmatch(r"[0-9a-f-]{36}", actual) is None:
-                    problems.append(f"header {name} {actual!r} is no UUID")
-                continue
-            if isinstance(value, dict) and "$ref" in value:
-                continue
-            if isinstance(value, dict) and "mediaType" in value:
-                if actual is None or actual.split(";")[0].strip() != value["mediaType"]:
-                    problems.append(f"header {name} {actual!r} mediaType {value['mediaType']}")
-            elif isinstance(value, dict) and "pattern" in value:
-                if actual is None or re.search(value["pattern"], actual) is None:
-                    problems.append(f"header {name} {actual!r} !~ {value['pattern']}")
-            elif isinstance(value, dict) and "$uuid4" in value:
-                if (
-                    actual is None
-                    or re.fullmatch(
-                        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-                        actual,
-                    )
-                    is None
-                ):
-                    problems.append(f"header {name} {actual!r} !~ uuid4")
-            elif actual != value:
-                problems.append(f"header {name} {actual!r} != {value!r}")
-        for name in expected.get("headers", {}).get("forbidden", []):
-            if name.lower() in headers:
-                problems.append(f"forbidden header {name}")
-        for name in expected.get("headers", {}).get("exactlyOnce", []):
-            count = len(request.headers.get_list(name))
-            if count != 1:
-                problems.append(f"header {name} was sent {count} times, expected exactly once")
-        key = headers.get("idempotency-key")
-        exchange["key"] = key
-        same = expected.get("sameIdempotencyKeyAs")
-        if same is not None:
-            earlier = next((item for item in self.exchanges if item["id"] == same), None)
-            if earlier is None or earlier.get("key") != key:
-                problems.append(f"Idempotency-Key differs from exchange {same}'s")
-        exchange.setdefault("failures", []).extend(problems)
         reply = exchange["reply"]
         fault = reply.get("fault")
         if fault == "timeout":

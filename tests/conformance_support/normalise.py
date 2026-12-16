@@ -6,7 +6,7 @@ import dataclasses
 import datetime as dt
 import enum
 import re
-from typing import Any, cast
+from typing import Any
 
 import alsoasked
 from alsoasked._errors import AlsoAskedError
@@ -30,9 +30,9 @@ def normalise_value(value: Any) -> Any:
             "deleted": value.deleted,
             "depth": value.depth,
             "cached": value.cached,
-            "createdAt": value.created_at,
-            "updatedAt": value.updated_at,
-            "cachedAt": value.cached_at,
+            "createdAt": _time(value.created_at),
+            "updatedAt": _time(value.updated_at),
+            "cachedAt": _time(value.cached_at),
             "queries": [normalise_value(query) for query in value.queries],
             "isComplete": value.is_complete,
             "isDeleted": value.is_deleted,
@@ -54,9 +54,9 @@ def normalise_value(value: Any) -> Any:
             "deleted": value.deleted,
             "depth": value.depth,
             "cached": value.cached,
-            "createdAt": value.created_at,
-            "updatedAt": value.updated_at,
-            "cachedAt": value.cached_at,
+            "createdAt": _time(value.created_at),
+            "updatedAt": _time(value.updated_at),
+            "cachedAt": _time(value.cached_at),
             "terms": list(value.terms),
             "isDeleted": value.is_deleted,
         }
@@ -75,8 +75,8 @@ def normalise_value(value: Any) -> Any:
             "credits": value.credits,
             "planCredits": value.plan_credits,
             "payAsYouGoCredits": value.pay_as_you_go_credits,
-            "creditsResetAt": value.credits_reset_at,
-            "registeredAt": value.registered_at,
+            "creditsResetAt": _time(value.credits_reset_at),
+            "registeredAt": _time(value.registered_at),
         }
     if isinstance(value, alsoasked.Query):
         return {
@@ -111,7 +111,7 @@ def normalise_value(value: Any) -> Any:
             else {
                 "limit": value.rate_limit.limit,
                 "remaining": value.rate_limit.remaining,
-                "resetAt": value.rate_limit.reset_at,
+                "resetAt": _time(value.rate_limit.reset_at),
             },
             "idempotencyKey": value.idempotency_key,
             "replayed": value.replayed,
@@ -166,6 +166,10 @@ def rfc3339(value: dt.datetime) -> str:
     if millis:
         text += f".{millis:03d}".rstrip("0")
     return text + "Z"
+
+
+def _time(value: dt.datetime | None) -> str | None:
+    return None if value is None else rfc3339(value)
 
 
 def normalise_error(error: BaseException) -> dict[str, Any]:
@@ -238,65 +242,4 @@ def normalise_error(error: BaseException) -> dict[str, Any]:
     if class_name == "IdempotencyKeyMismatchError":
         # The contract represents the absence of an `errors` member as an empty list.
         out.setdefault("fieldErrors", [])
-    return out
-
-
-def match(actual: Any, expected: Any) -> bool:
-    if expected == "$any":
-        return True
-    if expected == "$absent":
-        return actual is None
-    if expected == "$uuid4":
-        return (
-            isinstance(actual, str)
-            and re.fullmatch(
-                r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-                actual,
-            )
-            is not None
-        )
-    if isinstance(expected, dict):
-        if not isinstance(actual, dict):
-            return False
-        return all(
-            match(actual.get(key), value) if key in actual else value == "$absent"
-            for key, value in expected.items()
-        )
-    if isinstance(expected, list):
-        return (
-            isinstance(actual, list)
-            and len(actual) == len(expected)
-            and all(match(a, e) for a, e in zip(actual, expected, strict=True))
-        )
-    if isinstance(expected, bool):
-        return type(actual) is bool and actual == expected
-    if isinstance(expected, (int, float)):
-        if isinstance(actual, bool) or not isinstance(actual, (int, float)):
-            return False
-        return float(actual) == float(expected)
-    if isinstance(actual, dt.datetime):
-        return rfc3339(actual) == cast("str", expected)
-    return cast("bool", actual == expected)
-
-
-def missing(actual: Any, expected: Any, path: str = "value") -> list[str]:
-    out: list[str] = []
-    if isinstance(expected, dict) and isinstance(actual, dict) and "meta" in actual:
-        actual = {key: value for key, value in actual.items() if key != "meta"}
-    if match(actual, expected):
-        return out
-    if isinstance(expected, dict) and isinstance(actual, dict):
-        for key, value in expected.items():
-            if key not in actual:
-                if value != "$absent":
-                    out.append(f"{path}.{key} missing")
-            else:
-                out.extend(missing(actual[key], value, f"{path}.{key}"))
-    elif isinstance(expected, list) and isinstance(actual, list):
-        if len(actual) != len(expected):
-            out.append(f"{path} length {len(actual)} != {len(expected)}")
-        for index, (a, e) in enumerate(zip(actual, expected, strict=False)):
-            out.extend(missing(a, e, f"{path}[{index}]"))
-    else:
-        out.append(f"{path}: {actual!r} != {expected!r}")
     return out

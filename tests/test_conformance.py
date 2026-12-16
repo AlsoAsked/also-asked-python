@@ -6,12 +6,14 @@ Outside CI the suite skips when the conformance submodule isn't initialised. In 
 
 from __future__ import annotations
 
+import copy
+import json
 import os
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from conformance_support import mock_server, runner, scenarios
+from conformance_support import checker, mock_server, runner, scenarios
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFORMANCE = ROOT / "conformance"
@@ -162,3 +164,21 @@ def _unmet_conditions(scenario_id: str, case: str | None, mode: str) -> list[str
 
 def _skip_reason(unmet: list[str]) -> str:
     return "; ".join(f"doesn't hold on this runtime: {item}" for item in unmet)
+
+
+def test_the_runner_records_raw_observations_for_the_central_checker() -> None:
+    _require_conformance()
+    observation = json.loads(json.dumps(runner.observe_scenario("operations/get-account")))
+    assert observation["kind"] == "scenario"
+    assert observation["pass"] == "in-process"  # noqa: S105 - the pass name, not a password
+    assert observation["steps"]["s1"]["kind"] == "value"
+    assert observation["requests"]
+    scenario = scenarios.load_scenario("operations/get-account")
+    result = checker.result_for_scenario(scenario, observation)
+    assert result["status"] == "passed", result
+    assert result["trace"]["requests"][0]["request"] == "GET /account"
+    bad = copy.deepcopy(observation)
+    bad["steps"]["s1"]["value"]["credits"] = 999
+    failed = checker.result_for_scenario(scenario, bad)
+    assert failed["status"] == "failed"
+    assert "credits" in failed["reason"]
