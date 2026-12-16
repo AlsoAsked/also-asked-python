@@ -68,8 +68,8 @@ Search          id, status, depth, language, region, created_at
 | `get_account()` | Get the account, its plan and the credits left. |
 | `alsoasked.verify_webhook(raw_body, headers, signing_key)` | Check a webhook request is from AlsoAsked and read its event. |
 
-Every method has a docstring with an example and every field is documented, so your editor (or your coding assistant)
-shows the details where you need them. From asyncio code, use `AsyncAlsoAskedClient`: it has the same methods, awaited.
+Every method and field has a docstring, so your editor shows the details where you need them. From asyncio code, use
+`AsyncAlsoAskedClient`: it has the same methods, awaited.
 
 ## Search options
 
@@ -176,13 +176,11 @@ def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
 - The signing key is `ALSOASKED_WEBHOOK_SIGNING_KEY`, read here from the environment.
 - Pass the raw body, verify inside the request handler, answer with a 2xx within 30 seconds, and do the work in a
   queued job.
-- Events can arrive when a search is created, when it starts and when it finishes, and one can be delivered more than
-  once. Deduplicate on `event.event_id`, and let the job check `is_complete` on the search it fetches.
+- Deduplicate on `event.event_id`, and let the job check `is_complete` on the search it fetches.
 - One signing key signs live and sandbox events, so the handler ignores the events of the other environment.
-- An event carries the whole search, so a large search is a large request: about 250 MB for 1,000 terms at depth 3.
-  Django refuses a body over `DATA_UPLOAD_MAX_MEMORY_SIZE` (2.5 MB by default), and the handler answers 413. Raise it
-  in your settings, or pass `notify_webhooks=False` for large searches and collect them with `get_search()`.
-- In Django, keep `@csrf_exempt` on the view so CSRF protection doesn't reject the POST with a 403.
+- An event carries the whole search, so a large search is a large request. Raise Django's
+  `DATA_UPLOAD_MAX_MEMORY_SIZE`, or pass `notify_webhooks=False` and collect large searches with `get_search()`.
+- Keep `@csrf_exempt` on the Django view, or CSRF protection rejects the POST with a 403.
 
 Complete handlers for [Django](https://github.com/AlsoAsked/also-asked-python/tree/main/examples/webhooks/django),
 [Flask](https://github.com/AlsoAsked/also-asked-python/tree/main/examples/webhooks/flask) and
@@ -222,11 +220,9 @@ Catch through the `alsoasked` namespace, as above: names such as `ValidationErro
 | `SearchWaitTimeoutError` | The search is still running. Carry on with `wait_for_search(error.search_id)`. |
 | `ConfigurationError`, `InvalidArgumentError` | The key, an option or an argument is wrong; nothing was sent. |
 
-The SDK already retries connection failures, 5xx responses and short rate-limit waits, twice by default. The rate limit
-is 200 requests per rolling 5 minutes, per API key and per IP address. Every exception has `retryable` and, for
-support, `request_id`. An error that `perform_search` raises after its search was created (a poll failed) is never
-retryable, whatever its class, and its message says to call `wait_for_search(error.search_id)`: performing the search
-again creates and charges a second one.
+The SDK retries connection failures, 5xx responses and short rate-limit waits, twice by default. Every exception has
+`retryable` and, for support, `request_id`. An error `perform_search` raises after its search exists is never retryable:
+its message says to call `wait_for_search(error.search_id)`.
 
 ## Retrying without paying twice
 
@@ -248,8 +244,7 @@ print(f"Search {search.id}: {search.status}")
 ```
 
 A key works for 24 hours, and the terms (in the same order) and the options must be the same each time. If you didn't
-pass a key and get a `SearchOutcomeUnknownError`, the exception has the key the SDK generated: send the same search
-again with `error.idempotency_key` rather than starting a new one.
+pass a key and get a `SearchOutcomeUnknownError`, send the same search again with `error.idempotency_key`.
 
 The examples have a [safe resend](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/core/safe_resend.py)
 and a [Celery task](https://github.com/AlsoAsked/also-asked-python/blob/main/examples/jobs/celery_job.py).
@@ -284,9 +279,8 @@ included; the async client has none, so use `asyncio.timeout()` there. `perform_
 ### Network
 
 Proxy settings and CA trust come from httpx2's defaults: it reads `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and
-verifies TLS certificates against the platform's trust store, including a CA file named by `SSL_CERT_FILE`. The SDK
-configures neither; pass your own `httpx2.Client` to change them. The conformance proxy wire case records whether the
-stack used `HTTPS_PROXY`; it is not a requirement.
+verifies TLS certificates against the platform's trust store, including a CA file named by `SSL_CERT_FILE`. Pass your
+own `httpx2.Client` to change them.
 
 ## Testing
 

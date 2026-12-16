@@ -39,8 +39,7 @@ gh attestation verify alsoasked-1.0.0-py3-none-any.whl \
   --source-ref refs/tags/v1.0.0
 ```
 
-Use the file and tag of the release you downloaded; `--source-ref` makes a wheel built from a branch or a rehearsal
-run fail the check.
+Use the file and tag of the release you downloaded; `--source-ref` makes a wheel built from a branch run fails the check.
 
 Don't pass `--deny-self-hosted-runners`: the builds run on AlsoAsked's own self-hosted runners, which that flag
 rejects. The same-bytes check in the release run compares the files on PyPI with the attested build.

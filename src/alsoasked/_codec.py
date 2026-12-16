@@ -41,35 +41,21 @@ INT64_DIGITS = 19
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _JsonNumber:
-    """A JSON number token kept exactly as the wire wrote it."""
-
     text: str
 
 
 class DecodeError(Exception):
-    """A complete response body that doesn't decode to the model the call needs."""
+    pass
 
 
 _RFC3339 = re.compile(
     r"(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})[Tt]"
-    r"(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2})(?:\.(?P<fraction>[0-9]+))?"  # pyright: ignore[reportImplicitStringConcatenation]
+    r"(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2})(?:\.(?P<fraction>[0-9]+))?"
     r"(?:[Zz]|(?P<sign>[+-])(?P<offset_hour>[0-9]{2}):(?P<offset_minute>[0-9]{2}))"
 )
 
 
 def parse_datetime(value: object, *, default: dt.datetime | None = None) -> dt.datetime | None:
-    """Parse an RFC 3339 date-time with ``Z`` or an offset, in UTC, its fraction truncated.
-
-    A zone-less value, a date alone, another format, a date or time that doesn't exist, or a
-    value that isn't a string is unusable, never read as local time.
-
-    Args:
-        value: The wire value to parse.
-        default: What to return for a missing or unusable value.
-
-    Returns:
-        The parsed time in UTC, or ``default`` for a missing or unusable value.
-    """
     match = _RFC3339.fullmatch(value) if isinstance(value, str) else None
     if match is None:
         return default
@@ -129,18 +115,6 @@ def _integer(value: object, default: int = 0, *, bits: int = 64) -> int:
 
 
 def _integer_from_token(text: str, bits: int) -> int | None:
-    """Return the exact integer a JSON number token names, if it is one in range.
-
-    The token is judged as written, never rounded through a float, so a fraction beyond a
-    float's precision or an out-of-range decimal is not mistaken for an integer.
-
-    Args:
-        text: The raw JSON number token.
-        bits: 32 or 64 for the target integer width.
-
-    Returns:
-        The integer, or ``None`` when the token is fractional or outside the range.
-    """
     minimum, maximum = (INT32_MIN, INT32_MAX) if bits == 32 else (INT64_MIN, INT64_MAX)  # noqa: PLR2004
     negative = text.startswith("-")
     body = text[1:] if negative else text
@@ -211,14 +185,6 @@ def _object(value: object) -> JsonObject:
 
 
 def decode_result(wire: object) -> Result:
-    """Decode one result, ignoring unknown fields at every level.
-
-    Args:
-        wire: The decoded JSON object, as the API sent it.
-
-    Returns:
-        The result, with its nested results.
-    """
     data = _object(wire)
     return Result(
         question=_text(data.get("question")),
@@ -236,14 +202,6 @@ def decode_result(wire: object) -> Result:
 
 
 def decode_query(wire: object) -> Query:
-    """Decode one query; status and results are independent.
-
-    Args:
-        wire: The decoded JSON object, as the API sent it.
-
-    Returns:
-        The query and its results.
-    """
     data = _object(wire)
     status = _text(data.get("status"))
     return Query(
@@ -256,14 +214,6 @@ def decode_query(wire: object) -> Query:
 
 
 def decode_coordinates(wire: object) -> Coordinates | None:
-    """Decode coordinates only when both wire values are non-null numbers.
-
-    Args:
-        wire: The decoded JSON object, as the API sent it.
-
-    Returns:
-        The coordinates, or ``None`` when the body has none.
-    """
     data = _object(wire)
     latitude = _number(data.get("latitude"))
     longitude = _number(data.get("longitude"))
@@ -273,18 +223,6 @@ def decode_coordinates(wire: object) -> Coordinates | None:
 
 
 def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
-    """Decode a Search, retaining whether ``queries`` arrived null for ``is_complete``.
-
-    Args:
-        wire: The decoded JSON object, as the API sent it.
-        meta: The response metadata to attach to the model.
-
-    Returns:
-        The search.
-
-    Raises:
-        DecodeError: If the body isn't a search object, or it has no ID.
-    """
     if not isinstance(wire, dict):
         msg = f"body is a JSON {type(wire).__name__}, not an object"
         raise DecodeError(msg)
@@ -312,17 +250,6 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
 
 
 def decode_search_summary(wire: object) -> SearchSummary:
-    """Decode one history item.
-
-    Args:
-        wire: The decoded JSON object, as the API sent it.
-
-    Returns:
-        The search summary.
-
-    Raises:
-        DecodeError: If the item isn't an object, or it has no ID.
-    """
     data = _object(wire)
     summary_id = data.get("id")
     if not isinstance(summary_id, str):
@@ -345,18 +272,6 @@ def decode_search_summary(wire: object) -> SearchSummary:
 
 
 def decode_account(wire: object, *, meta: ResponseMeta) -> Account:
-    """Decode the account and keep PII out of its repr through the model's field metadata.
-
-    Args:
-        wire: The decoded JSON object, as the API sent it.
-        meta: The response metadata to attach to the model.
-
-    Returns:
-        The account.
-
-    Raises:
-        DecodeError: If the body isn't an account object.
-    """
     if not isinstance(wire, dict):
         msg = f"body is a JSON {type(wire).__name__}, not an object"
         raise DecodeError(msg)
@@ -380,18 +295,6 @@ def decode_account(wire: object, *, meta: ResponseMeta) -> Account:
 
 
 def decode_page(wire: object, *, meta: ResponseMeta) -> SearchPage:
-    """Decode one page of search history.
-
-    Args:
-        wire: The decoded JSON object, as the API sent it.
-        meta: The response metadata to attach to the model.
-
-    Returns:
-        The page of search summaries.
-
-    Raises:
-        DecodeError: If the body isn't a page object.
-    """
     if not isinstance(wire, dict):
         msg = f"body is a JSON {type(wire).__name__}, not an object"
         raise DecodeError(msg)
@@ -405,14 +308,6 @@ def decode_page(wire: object, *, meta: ResponseMeta) -> SearchPage:
 
 
 def decode_field_errors(wire: object) -> tuple[FieldError, ...]:
-    """Decode the server's validation ``errors`` array.
-
-    Args:
-        wire: The decoded JSON object, as the API sent it.
-
-    Returns:
-        The field errors, empty when the body lists none.
-    """
     out: list[FieldError] = []
     for item in _list(wire):
         data = _object(item)
@@ -466,19 +361,6 @@ def _with_positions(results: list[JsonObject], parent: list[int]) -> list[JsonOb
 
 
 def _v1_roots(results: list[JsonObject]) -> list[JsonObject]:
-    """Return a v1 query's root results with positions, its top-level copies removed.
-
-    Removal is a multiset subtraction. The top-level results are taken from the largest subtree
-    down, and among equal sizes from the last listed back. One whose subtree a kept root still
-    owes is a copy: it is removed and pays that debt once. Any other is a root: it is kept and
-    owes each of its strict descendants once. The kept roots stay in v1's order.
-
-    Args:
-        results: The query's top-level results, as v1 sent them.
-
-    Returns:
-        The root results, with v1.1 positions.
-    """
     canonical = [_canonical(result) for result in results]
     descendants = [_descendants(result) for result in results]
     owed: Counter[str] = Counter()
@@ -512,17 +394,6 @@ def _checked_results(value: object, where: str) -> list[JsonObject]:
 
 
 def normalise_v1(body: JsonObject) -> JsonObject:
-    """Normalise an API v1 body to the v1.1 shape before decoding.
-
-    Args:
-        body: The response body.
-
-    Returns:
-        The body in the v1.1 shape.
-
-    Raises:
-        DecodeError: If the body isn't an object.
-    """
     queries = body.get("queries")
     if queries is not None and not isinstance(queries, list):
         msg = f"queries is {type(queries).__name__}, not a list"
@@ -584,18 +455,6 @@ def _parse_json(text: str) -> object:
 
 
 def decode_webhook(raw: bytes) -> WebhookEvent:
-    """Decode an authentic webhook body into its event envelope.
-
-    Raises:
-        DecodeError: when the body isn't a JSON object, lacks the search id, or a v1 body can't be
-            normalised.
-
-    Args:
-        raw: The raw webhook request body.
-
-    Returns:
-        The webhook event.
-    """
     try:
         body = _parse_json(raw.decode("utf-8"))
     except (ValueError, RecursionError) as exc:
@@ -629,19 +488,6 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
 
 
 def decode_response_json(body: bytes, unsupported_encoding: str | None = None) -> object:
-    """Decode one response body's JSON, or raise ``DecodeError``.
-
-    Args:
-        body: The raw body.
-        unsupported_encoding: The Content-Encoding no decoder handled, when the body is undecoded.
-
-    Returns:
-        The decoded JSON value.
-
-    Raises:
-        DecodeError: If no decoder handled the body's encoding (even when the raw bytes happen to
-            be JSON), or the body is empty or is not valid JSON.
-    """
     if unsupported_encoding is not None:
         msg = f"no decoder handles Content-Encoding {unsupported_encoding!r}"
         raise DecodeError(msg)

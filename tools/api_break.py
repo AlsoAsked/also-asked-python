@@ -1,9 +1,8 @@
 # ruff: noqa: S603, S607
 """Report public API changes against the previous tag with griffe.
 
-Report-only before 1.0.0: the script prints the report and exits 0. From 1.0.0 it exits 1 on a
-breaking change. The baseline is the latest v* tag before the checked commit, so a release tag is
-never compared with itself.
+The script prints the report and exits 1 on a breaking change from 1.0.0 onwards. The baseline is
+the latest v* tag before the checked commit, so a release tag is never compared with itself.
 
 Usage:
     uv run --locked python tools/api_break.py [--wheel dist/alsoasked-X-py3-none-any.whl]

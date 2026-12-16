@@ -39,40 +39,17 @@ from alsoasked._policy import (
 
 @dataclass(frozen=True, slots=True)
 class Send:
-    """Send one attempt.
-
-    Attributes:
-        body: The JSON body to send.
-        timeout: The per-phase timeout in seconds.
-    """
-
     body: dict[str, object] | None
     timeout: float
 
 
 @dataclass(frozen=True, slots=True)
 class Sleep:
-    """Sleep before the next attempt.
-
-    Attributes:
-        seconds: The bounded sleep.
-    """
-
     seconds: float
 
 
 @dataclass(frozen=True, slots=True)
 class Sent:
-    """The result of one attempt.
-
-    Attributes:
-        response: The response, or ``None`` when no complete response arrived.
-        timed_out: Whether the attempt ended in a timeout.
-        error: The transport exception, if any.
-        sent_at: When the attempt was sent.
-        confirmed_deleted: Whether a DELETE's confirmation GET proved the delete.
-    """
-
     response: ResponseLike | None
     timed_out: bool
     error: BaseException | None
@@ -82,7 +59,7 @@ class Sent:
 
 @dataclass(frozen=True, slots=True)
 class Slept:
-    """The result of a sleep effect."""
+    pass
 
 
 Effect = Send | Sleep
@@ -96,8 +73,6 @@ def _no_draw() -> float:
 
 @final
 class Engine:
-    """Run one logical request through the retry policy."""
-
     def __init__(
         self,
         call: Call,
@@ -110,18 +85,6 @@ class Engine:
         raise_response_error: Callable[[ResponseLike], NoReturn],
         api_key: str = "",
     ) -> None:
-        """Create an engine.
-
-        Args:
-            call: The call state.
-            now: The wall clock.
-            draw: A random value in [0, 1).
-            typed_status: Reads the body's ``status`` field.
-            retry_after: Parses the response's Retry-After.
-            meta: Builds response metadata.
-            raise_response_error: Raises the contract's error for a response.
-            api_key: The client's API key, scrubbed from error text.
-        """
         self.call: Call = call
         self.now: Callable[[], float] = now
         self.draw: Callable[[], float] = draw
@@ -133,17 +96,6 @@ class Engine:
         self._last_sent: Sent | None = None
 
     def run(self) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta]]:
-        """Drive the request to a result or raise the contract's error.
-
-        Yields:
-            Effect: ``Send`` and ``Sleep`` effects.
-
-        Returns:
-            The successful response and its metadata.
-
-        Raises:
-            TypeError: If a driver returns anything other than ``Sent``.
-        """
         call = self.call
         last: ResponseLike | None = None
         while True:
@@ -187,20 +139,6 @@ class Engine:
     def _handle_response(
         self, sent: Sent, response: ResponseLike, meta: ResponseMeta
     ) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta] | Literal[True] | None]:
-        """Handle a response that arrived, complete or with a broken body.
-
-        Args:
-            sent: The attempt result.
-            response: The response the server sent.
-            meta: The response's metadata.
-
-        Yields:
-            Effect: A ``Sleep`` effect before the next attempt.
-
-        Returns:
-            The successful result, ``True`` when the policy already retried, or ``None`` when the
-            attempt produced no complete response.
-        """
         if sent.error is None:
             if sent.confirmed_deleted:
                 self._finish(response)
@@ -224,15 +162,6 @@ class Engine:
     def _retry_connection(
         self, sent: Sent, response: ResponseLike | None
     ) -> Generator[Effect, Cause, None]:
-        """Handle an attempt that produced no complete response.
-
-        Args:
-            sent: The attempt result.
-            response: The partial response, if any.
-
-        Yields:
-            Effect: A ``Sleep`` effect before the next attempt.
-        """
         call = self.call
         call.mark_ambiguous()
         call.last_failure_retryable = True
@@ -341,7 +270,6 @@ class Engine:
         return any(bound is not None and bound.expired() for bound in bounds)
 
     def _spend_conflict(self) -> None:
-        """Count a conflict wait, and note when the conflict budget ran out."""
         call = self.call
         call.conflict_attempt += 1
         if (
@@ -352,7 +280,6 @@ class Engine:
             call.search_state.conflict_budget_exhausted = True
 
     def _remember_identity(self) -> None:
-        """Record which request the call's latest attempt belongs to, for later errors."""
         if self.call.search_state is not None:
             self.call.search_state.last_identity = self.call.identity()
 
@@ -366,18 +293,6 @@ class Engine:
     def _answer(
         self, response: ResponseLike | None, key: str | None
     ) -> tuple[ResponseMeta | None, float | None]:
-        """Return the metadata and Retry-After an error carries.
-
-        They are those of the response the error ended on, or for an error without one, those of
-        the request's last response.
-
-        Args:
-            response: The response the error ended on, or ``None`` when none arrived.
-            key: The idempotency key the request sent.
-
-        Returns:
-            The metadata, or ``None`` when no attempt got a response, and the Retry-After.
-        """
         if response is not None:
             return self._meta(response, key), self._retry_after(response)
         return self.call.last_response_meta, self.call.last_response_retry_after
@@ -434,15 +349,6 @@ class Engine:
         )
 
     def _last_attempt_cause(self, response: ResponseLike | None) -> BaseException | None:
-        """Return the error of the call's last attempt, to chain as a cause.
-
-        Args:
-            response: The response the error ends on, if any.
-
-        Returns:
-            The last response's own error, the connection error of an attempt that got none, or
-            ``None`` before any attempt.
-        """
         sent = self._last_sent
         if response is None and sent is not None:
             response = sent.response
@@ -459,14 +365,6 @@ class Engine:
             return error
 
     def _connection_error(self, sent: Sent) -> APIConnectionError | APITimeoutError:
-        """Return the error of an attempt that got no complete response.
-
-        Args:
-            sent: The attempt result.
-
-        Returns:
-            An ``APITimeoutError`` for a timeout, else an ``APIConnectionError``.
-        """
         call = self.call
         cls = APITimeoutError if sent.timed_out else APIConnectionError
         message = (

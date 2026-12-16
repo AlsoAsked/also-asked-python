@@ -25,15 +25,7 @@ from alsoasked._models import ResponseMeta, Search
 
 
 def forbid_resend(error: AlsoAskedError) -> None:
-    """Make an error of ``perform_search`` not retryable once its search exists.
-
-    Calling ``perform_search`` again makes a new key and so a second search; the way on is
-    ``wait_for_search``. The error keeps its class, type, status and other fields.
-
-    Args:
-        error: The error ``perform_search`` is about to raise from its wait.
-    """
-    error._retryable = False  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+    error._retryable = False  # noqa: SLF001
 
 
 def outcome_unknown_error(
@@ -45,22 +37,6 @@ def outcome_unknown_error(
     retry_after: float | None,
     cause: BaseException | None,
 ) -> SearchOutcomeUnknownError:
-    """Build the error for a POST whose outcome is unknown.
-
-    Args:
-        state: The search state.
-        attempts: The attempts sent.
-        identity: The request the error belongs to.
-        meta: The last response's metadata, if a response arrived.
-        retry_after: The last response's Retry-After, if any.
-        cause: The error that left the outcome unknown.
-
-    Returns:
-        The error.
-
-    Raises:
-        RuntimeError: If the state belongs to a wait on a known search, which has no POST.
-    """
     if state.idempotency_key is None or state.search_inputs is None:  # pragma: no cover
         msg = "an unknown outcome needs the POST's key and inputs"
         raise RuntimeError(msg)
@@ -98,19 +74,6 @@ def wait_timeout_error(
     meta: ResponseMeta | None,
     retry_after: float | None = None,
 ) -> SearchWaitTimeoutError:
-    """Build the error for a wait that outlived its bound.
-
-    Args:
-        search_id: The search that is still running.
-        key: The idempotency key of the call, if any.
-        last_search: The last search resource seen.
-        identity: The request the error belongs to, or ``None`` when no request was sent.
-        meta: The last response's metadata, if any.
-        retry_after: The last response's Retry-After, if any.
-
-    Returns:
-        The error.
-    """
     return SearchWaitTimeoutError(
         wait_timeout_message(search_id, identity),
         search_id=search_id,
@@ -135,19 +98,6 @@ def deleted_error(
     while_waiting: bool,
     retry_after: float | None = None,
 ) -> SearchDeletedError:
-    """Build the error for a search that is deleted.
-
-    Args:
-        search_id: The deleted search.
-        key: The idempotency key of the call, if any.
-        identity: The request the error belongs to.
-        meta: The response's metadata.
-        while_waiting: Whether the search was deleted during a wait, not replayed deleted.
-        retry_after: The response's ``Retry-After``, if any.
-
-    Returns:
-        The error.
-    """
     return SearchDeletedError(
         deleted_message(search_id, identity, while_waiting=while_waiting),
         search_id=search_id,
@@ -177,25 +127,6 @@ def unexpected_response_error(
     search_id: str | None = None,
     cause: BaseException | None = None,
 ) -> UnexpectedResponseError:
-    """Build the error for a response the SDK can't use.
-
-    Args:
-        message: The message, built with the request-ID sentence.
-        status: The HTTP status.
-        identity: The request the error belongs to.
-        meta: The response's metadata.
-        attempts: The attempts sent.
-        key: The idempotency key of the call, if any.
-        content_type: The response's Content-Type.
-        excerpt: The body excerpt.
-        location: The Location header of a redirect.
-        retry_after: The response's Retry-After, if any.
-        search_id: The search the call concerns, if known.
-        cause: The decoding error, if any.
-
-    Returns:
-        The error.
-    """
     return UnexpectedResponseError(
         message,
         status_code=status,

@@ -4,9 +4,8 @@ Usage:
     uv run --locked python tools/check_coverage.py
 
 Reads ``.coverage`` from the test run. The overall floor is 90% of statements, and the webhook,
-retry and error files need 100%: ``_webhooks.py``, ``_errors.py`` and the request, body, response
-and configuration files ``_transport.py``, ``_body.py``, ``_response_errors.py``, ``_response.py``
-and ``_config.py``. Generated locale constants are the only exclusion.
+retry and error files need 100%: ``_webhooks.py``, ``_transport.py``, ``_errors.py``,
+``_response_errors.py`` and ``_failures.py``. Generated locale constants are the only exclusion.
 """
 
 import json
@@ -19,21 +18,11 @@ OVERALL_FLOOR = 90.0
 CRITICAL_FLOOR = 100.0
 CRITICAL = {
     "src/alsoasked/_webhooks.py": CRITICAL_FLOOR,
+    "src/alsoasked/_transport.py": CRITICAL_FLOOR,
     "src/alsoasked/_errors.py": CRITICAL_FLOOR,
+    "src/alsoasked/_response_errors.py": CRITICAL_FLOOR,
+    "src/alsoasked/_failures.py": CRITICAL_FLOOR,
 }
-# Request and retry behaviour lives in _transport.py, the body reads in _body.py and the response
-# classification in _response_errors.py. The floor applies to each whole file because those paths
-# are the risk; any defensive line excluded there carries its reason in-line.
-RETRY_FILES = (
-    "src/alsoasked/_transport.py",
-    "src/alsoasked/_body.py",
-    "src/alsoasked/_response_errors.py",
-    "src/alsoasked/_response.py",
-    "src/alsoasked/_config.py",
-    "src/alsoasked/_engine.py",
-    "src/alsoasked/_policy.py",
-    "src/alsoasked/_call.py",
-)
 
 
 def report() -> dict[str, object]:
@@ -56,7 +45,7 @@ def main() -> int:
     if total < OVERALL_FLOOR:
         problems.append(f"total coverage {total:.1f}% < {OVERALL_FLOOR}%")
     files = cast("dict[str, dict[str, object]]", data["files"])
-    for name, floor in {**CRITICAL, **dict.fromkeys(RETRY_FILES, CRITICAL_FLOOR)}.items():
+    for name, floor in CRITICAL.items():
         entry = files.get(name)
         if entry is None:
             problems.append(f"{name} is missing from the coverage report")

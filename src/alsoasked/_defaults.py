@@ -32,17 +32,6 @@ def defaults_dump(
     max_retry_wait: float,
     body_inactivity_limit: float,
 ) -> dict[str, object]:
-    """Return a client's resolved options, which the conformance construction check compares.
-
-    Args:
-        request_timeout: The client's configured time-to-headers limit, if any.
-        max_retries: The client's retry budget.
-        max_retry_wait: The client's longest 429 sleep, in seconds.
-        body_inactivity_limit: The client's longest gap without body bytes, in seconds.
-
-    Returns:
-        The options and limits keyed by their contract names.
-    """
     return {
         "requestTimeout": {
             "synchronousPerformSearchPost": (

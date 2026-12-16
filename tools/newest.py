@@ -33,7 +33,6 @@ def main() -> int:
             "pytest==9.2.0",
             "anyio==4.16.0",
             "typing_extensions",
-            "griffe==2.4.1",
             "brotli==1.2.1",
             "backports-zstd==1.8.1; python_full_version < '3.14'",
         ],

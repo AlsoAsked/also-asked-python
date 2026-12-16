@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import httpx2
-from conformance_support.inprocess import VirtualClock
 
 import alsoasked
-from alsoasked._config import Clock
 
 KEY = "aa-sandbox-" + "0" * 32
 SEARCH_ID = "9J1VrsN0ku2E6xW8M5Xh3zylpfZgIcba"
@@ -34,18 +32,11 @@ def _client(replies: list[httpx2.Response]) -> alsoasked.AlsoAskedClient:
     def handler(_request: httpx2.Request) -> httpx2.Response:
         return next(pending)
 
-    client = alsoasked.AlsoAskedClient(
+    return alsoasked.AlsoAskedClient(
         KEY,
         base_url="http://127.0.0.1:9/v1.1",
         http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
     )
-    clock = VirtualClock(1_796_126_400.0)
-    seam = Clock()
-    seam.now, seam.monotonic, seam.sleep = clock.now, clock.monotonic, clock.sleep
-    transport = client._transport  # pyright: ignore[reportPrivateUsage]
-    transport.clock = seam
-    transport.random = lambda: 0.0
-    return client
 
 
 def test_replayed_is_only_carried_from_the_posts_search_response() -> None:

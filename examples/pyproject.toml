@@ -18,21 +18,10 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "basedpyright==1.40.2",
   "django-stubs==6.1.2",
   "mypy==2.4.1",
   "pytest==9.2.0",
   "ruff==0.17.6",
-]
-
-[tool.basedpyright]
-pythonVersion = "3.12"
-typeCheckingMode = "strict"
-include = ["core", "webhooks", "jobs", "serverless", "testing_example.py", "run_example.py"]
-extraPaths = ["."]
-executionEnvironments = [
-  { root = "webhooks/django", extraPaths = [".", "webhooks/django"] },
-  { root = "jobs", reportMissingTypeStubs = "none", reportUnknownMemberType = "none", reportUnknownVariableType = "none", reportUnknownArgumentType = "none", reportUntypedFunctionDecorator = "none", reportCallIssue = "none" },
 ]
 
 [tool.mypy]

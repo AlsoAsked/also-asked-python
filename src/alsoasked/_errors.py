@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Required, TypedDict, Unpack, cast
 
 if sys.version_info >= (3, 12):
-    from typing import override  # pyright: ignore[reportUnreachable]  # pragma: no cover - 3.11 floor
+    from typing import override  # pragma: no cover - 3.11 floor
 else:
     from typing_extensions import override
 
@@ -47,15 +47,6 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class _AttemptInfo:
-    """The per-call facts every response, connection and outcome-unknown error carries.
-
-    Attributes:
-        request_ids: Every request ID seen, in order.
-        ray_ids: Every Ray ID seen, in order.
-        attempts: The number of attempts sent.
-        idempotency_key: The idempotency key the call sent, or ``None``.
-    """
-
     request_ids: tuple[str, ...] = ()
     ray_ids: tuple[str, ...] = ()
     attempts: int = 0
@@ -424,29 +415,6 @@ class IdempotencyKeyMismatchError(APIError):
 
 
 class _APIErrorFields(TypedDict, total=False):
-    """The keyword fields ``APIError`` takes after its message.
-
-    Attributes:
-        status_code: The HTTP status code of the last response.
-        type: The error type from the body's ``status`` field.
-        request_ids: Every request ID seen, in order.
-        ray_ids: Every Ray ID seen, in order.
-        attempts: The number of attempts sent.
-        idempotency_key: The idempotency key the call sent.
-        content_type: The last response's ``Content-Type`` for an untyped body.
-        body_excerpt: A text excerpt of an untyped body.
-        retryable: Whether sending this exact call again is safe.
-        retry_after: The last response's ``Retry-After`` in seconds.
-        request_id: The last ``X-Request-Id`` seen.
-        ray_id: The last Cloudflare Ray ID seen.
-        credits: The account's credits from the last response's header.
-        rate_limit: The rate limit from the last response's headers.
-        search_id: The search ID when the call was waiting on a known search.
-        cause: The stack's exception, attached only as ``__cause__``.
-        allow: The ``Allow`` header for a 405.
-        field_errors: The rejected fields for a validation error.
-    """
-
     status_code: Required[int]
     type: str | None
     request_ids: tuple[str, ...]
@@ -492,11 +460,6 @@ class RateLimitError(APIError):
         self._page: int | None = page
 
     def _set_resume_page(self, page: int) -> None:
-        """Record the page to resume ``iterate_searches`` from.
-
-        Args:
-            page: The page that was rate limited.
-        """
         self._page = page
 
     @property
@@ -988,15 +951,6 @@ class WebhookBodyTooLargeError(AlsoAskedError):
 
 
 def _rebuild_error(cls: type[AlsoAskedError], message: str) -> AlsoAskedError:
-    """Create an error of ``cls`` for ``__reduce__`` without calling its constructor.
-
-    Args:
-        cls: The error class to create.
-        message: The message the error carries.
-
-    Returns:
-        The error instance, with ``__setstate__`` to follow.
-    """
     obj = cls.__new__(cls)
     Exception.__init__(obj, message)
     return obj

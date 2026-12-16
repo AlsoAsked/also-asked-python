@@ -24,14 +24,6 @@ SIGNATURE_PATTERN: Final = re.compile(r"^[0-9a-fA-F]{96}$")
 
 
 def _normalise_headers(headers: Mapping[object, object]) -> dict[str, object]:
-    """Decode byte header names and values into text for ``_header``.
-
-    Args:
-        headers: The request headers, as a framework or test provides them.
-
-    Returns:
-        Header names as text, values unchanged.
-    """
     normalised: dict[str, object] = {}
     for key, value in headers.items():
         name = key.decode("latin-1") if isinstance(key, bytes) else key
@@ -45,14 +37,6 @@ def _first_element(text: str) -> str:
 
 
 def _header_text(value: object) -> str | None:
-    """Return a header's first value, trimmed; one that is empty after trimming is missing.
-
-    Args:
-        value: The header's value: text, bytes, or a list of either.
-
-    Returns:
-        The first value, or ``None`` when there is none or it is empty.
-    """
     raw = value
     if not isinstance(raw, bytes | str):
         if not isinstance(raw, Sequence):
@@ -74,14 +58,6 @@ def _header(headers: Mapping[str, object], name: str) -> str | None:
 
 
 def _is_printable_ascii(character: str) -> bool:
-    """Return whether a character is printable ASCII other than the space.
-
-    Args:
-        character: One character.
-
-    Returns:
-        True for ``!`` to ``~``.
-    """
     return "!" <= character <= "~"
 
 
@@ -145,12 +121,12 @@ def verify_webhook(
             or the timestamp is outside the tolerance.
     """  # noqa: DOC503 - the signing-key check is in a helper
     _verify_signing_key(signing_key)
-    if not isinstance(raw_body, bytes):  # pyright: ignore[reportUnnecessaryIsInstance]
+    if not isinstance(raw_body, bytes):
         msg = (  # type: ignore[unreachable]
             "raw_body must be bytes: pass the raw request body, not a parsed object (Django: "
             "request.body; Flask: request.get_data(); Starlette and FastAPI: await request.body())."
         )
-        raise TypeError(msg)  # pyright: ignore[reportUnreachable]
+        raise TypeError(msg)
     normalised = _normalise_headers(cast("Mapping[object, object]", headers))
     timestamp = _header(normalised, "X-AlsoAsked-Timestamp")
     signature = _header(normalised, "X-AlsoAsked-Signature")

@@ -22,19 +22,12 @@ BYTE_BITS: Final[int] = 8
 
 @final
 class BodyDecodeError(Exception):
-    """A body is corrupt, or its compressed stream ended before its end-of-stream marker."""
+    pass
 
 
 @final
 class UnsupportedEncodingError(Exception):
-    """A response uses a content encoding this runtime can't decode."""
-
     def __init__(self, encoding: str) -> None:
-        """Name the encoding.
-
-        Args:
-            encoding: The content-coding name from the response.
-        """
         super().__init__(encoding)
         self.encoding: str = encoding
         self.body: bytes = b""
@@ -67,8 +60,6 @@ class _Identity:
 
 @final
 class _Gzip:
-    """Gzip, with any number of concatenated members."""
-
     def __init__(self) -> None:
         self._decompressor: _Inflater | None = None
         self._pending: bytes = b""
@@ -110,8 +101,6 @@ class _Gzip:
 
 @final
 class _Deflate:
-    """Deflate in its zlib wrapper, or raw when the body has no zlib header."""
-
     def __init__(self) -> None:
         self._decompressor: _Inflater | None = None
         self._head: bytes = b""
@@ -167,14 +156,7 @@ class _BrotliModule(Protocol):
 
 @final
 class _Brotli:
-    """Brotli through ``brotli`` or ``brotlicffi``, which both say whether the stream finished."""
-
     def __init__(self, module: _BrotliModule) -> None:
-        """Wrap a decompressor.
-
-        Args:
-            module: The ``brotli`` or ``brotlicffi`` module.
-        """
         self._decompressor: _BrotliDecompressor = module.Decompressor()
         self._error: type[Exception] = module.error
         self._fed: bool = False
@@ -230,15 +212,7 @@ class _ZstandardModule(Protocol):
 
 @final
 class _Zstd:
-    """Zstandard through ``compression.zstd`` (Python 3.14+) or the ``zstandard`` package."""
-
     def __init__(self, decompressor: _ZstdDecompressor, error: type[Exception]) -> None:
-        """Wrap a decompressor.
-
-        Args:
-            decompressor: The streaming decompressor.
-            error: The library's error type.
-        """
         self._decompressor: _ZstdDecompressor = decompressor
         self._error: type[Exception] = error
         self._fed: bool = False
@@ -307,36 +281,16 @@ def _stage(name: str) -> _Stage:
 
 @final
 class BodyDecoder:
-    """Decode a body chunk by chunk through its Content-Encoding stack."""
-
     def __init__(self, content_encoding: str | None) -> None:
-        """Build the decoders for a Content-Encoding header.
-
-        Args:
-            content_encoding: The header value, a comma-separated list in the order applied.
-        """
         names = [item.strip().lower() for item in (content_encoding or "").split(",")]
         self._stages: list[_Stage] = [_stage(name) for name in reversed(names) if name]
 
     def feed(self, chunk: bytes) -> bytes:
-        """Decode one chunk of the raw body.
-
-        Args:
-            chunk: Bytes as they came off the connection.
-
-        Returns:
-            The decoded bytes available so far.
-        """
         for stage in self._stages:
             chunk = stage.feed(chunk)
         return chunk
 
     def finish(self) -> bytes:
-        """End the body and prove every stream finished.
-
-        Returns:
-            Any decoded bytes still held back.
-        """
         carry = b""
         for stage in self._stages:
             carry = (stage.feed(carry) if carry else b"") + stage.finish()

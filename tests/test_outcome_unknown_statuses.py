@@ -7,10 +7,8 @@ from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
-from conformance_support.inprocess import VirtualClock
 
 import alsoasked
-from alsoasked._config import Clock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,7 +25,6 @@ def _typed(status: int, body_type: str) -> httpx2.Response:
 def _client(reply: httpx2.Response) -> alsoasked.AlsoAskedClient:
     """Return a client whose first attempt is reset and whose second gets the reply."""
     attempts: list[httpx2.Request] = []
-    clock = VirtualClock(1_796_126_400.0)
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         attempts.append(request)
@@ -35,18 +32,12 @@ def _client(reply: httpx2.Response) -> alsoasked.AlsoAskedClient:
             raise httpx2.ReadError("reset", request=request)
         return reply
 
-    client = alsoasked.AlsoAskedClient(
+    return alsoasked.AlsoAskedClient(
         KEY,
         base_url="http://127.0.0.1:9/v1.1",
         max_retries=1,
         http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
     )
-    transport = client._transport  # pyright: ignore[reportPrivateUsage]
-    seam = Clock()
-    seam.now, seam.monotonic, seam.sleep = clock.now, clock.monotonic, clock.sleep
-    transport.clock = seam
-    transport.random = lambda: 0.0
-    return client
 
 
 def _start(client: alsoasked.AlsoAskedClient) -> object:

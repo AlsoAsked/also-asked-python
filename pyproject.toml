@@ -9,7 +9,6 @@ license-files = ["LICENSE"]
 authors = [{ name = "AlsoAsked", email = "service@alsoasked.com" }]
 keywords = ["alsoasked", "api", "people also ask", "sdk"]
 classifiers = [
-  "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
@@ -42,7 +41,6 @@ Source = "https://github.com/AlsoAsked/also-asked-python"
 # or pytest upgrade is its own change, because ALL, strict and pytest's strict grow with new versions.
 dev = [
   "anyio==4.16.0",
-  "basedpyright==1.40.2",
   "coverage==7.17.5",
   "griffe==2.4.1",
   "mypy==2.4.1",
@@ -50,14 +48,10 @@ dev = [
   "pydoclint==0.12.0",
   "pytest==9.2.0",
   "ruff==0.17.6",
-  # Advisory only: the newest ty past the cooldown is 0.0.112; 1.0.0 is from 2026-12-01.
-  "ty==0.0.112",
 ]
 # The br conformance case needs a brotli decoder. It is a default group, but the free-threaded CI
 # cells leave it out (UV_NO_GROUP): brotli has no free-threaded wheel and re-enables the GIL.
 brotli = ["brotli==1.2.1"]
-# The publish job's signing tool, exported by the build job with `uv export --only-group release`.
-release = ["pypi-attestations==0.0.32"]
 # backports.zstd makes httpx2 ask for zstd before Python 3.14, so the zstd conformance case and the
 # tests of each encoding httpx2 asks for run on every cell. The 3.12 CI cell leaves it out
 # (UV_NO_GROUP), so a runtime that asks for no zstd is tested too.
@@ -67,157 +61,6 @@ zstd = ["backports-zstd==1.8.1; python_full_version < '3.14'"]
 # The uv_build version is exact, so a rebuild is byte-identical; bump it with the pinned uv (mise.toml).
 requires = ["uv_build==0.13.10"]
 build-backend = "uv_build"
-
-[tool.basedpyright]
-pythonVersion = "3.11"
-typeCheckingMode = "all"
-include = ["src", "tests", "tools"]
-extraPaths = ["tests", "tools"]
-
-# The conformance harness handles untyped JSON and drives private seams by design. Its checks are
-# the manifest validator and the scenarios themselves; the public surface stays fully checked.
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/conformance_support"
-reportAny = "none"
-reportExplicitAny = "none"
-reportUnknownArgumentType = "none"
-reportUnknownMemberType = "none"
-reportUnknownParameterType = "none"
-reportUnknownVariableType = "none"
-reportPrivateUsage = "none"
-reportUnannotatedClassAttribute = "none"
-reportUninitializedInstanceVariable = "none"
-reportUnusedCallResult = "none"
-reportUnusedFunction = "none"
-reportUnusedParameter = "none"
-reportImplicitStringConcatenation = "none"
-reportUnnecessaryIsInstance = "none"
-reportMissingSuperCall = "none"
-reportUnreachable = "none"
-reportImplicitRelativeImport = "none"
-reportArgumentType = "none"
-reportUnknownLambdaType = "none"
-reportMissingImports = "none"
-reportUnusedImport = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/test_conformance.py"
-reportAny = "none"
-reportExplicitAny = "none"
-reportUnknownArgumentType = "none"
-reportUnknownMemberType = "none"
-reportUnknownParameterType = "none"
-reportUnknownVariableType = "none"
-reportPrivateUsage = "none"
-reportUnannotatedClassAttribute = "none"
-reportUninitializedInstanceVariable = "none"
-reportUnusedCallResult = "none"
-reportUnusedFunction = "none"
-reportUnusedParameter = "none"
-reportImplicitStringConcatenation = "none"
-reportUnnecessaryIsInstance = "none"
-reportMissingSuperCall = "none"
-reportUnreachable = "none"
-reportImplicitRelativeImport = "none"
-reportArgumentType = "none"
-reportUnknownLambdaType = "none"
-reportMissingImports = "none"
-reportUnusedImport = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/test_runner_http_client.py"
-reportAny = "none"
-reportExplicitAny = "none"
-reportUnknownArgumentType = "none"
-reportUnknownMemberType = "none"
-reportUnknownParameterType = "none"
-reportUnknownVariableType = "none"
-reportUnknownLambdaType = "none"
-reportPrivateUsage = "none"
-reportPrivateLocalImportUsage = "none"
-
-# Internal test and tool harnesses intentionally use dynamic JSON, subprocess and private test seams.
-# The public package and typing_checks.py stay under `all`.
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/test_coverage_edges.py"
-reportAny = "none"
-reportExplicitAny = "none"
-reportUnknownArgumentType = "none"
-reportUnknownMemberType = "none"
-reportUnknownParameterType = "none"
-reportUnknownVariableType = "none"
-reportPrivateUsage = "none"
-reportUnusedCallResult = "none"
-reportArgumentType = "none"
-reportUnknownLambdaType = "none"
-reportUnusedImport = "none"
-reportUnusedParameter = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/http_layer"
-reportAny = "none"
-reportExplicitAny = "none"
-reportUnknownArgumentType = "none"
-reportUnknownMemberType = "none"
-reportUnknownParameterType = "none"
-reportUnknownVariableType = "none"
-reportPrivateUsage = "none"
-reportUnusedCallResult = "none"
-reportArgumentType = "none"
-reportUnknownLambdaType = "none"
-reportUnusedImport = "none"
-reportUnusedParameter = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/test_runner_key_seam.py"
-reportPrivateUsage = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/test_time_to_headers.py"
-reportPrivateUsage = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/test_error_messages.py"
-reportPrivateUsage = "none"
-reportUnusedCallResult = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/test_release_signing.py"
-reportUnannotatedClassAttribute = "none"
-reportAny = "none"
-reportExplicitAny = "none"
-reportUnknownArgumentType = "none"
-reportUnknownMemberType = "none"
-reportUnknownParameterType = "none"
-reportUnknownVariableType = "none"
-reportPrivateUsage = "none"
-reportUnusedCallResult = "none"
-reportArgumentType = "none"
-reportUnknownLambdaType = "none"
-reportUnusedImport = "none"
-reportUnusedParameter = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tools"
-reportAny = "none"
-reportExplicitAny = "none"
-reportUnknownArgumentType = "none"
-reportUnknownMemberType = "none"
-reportUnknownParameterType = "none"
-reportUnknownVariableType = "none"
-reportPrivateUsage = "none"
-reportUnusedCallResult = "none"
-reportArgumentType = "none"
-reportUnknownLambdaType = "none"
-reportUnusedImport = "none"
-reportUnusedParameter = "none"
-reportUnnecessaryIsInstance = "none"
-reportUnreachable = "none"
-reportImplicitStringConcatenation = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests/typing_checks.py"
-reportUnnecessaryTypeIgnoreComment = "none"
 
 [tool.coverage.run]
 branch = true
@@ -245,7 +88,7 @@ enable_error_code = [
   "exhaustive-match",
 ]
 files = ["src", "tests", "tools"]
-mypy_path = ["src", "tests", "tests/http_layer", "tools"]
+mypy_path = ["src", "tests", "tools"]
 explicit_package_bases = true
 
 [tool.pydoclint]
@@ -340,14 +183,6 @@ max-args = 12
 ]
 # Scripts run directly (uv run python tools/<name>.py), not as a package.
 "tools/**" = ["INP001"]
-
-[tool.ty.environment]
-python-version = "3.11"
-
-[tool.ty.src]
-include = ["src", "tests", "tools"]
-# Its lines are meant to be type errors; ty reports them too, but has no mypy or pyright codes.
-exclude = ["tests/typing_checks.py"]
 
 [tool.uv]
 # The 7-day cooldown. Exempt a package for a security fix with

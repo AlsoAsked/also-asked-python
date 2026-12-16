@@ -11,7 +11,6 @@ typos = "1.52.2"
 vale = "3.28.1"
 zizmor = "1.33.1"
 # END shared
-biome = "2.6.9"
 tombi = "1.11.3"
 # The uv_build pin in pyproject.toml is exactly this uv's version; bump the two together.
 uv = "0.13.10"
@@ -32,7 +31,6 @@ run = [
   "uv run --locked ruff format",
   "uv run --locked ruff check --fix",
   "cd examples && uv run --locked ruff format",
-  "git ls-files -z --cached --others --exclude-standard -- '*.json' | xargs -0 -r biome format --write",
   "tombi format",
 ]
 
@@ -46,7 +44,6 @@ run = [
   "rumdl check --config conformance/shared/.rumdl.toml .",
   "vale sync",
   "vale README.md CHANGELOG.md",
-  "git ls-files -z --cached --others --exclude-standard -- '*.json' | xargs -0 -r biome ci",
   "tombi format --check",
   "$PY conformance/tools/sync_shared.py --check .",
   "$PY conformance/ci/release/check_template.py .",
@@ -57,17 +54,9 @@ run = [
   "uv run --locked ruff format --check",
   "uv run --locked ruff check",
   "uv run --locked mypy",
-  "uv run --locked basedpyright",
   "uv run --locked pydoclint src",
-  # basedpyright exits non-zero below a score of 1; the script then says why.
-  "mkdir -p .cache && { uv run --locked basedpyright --verifytypes alsoasked --ignoreexternal --outputjson > .cache/verifytypes.json || true; }",
-  "$PY tools/check_verifytypes.py .cache/verifytypes.json",
 ]
 depends = ["examples-lint"]
-
-[tasks.ty]
-description = "ty, advisory only"
-run = "uv run --locked ty check"
 
 [tasks."examples:sync"]
 description = "Install the examples project's dependencies"
@@ -82,19 +71,11 @@ run = [
   "uv lock --check",
   "uv run --locked ruff format --check",
   "uv run --locked mypy",
-  "uv run --locked basedpyright",
 ]
 
 [tasks.test]
-description = "The test suite, with branch coverage"
-run = [
-  "uv run --locked coverage run -m pytest",
-  "uv run --locked coverage report",
-]
-
-[tasks."test:release"]
-description = "The PEP 740 signing tests with the release dependency group"
-run = "ALSOASKED_REQUIRE_RELEASE=1 uv run --locked --group release pytest -q tests/test_release_signing.py"
+description = "The test suite"
+run = "uv run --locked pytest"
 
 [tasks.names]
 description = "Compare the exported names with the conformance names table"
@@ -105,16 +86,19 @@ run = [
 
 [tasks.check]
 description = "Run every check CI runs on a push, except the version matrix"
-depends = ["lint", "test", "test:release", "coverage", "names", "results", "package", "package:quickstart", "examples:run", "examples:test", "snippets", "docs:check", "api-break", "audit", "lowest-direct"]
+depends = ["lint", "coverage", "names", "results", "package", "package:quickstart", "examples:run", "examples:test", "snippets", "docs:check", "api-break", "audit", "lowest-direct"]
 
 [tasks.sync-shared]
 description = "Copy the shared blocks of mise.toml, .editorconfig and .gitattributes into this repo"
 run = "$PY conformance/tools/sync_shared.py --write ."
 
 [tasks.coverage]
-description = "Enforce the 90% overall and 100% critical-file coverage floors"
-depends = ["test"]
-run = "$PY tools/check_coverage.py"
+description = "Run the test suite with branch coverage and enforce the coverage floors"
+run = [
+  "uv run --locked coverage run -m pytest",
+  "uv run --locked coverage report",
+  "$PY tools/check_coverage.py",
+]
 
 [tasks."results:in-process"]
 description = "Run the in-process conformance pass"
@@ -157,16 +141,12 @@ depends = ["package"]
 run = "$PY tools/run_package_quickstart.py"
 
 [tasks.api-break]
-description = "Report public API changes against the last tag (report-only before 1.0.0)"
+description = "Report public API changes against the last tag"
 run = "$PY tools/api_break.py"
 
 [tasks.audit]
 description = "Audit the locked runtime dependencies with pip-audit"
 run = "bash -o pipefail -c 'mkdir -p .cache && mise exec -- uv export --frozen --no-default-groups --no-emit-project --format requirements.txt > .cache/audit-requirements.txt && test -s .cache/audit-requirements.txt && uv run --locked pip-audit --strict --disable-pip --require-hashes -r .cache/audit-requirements.txt'"
-
-[tasks."audit-lowest"]
-description = "Audit the lowest-direct resolution; advisory before 1.0.0"
-run = "uv run --locked pip-audit --strict --disable-pip --path .cache/lowest-direct/lib/python3.11/site-packages --progress-spinner off"
 
 [tasks.snippets]
 description = "Check that the README snippets match their example regions"

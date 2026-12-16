@@ -270,5 +270,5 @@ def build_client(
     keys = scenario.get("keys")
     client._transport.key_factory = KeySeam(keys)
     if "bodyInactivityLimit" in seam:
-        client._transport.body_inactivity_limit = duration_seconds(seam["bodyInactivityLimit"])
+        client._transport.set_body_inactivity_limit(duration_seconds(seam["bodyInactivityLimit"]))
     return client, transport if isinstance(transport, InProcessTransport) else None

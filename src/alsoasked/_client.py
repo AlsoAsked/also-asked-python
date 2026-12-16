@@ -208,15 +208,9 @@ class AlsoAskedClient:
 
     @property
     def _base_url(self) -> str:
-        """The resolved base URL, for the conformance construction dump."""
         return self._config.base_url
 
-    def _defaults(self) -> dict[str, object]:  # pyright: ignore[reportUnusedFunction]
-        """Return the defaults dump for the conformance construction check.
-
-        Returns:
-            The defaults keyed by their contract names.
-        """
+    def _defaults(self) -> dict[str, object]:
         return self._transport.defaults_dump()
 
     def close(self) -> None:
@@ -409,7 +403,7 @@ class AlsoAskedClient:
                 result = self.list_searches(page=current, count=count, deadline=deadline)
             except RateLimitError as error:
                 if error.page is None:
-                    error._set_resume_page(current)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+                    error._set_resume_page(current)  # noqa: SLF001
                 raise
             for item in result.results:
                 if item.id not in seen:
@@ -774,7 +768,7 @@ class AlsoAskedClient:
                 gap = POLL_GAPS[poll_index] if poll_index < len(POLL_GAPS) else POLL_INTERVAL
                 poll_index += 1
             sleep = bounded_sleep(gap, deadline, wait_deadline)
-            self._transport._sleep(  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+            self._transport._sleep(  # noqa: SLF001
                 sleep
             )
             configured = self._config.request_timeout

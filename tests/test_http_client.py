@@ -48,16 +48,11 @@ def test_http_client_takes_the_httpx2_client(
     assert hints["http_client"] == expected | None
 
 
-def _is_closed(http: httpx2.Client | httpx2.AsyncClient) -> bool:
-    return http.is_closed
-
-
-def test_the_sync_client_is_a_context_manager_that_closes_what_it_created() -> None:
+def test_the_sync_client_is_a_context_manager_that_closes_itself() -> None:
     with AlsoAskedClient(KEY) as client:
         assert client.environment is Environment.SANDBOX
-        owned = client._http  # pyright: ignore[reportPrivateUsage]
-        assert not _is_closed(owned)
-    assert _is_closed(owned)
+    with pytest.raises(ConfigurationError, match="closed"):
+        _ = client.get_account()
 
 
 def test_a_context_manager_leaves_an_injected_client_open() -> None:
@@ -73,9 +68,9 @@ async def test_the_async_client_is_a_context_manager_and_from_env_needs_a_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async with AsyncAlsoAskedClient(KEY) as client:
-        owned = client._http  # pyright: ignore[reportPrivateUsage]
-        assert not _is_closed(owned)
-    assert _is_closed(owned)
+        pass
+    with pytest.raises(ConfigurationError, match="closed"):
+        _ = await client.get_account()
     monkeypatch.delenv("ALSOASKED_API_KEY", raising=False)
     with pytest.raises(ConfigurationError):
         _ = AsyncAlsoAskedClient.from_env()

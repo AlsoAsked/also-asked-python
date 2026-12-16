@@ -8,6 +8,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Changed
 
+- The package metadata no longer marks the release as beta.
 - An error from `perform_search` after the search was created is no longer retryable. Its message says to call
   `wait_for_search` instead, so you don't pay for a second search.
 - After `close()`, every call raises `ConfigurationError`. Calls already in progress finish first, and

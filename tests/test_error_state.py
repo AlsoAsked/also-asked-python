@@ -7,8 +7,7 @@ import pickle
 import pytest
 
 import alsoasked
-from alsoasked import _errors
-from alsoasked._models import FieldError, SearchInputs
+from alsoasked import FieldError, SearchInputs
 
 _SEARCH_INPUTS = SearchInputs(
     terms=("shoes",),
@@ -23,21 +22,19 @@ _NOW = dt.datetime(2026, 12, 7, tzinfo=dt.UTC)
 
 
 def _method_error() -> alsoasked.MethodNotAllowedError:
-    error = alsoasked.MethodNotAllowedError("m", status_code=405)
-    error._allow = "POST"  # pyright: ignore[reportPrivateUsage]
-    return error
+    return alsoasked.MethodNotAllowedError("m", status_code=405, allow="POST")
 
 
 def _validation_error() -> alsoasked.ValidationError:
-    error = alsoasked.ValidationError("m", status_code=422)
-    error._field_errors = (FieldError(field="terms", message="bad"),)  # pyright: ignore[reportPrivateUsage]
-    return error
+    return alsoasked.ValidationError(
+        "m",
+        status_code=422,
+        field_errors=(FieldError(field="terms", message="bad"),),
+    )
 
 
 def _rate_limit_error() -> alsoasked.RateLimitError:
-    error = alsoasked.RateLimitError("m", status_code=429)
-    error._set_resume_page(3)  # pyright: ignore[reportPrivateUsage]
-    return error
+    return alsoasked.RateLimitError("m", status_code=429, page=3)
 
 
 def _instances() -> list[alsoasked.AlsoAskedError]:
@@ -89,15 +86,15 @@ def _public_properties(error: alsoasked.AlsoAskedError) -> list[str]:
         "retry_after",
         "search_id",
     ]
-    if isinstance(error, (_errors.APIError, _errors.UnexpectedResponseError)):
+    if isinstance(error, (alsoasked.APIError, alsoasked.UnexpectedResponseError)):
         names += ["status_code", "request_ids", "ray_ids", "attempts", "idempotency_key"]
-    if isinstance(error, _errors.APIError):
+    if isinstance(error, alsoasked.APIError):
         names += ["type", "content_type", "body_excerpt"]
-    if isinstance(error, _errors.UnexpectedResponseError):
+    if isinstance(error, alsoasked.UnexpectedResponseError):
         names += ["content_type", "body_excerpt", "location"]
-    if isinstance(error, _errors.APIConnectionError):
+    if isinstance(error, alsoasked.APIConnectionError):
         names += ["request_ids", "ray_ids", "attempts", "idempotency_key"]
-    if isinstance(error, _errors.SearchOutcomeUnknownError):
+    if isinstance(error, alsoasked.SearchOutcomeUnknownError):
         names += [
             "search_inputs",
             "first_sent_at",
@@ -107,26 +104,26 @@ def _public_properties(error: alsoasked.AlsoAskedError) -> list[str]:
             "attempts",
             "idempotency_key",
         ]
-    if isinstance(error, _errors.SearchWaitTimeoutError):
+    if isinstance(error, alsoasked.SearchWaitTimeoutError):
         names += ["last_search", "idempotency_key"]
-    if isinstance(error, _errors.SearchDeletedError):
+    if isinstance(error, alsoasked.SearchDeletedError):
         names.append("idempotency_key")
-    if isinstance(error, _errors.WebhookVerificationError):
+    if isinstance(error, alsoasked.WebhookVerificationError):
         names.append("reason")
-    if isinstance(error, _errors.WebhookBodyTooLargeError):
+    if isinstance(error, alsoasked.WebhookBodyTooLargeError):
         names.append("max_body_bytes")
-    if isinstance(error, _errors.InvalidArgumentError):
+    if isinstance(error, alsoasked.InvalidArgumentError):
         names.append("argument")
-    if isinstance(error, _errors.MethodNotAllowedError):
+    if isinstance(error, alsoasked.MethodNotAllowedError):
         names.append("allow")
-    if isinstance(error, _errors.ValidationError):
+    if isinstance(error, alsoasked.ValidationError):
         names.append("field_errors")
-    if isinstance(error, _errors.RateLimitError):
+    if isinstance(error, alsoasked.RateLimitError):
         names.append("page")
     return names
 
 
-@pytest.mark.parametrize("error", _instances(), ids=lambda error: type(error).__name__)  # pyright: ignore[reportAny]
+@pytest.mark.parametrize("error", _instances(), ids=lambda error: type(error).__name__)
 def test_pickle_and_deepcopy_keep_every_field(error: alsoasked.AlsoAskedError) -> None:
     for clone in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):  # noqa: S301
         assert vars(clone) == vars(error)
@@ -134,3 +131,4 @@ def test_pickle_and_deepcopy_keep_every_field(error: alsoasked.AlsoAskedError) -
             assert getattr(clone, name) == getattr(error, name)
         assert clone.__cause__ is None
         assert repr(clone) == repr(error)
+    clone.__setstate__(None)

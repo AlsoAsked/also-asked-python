@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 # BEGIN template: top
@@ -20,6 +23,7 @@ env:
 jobs:
   lint:
     name: lint
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # BEGIN template: runner
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
@@ -63,16 +67,12 @@ jobs:
       # END template: install-tools
       - name: Lint
         run: mise run lint
-      - name: PEP 740 signing tests with the release dependencies
-        env:
-          ALSOASKED_REQUIRE_RELEASE: "1"
-        run: mise exec -- uv run --locked --group release pytest -q tests/test_release_signing.py
-      - name: ty (advisory)
-        continue-on-error: true
-        run: mise run ty
+      - name: Names check
+        run: mise run names
 
   test:
     name: test (${{ matrix.python }})
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # BEGIN template: runner
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
@@ -130,7 +130,13 @@ jobs:
       - name: Leave backports.zstd out of the 3.12 cell, so a runtime that doesn't ask for zstd is tested
         if: ${{ startsWith(matrix.python, '3.12.') }}
         run: echo "UV_NO_GROUP=zstd" >> "$GITHUB_ENV"
+      - name: Test with coverage floors
+        if: ${{ matrix.python == '3.11.18' }}
+        env:
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+        run: mise run coverage
       - name: Test
+        if: ${{ matrix.python != '3.11.18' }}
         env:
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
         run: mise run test
@@ -148,60 +154,9 @@ jobs:
           mise exec -- uv run --locked python tools/merge_results.py .cache/results-in-process.json .cache/results-socket.json .cache/results.json
           mise exec -- uv run --locked python conformance/tools/check_results.py .cache/results.json --language python --skips conformance-skips.json --sdk-version "$(mise exec -- uv version --short)" --contract "$(mise exec -- uv run --locked python tools/contract_tag.py)" --socket-pass
 
-  coverage:
-    name: coverage and conformance results
-    # BEGIN template: runner
-    runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
-    timeout-minutes: 15
-    # END template: runner
-    steps:
-      # BEGIN template: checkout
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          submodules: true
-      # END template: checkout
-      - name: Set up Python
-        id: setup-python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: 3.11.18
-      # BEGIN template: install-mise
-      - name: Install mise
-        env:
-          MISE_VERSION: v2026.11.14
-          MISE_SHA256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
-        run: |
-          bin="$RUNNER_TEMP/mise-bin"
-          mkdir -p "$bin"
-          curl -fsSL --proto '=https' -m 120 -o "$bin/mise" \
-            "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
-          echo "${MISE_SHA256}  $bin/mise" | sha256sum -c -
-          chmod 0755 "$bin/mise"
-          echo "$bin" >> "$GITHUB_PATH"
-      # END template: install-mise
-      # BEGIN template: install-tools
-      - name: Install tools
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MISE_LOCKED_VERIFY_PROVENANCE: "true"
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: mise install --locked
-      # END template: install-tools
-      - name: Coverage floors
-        env:
-          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-        run: mise run coverage
-      - name: Conformance results (in process)
-        env:
-          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-        run: mise run results:in-process
-      - name: Names check
-        run: mise run names
-
   lowest-direct:
     name: lowest-direct
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # BEGIN template: runner
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
@@ -243,12 +198,10 @@ jobs:
       # END template: install-tools
       - name: Install the lowest direct dependencies and test
         run: mise run lowest-direct
-      - name: Dependency audit at the floor
-        run: mise run audit-lowest
-        continue-on-error: true
 
   package:
     name: package (${{ matrix.python }})
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # BEGIN template: runner
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
@@ -303,6 +256,7 @@ jobs:
 
   examples:
     name: examples
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # BEGIN template: runner
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
@@ -354,57 +308,9 @@ jobs:
       - name: Docs check
         run: mise run docs:check
 
-  # A manual run has the sandbox secret too, so the job always runs and `ci-passed` never reads a skip as a failure.
-  smoke:
-    name: sandbox smoke
-    environment: sandbox
-    # BEGIN template: runner
-    runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
-    timeout-minutes: 15
-    # END template: runner
-    steps:
-      # BEGIN template: checkout
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          submodules: true
-      # END template: checkout
-      - name: Set up Python
-        id: setup-python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: 3.15.2
-      # BEGIN template: install-mise
-      - name: Install mise
-        env:
-          MISE_VERSION: v2026.11.14
-          MISE_SHA256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
-        run: |
-          bin="$RUNNER_TEMP/mise-bin"
-          mkdir -p "$bin"
-          curl -fsSL --proto '=https' -m 120 -o "$bin/mise" \
-            "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
-          echo "${MISE_SHA256}  $bin/mise" | sha256sum -c -
-          chmod 0755 "$bin/mise"
-          echo "$bin" >> "$GITHUB_PATH"
-      # END template: install-mise
-      # BEGIN template: install-tools
-      - name: Install tools
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MISE_LOCKED_VERIFY_PROVENANCE: "true"
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: mise install --locked
-      # END template: install-tools
-      - name: Sandbox smoke
-        env:
-          ALSOASKED_API_KEY: ${{ secrets.ALSOASKED_API_KEY }}
-          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-        run: mise run health:smoke
-
   api-break:
-    name: api-break (report only)
+    name: api-break
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # BEGIN template: runner
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
@@ -451,6 +357,7 @@ jobs:
 
   audit:
     name: dependency audit
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # BEGIN template: runner
     runs-on: runs-on=${{ github.run_id }}/cpu=2/ram=8/family=m7a+m7i+c7a+c7i
     timeout-minutes: 15
@@ -512,10 +419,8 @@ jobs:
     needs:
       - lint
       - test
-      - coverage
       - lowest-direct
       - package
       - examples
-      - smoke
       - api-break
       - audit

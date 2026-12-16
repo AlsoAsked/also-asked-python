@@ -12,15 +12,6 @@ REDACTED = "[redacted]"
 
 
 def redact_text(text: str, secret: str | None) -> str:
-    """Replace a secret in text that came from outside the SDK.
-
-    Args:
-        text: The text from the server, or a transport exception.
-        secret: The client's API key, or ``None``/empty for no redaction.
-
-    Returns:
-        The text with every occurrence of ``secret`` replaced by ``[redacted]``.
-    """
     if not secret:
         return text
     # Existing placeholders are left alone so applying redaction to text that already passed
@@ -31,15 +22,6 @@ def redact_text(text: str, secret: str | None) -> str:
 
 
 def redact_json(value: object, secret: str | None) -> object:
-    """Return a JSON value with every string redacted of the client's API key.
-
-    Args:
-        value: A decoded JSON value.
-        secret: The client's API key, or ``None``/empty for no redaction.
-
-    Returns:
-        The value with string contents redacted; keys and non-strings are unchanged.
-    """
     if not secret:
         return value
     if isinstance(value, str):
@@ -54,26 +36,10 @@ def redact_json(value: object, secret: str | None) -> object:
 
 
 def rfc3339(moment: dt.datetime) -> str:
-    """Format a UTC timestamp as RFC 3339.
-
-    Args:
-        moment: The time to format.
-
-    Returns:
-        The ``YYYY-MM-DDTHH:MM:SSZ`` text.
-    """
     return moment.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def call_perform_with_key(key: str) -> str:
-    """Return the safe-resend instruction for a search whose outcome is unknown.
-
-    Args:
-        key: The idempotency key to resend with.
-
-    Returns:
-        The instruction.
-    """
     return (
         f'perform_search(terms, idempotency_key="{key}") again within 24 hours of the first '
         "attempt, with the same terms in the same order and the same options."
@@ -81,15 +47,6 @@ def call_perform_with_key(key: str) -> str:
 
 
 def body_excerpt(body: bytes, secret: str | None = None) -> str:
-    """Return the UTF-8 replacement text of at most the excerpt limit, redacted of a secret.
-
-    Args:
-        body: The raw body.
-        secret: The client's API key to replace with ``[redacted]``, if any.
-
-    Returns:
-        The excerpt, redacted before truncating so no part of a repeated key remains.
-    """
     return redact_text(body.decode("utf-8", errors="replace"), secret)[:BODY_EXCERPT_LIMIT]
 
 
@@ -111,19 +68,6 @@ def request_suffix(
     last_response_at: float | None,
     last_attempt_at: float | None,
 ) -> str:
-    """Return the request-identifying sentence appended to an error message.
-
-    Args:
-        request_ids: Every request ID seen, in order.
-        ray_ids: Every Ray ID seen, in order.
-        method: The HTTP method.
-        path: The request path.
-        last_response_at: When the last response arrived, if any.
-        last_attempt_at: When the last attempt was sent, if no response arrived.
-
-    Returns:
-        The suffix, beginning with a space.
-    """
     if request_ids:
         return f" Request IDs: {', '.join(request_ids)}."
     if ray_ids:
@@ -136,20 +80,6 @@ def request_suffix(
 
 @dataclass(frozen=True, slots=True)
 class RequestIdentity:
-    """The request an error belongs to: the facts its request-ID sentence reports.
-
-    Attributes:
-        request_ids: Every request ID the request's attempts saw, in order.
-        ray_ids: Every Ray ID the request's attempts saw, in order.
-        method: The HTTP method.
-        path: The request path.
-        last_response_at: When the last response arrived, if any.
-        last_attempt_at: When the last attempt was sent, if any.
-        not_sent: Whether the call's time limit had passed before its first attempt.
-        known_search_id: The search ``perform_search`` created, for the error of a poll that
-            failed after it; ``None`` for every other error.
-    """
-
     request_ids: tuple[str, ...]
     ray_ids: tuple[str, ...]
     method: str
@@ -161,7 +91,6 @@ class RequestIdentity:
 
     @property
     def request_sentence(self) -> str:
-        """The request-ID sentence, beginning with a space."""
         if self.not_sent:
             where = f"{self.method} {self.path}"
             return f" No request was sent, {where}."
@@ -176,26 +105,12 @@ class RequestIdentity:
 
     @property
     def suffix(self) -> str:
-        """The sentences that end an error message, beginning with a space.
-
-        The sentence that says the search exists, when the identity knows one, comes before the
-        request-ID sentence.
-        """
         if self.known_search_id is None:
             return self.request_sentence
         return f" {search_known_sentence(self.known_search_id)}{self.request_sentence}"
 
 
 def redact_identity(identity: RequestIdentity, secret: str | None) -> RequestIdentity:
-    """Return an identity with the client's API key scrubbed from its server IDs.
-
-    Args:
-        identity: The request identity.
-        secret: The client's API key.
-
-    Returns:
-        The identity with request and Ray IDs redacted.
-    """
     if not secret:
         return identity
     return replace(
@@ -206,15 +121,6 @@ def redact_identity(identity: RequestIdentity, secret: str | None) -> RequestIde
 
 
 def redact_meta(meta: ResponseMeta, secret: str | None) -> ResponseMeta:
-    """Return metadata with the client's API key scrubbed from its server IDs.
-
-    Args:
-        meta: The response metadata.
-        secret: The client's API key.
-
-    Returns:
-        The metadata with request and Ray IDs redacted.
-    """
     if not secret:
         return meta
     return replace(
@@ -225,14 +131,6 @@ def redact_meta(meta: ResponseMeta, secret: str | None) -> ResponseMeta:
 
 
 def search_known_sentence(search_id: str) -> str:
-    """Return the sentence an error of ``perform_search`` gets once the search exists.
-
-    Args:
-        search_id: The search the call created.
-
-    Returns:
-        The sentence.
-    """
     return (
         f"Search {search_id} was created. To keep waiting for it, "
         f'call wait_for_search("{search_id}"); don\'t perform it again.'
@@ -240,14 +138,6 @@ def search_known_sentence(search_id: str) -> str:
 
 
 def attempts_phrase(attempts: int) -> str:
-    """Return ``1 attempt`` or ``N attempts``.
-
-    Args:
-        attempts: The attempts sent.
-
-    Returns:
-        The phrase.
-    """
     return f"{attempts} attempt" if attempts == 1 else f"{attempts} attempts"
 
 
@@ -259,18 +149,6 @@ def outcome_unknown_message(
     attempts: int,
     identity: RequestIdentity,
 ) -> str:
-    """Build the outcome-unknown message with the safe-resend instruction.
-
-    Args:
-        key: The idempotency key to resend with.
-        first_sent_at: When the first attempt was sent.
-        conflict: Whether the 409 budget ended the call.
-        attempts: The attempts sent.
-        identity: The request the error belongs to.
-
-    Returns:
-        The message, ending with the request-ID sentence.
-    """
     retry_before = first_sent_at + dt.timedelta(seconds=IDEMPOTENCY_KEY_RETENTION)
     if conflict:
         detail = (
@@ -299,15 +177,6 @@ def outcome_unknown_message(
 
 
 def wait_timeout_message(search_id: str, identity: RequestIdentity | None) -> str:
-    """Build the message of a wait that outlived its bound.
-
-    Args:
-        search_id: The search that is still running.
-        identity: The request the error belongs to, or ``None`` when no request was sent.
-
-    Returns:
-        The message.
-    """
     still_running = f'Search {search_id} is still running. Call wait_for_search("{search_id}")'
     return (
         still_running
@@ -317,16 +186,6 @@ def wait_timeout_message(search_id: str, identity: RequestIdentity | None) -> st
 
 
 def deleted_message(search_id: str, identity: RequestIdentity, *, while_waiting: bool) -> str:
-    """Build the message of a search that is deleted.
-
-    Args:
-        search_id: The deleted search.
-        identity: The request the error belongs to.
-        while_waiting: Whether the search was deleted during a wait, not replayed deleted.
-
-    Returns:
-        The message.
-    """
     if while_waiting:
         text = (
             f"Search {search_id} was deleted while waiting for it. "
@@ -344,18 +203,6 @@ def decode_failure_message(
     resend_key: str | None = None,
     encoding: str | None = None,
 ) -> str:
-    """Build the message of a response whose body doesn't decode.
-
-    Args:
-        status: The HTTP status.
-        identity: The request the error belongs to.
-        resend_key: The idempotency key of a POST whose earlier attempt had an unknown outcome;
-            ``None`` for any other response.
-        encoding: The Content-Encoding this runtime can't decode, if that is why.
-
-    Returns:
-        The message.
-    """
     reason = (
         "" if encoding is None else f" This runtime can't decode its content encoding {encoding!r}."
     )

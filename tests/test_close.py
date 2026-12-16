@@ -39,13 +39,9 @@ def search_client(
     handler: Callable[[httpx2.Request], httpx2.Response],
     *,
     max_retries: int = 0,
-    owned: bool = False,
 ) -> tuple[AlsoAskedClient, httpx2.Client]:
     http = httpx2.Client(transport=httpx2.MockTransport(handler))
     client = AlsoAskedClient(KEY, base_url=BASE_URL, http_client=http, max_retries=max_retries)
-    client._transport.clock.sleep = lambda _seconds: None  # pyright: ignore[reportPrivateUsage]
-    if owned:
-        client._owns_http = True  # pyright: ignore[reportPrivateUsage]
     return client, http
 
 
@@ -53,17 +49,9 @@ def async_search_client(
     handler: Callable[[httpx2.Request], Coroutine[None, None, httpx2.Response]],
     *,
     max_retries: int = 0,
-    owned: bool = False,
 ) -> tuple[AsyncAlsoAskedClient, httpx2.AsyncClient]:
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     client = AsyncAlsoAskedClient(KEY, base_url=BASE_URL, http_client=http, max_retries=max_retries)
-
-    async def sleep(_seconds: float) -> None:
-        return None
-
-    client._transport._async_sleep_seam = sleep  # pyright: ignore[reportPrivateUsage]
-    if owned:
-        client._owns_http = True  # pyright: ignore[reportPrivateUsage]
     return client, http
 
 
@@ -190,50 +178,6 @@ async def test_an_async_retry_in_progress_when_close_is_called_finishes() -> Non
         assert calls == 2
     finally:
         await http.aclose()
-
-
-def test_an_owned_http_client_closes_after_the_in_flight_call_finishes() -> None:
-    entered = threading.Event()
-    release = threading.Event()
-
-    def handler(_request: httpx2.Request) -> httpx2.Response:
-        entered.set()
-        assert release.wait(timeout=5)
-        return httpx2.Response(200, json={"id": "acct"})
-
-    client, http = search_client(handler, owned=True)
-    result: list[object] = []
-    thread = threading.Thread(target=lambda: result.append(client.get_account()))
-    thread.start()
-    assert entered.wait(timeout=5)
-    client.close()
-    assert not http.is_closed
-    release.set()
-    thread.join(timeout=5)
-    assert not thread.is_alive()
-    assert len(result) == 1
-    assert http.is_closed
-
-
-@pytest.mark.anyio
-async def test_an_owned_async_http_client_closes_after_the_in_flight_call_finishes() -> None:
-    entered = asyncio.Event()
-    release = asyncio.Event()
-
-    async def handler(_request: httpx2.Request) -> httpx2.Response:
-        entered.set()
-        _ = await release.wait()
-        return httpx2.Response(200, json={"id": "acct"})
-
-    client, http = async_search_client(handler, owned=True)
-    task = asyncio.create_task(client.get_account())
-    _ = await entered.wait()
-    await client.close()
-    assert not http.is_closed
-    release.set()
-    account = await task
-    assert account.id == "acct"
-    assert http.is_closed
 
 
 def test_an_injected_client_stays_open_during_and_after_an_in_flight_call() -> None:

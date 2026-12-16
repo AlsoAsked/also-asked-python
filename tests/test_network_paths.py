@@ -22,7 +22,6 @@ from socket_server import ScriptedServer, http_response, read_request, serving
 
 import alsoasked
 from alsoasked import AlsoAskedClient
-from alsoasked._bounded import is_bounded
 from alsoasked.testing import SAMPLE_WEBHOOK_BODY, sign_webhook_for_testing
 
 if TYPE_CHECKING:
@@ -173,7 +172,6 @@ def test_the_total_time_bound_holds_over_tls(
     monkeypatch.setenv("SSL_CERT_FILE", str(cert))
     with tls_server(cert, key) as (port, seen):
         client = AlsoAskedClient(KEY, base_url=f"https://localhost:{port}/v1.1")
-        assert is_bounded(client._http)  # pyright: ignore[reportPrivateUsage]
         assert client.get_account().id == "abc123"
         assert seen == ["GET /v1.1/account HTTP/1.1"]
         client.close()

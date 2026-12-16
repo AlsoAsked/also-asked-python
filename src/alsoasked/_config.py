@@ -35,8 +35,6 @@ SEARCH_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9]+$")
 
 @final
 class Clock:
-    """The process clock, replaceable only through the SDK's internal test seam."""
-
     def __init__(self) -> None:
         self.now: Callable[[], float] = time.time
         self.monotonic: Callable[[], float] = time.monotonic
@@ -45,20 +43,6 @@ class Clock:
 
 @dataclass(frozen=True, slots=True)
 class ClientConfig:
-    """Validated, immutable client configuration.
-
-    Attributes:
-        api_key: The AlsoAsked API key.
-        environment: The environment the API key and base URL belong to.
-        base_url: The base URL, including the API version.
-        request_timeout: The per-attempt time-to-headers limit in seconds.
-        max_retries: The retry budget for no-response, 5xx and 429 attempts.
-        max_retry_wait: The longest 429 Retry-After, in seconds, the client sleeps for.
-        user_agent_suffix: Text appended to the User-Agent after a space.
-        user_agent: The full User-Agent header value.
-        clock: The clock seam, real time unless a test replaces it.
-    """
-
     api_key: str = field(repr=False)
     environment: Environment | None
     base_url: str
@@ -98,14 +82,6 @@ def _has_bad_key_characters(value: str) -> bool:
 
 
 def validate_api_key(api_key: str) -> None:
-    """Validate the key's local shape without ever including it in a message.
-
-    Args:
-        api_key: The AlsoAsked API key.
-
-    Raises:
-        ConfigurationError: If the key isn't ASCII text without whitespace or control characters.
-    """
     if not _is_text(api_key):
         msg = "The API key must be a string."
         raise ConfigurationError(msg)
@@ -149,20 +125,6 @@ def _check_port(netloc: str, port: int | None) -> None:
 
 
 def validate_base_url(base_url: str) -> str:
-    """Validate an origin plus version path, removing one trailing slash.
-
-    Leading or trailing whitespace, whitespace or control characters anywhere, backslashes and
-    dot segments (including percent-encoded forms) are refused.
-
-    Args:
-        base_url: The base URL, including the API version.
-
-    Returns:
-        The base URL without a trailing slash.
-
-    Raises:
-        ConfigurationError: If the URL is malformed, insecure, or has no clean version path.
-    """
     if not _is_text(base_url):
         msg = "The base URL must be a string."
         raise ConfigurationError(msg)
@@ -203,14 +165,6 @@ _LOOPBACK_IPV4 = re.compile(r"127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})")
 
 
 def _is_loopback(host: str) -> bool:
-    """Whether a host, as written, is ``localhost``, a dotted-decimal ``127.x.y.z`` or ``::1``.
-
-    Args:
-        host: The URL's host, without brackets.
-
-    Returns:
-        True for those three forms only; ``127.1`` and ``::ffff:127.0.0.1`` are not loopback here.
-    """
     if host in {"localhost", "::1"}:
         return True
     match = _LOOPBACK_IPV4.fullmatch(host)
@@ -235,23 +189,6 @@ def make_config(  # noqa: C901 - one check per option
     max_retry_wait: float,
     user_agent_suffix: str | None,
 ) -> ClientConfig:
-    """Validate constructor options and resolve the environment and base URL.
-
-    Args:
-        api_key: The AlsoAsked API key.
-        environment: The environment the API key and base URL belong to.
-        base_url: The base URL, including the API version.
-        request_timeout: The per-attempt time-to-headers limit in seconds.
-        max_retries: The retry budget for no-response, 5xx and 429 attempts.
-        max_retry_wait: The longest 429 Retry-After, in seconds, the client sleeps for.
-        user_agent_suffix: Text appended to the User-Agent after a space.
-
-    Returns:
-        The resolved configuration.
-
-    Raises:
-        ConfigurationError: If an option is invalid or the key and environment disagree.
-    """
     validate_api_key(api_key)
     if request_timeout is not None and (
         not _is_number(request_timeout)
@@ -310,17 +247,6 @@ def make_config(  # noqa: C901 - one check per option
 
 
 def validate_search_id(search_id: str) -> str:
-    """Validate an ID before it reaches the URL path.
-
-    Args:
-        search_id: The ID of the search the call is about.
-
-    Returns:
-        The search ID.
-
-    Raises:
-        InvalidArgumentError: If the ID isn't a non-empty run of ASCII letters and digits.
-    """
     if not _is_text(search_id) or not SEARCH_ID_PATTERN.fullmatch(search_id):
         msg = "search_id must be a non-empty run of ASCII letters and digits."
         raise InvalidArgumentError("search_id", msg)
@@ -328,17 +254,6 @@ def validate_search_id(search_id: str) -> str:
 
 
 def validate_idempotency_key(key: str) -> str:
-    """Validate the server's idempotency-key format without trimming or rewriting it.
-
-    Args:
-        key: The idempotency key.
-
-    Returns:
-        The key.
-
-    Raises:
-        InvalidArgumentError: If the key doesn't match the server's format.
-    """
     if not _is_text(key) or IDEMPOTENCY_KEY_PATTERN.fullmatch(key) is None:
         msg = (
             "idempotency_key must be 1 to 255 visible ASCII characters, with no space, "
@@ -349,26 +264,15 @@ def validate_idempotency_key(key: str) -> str:
 
 
 def validate_terms(terms: str | Sequence[str]) -> tuple[str, ...]:
-    """Return terms as a tuple; reject sets and malformed values before sending.
-
-    Args:
-        terms: The search terms, in order.
-
-    Returns:
-        The terms as a tuple.
-
-    Raises:
-        InvalidArgumentError: If the terms aren't a non-empty ordered sequence of strings.
-    """
     raw: object = terms
     if isinstance(raw, str):
         values: tuple[object, ...] = (raw,)
-    elif isinstance(raw, Sequence) and not isinstance(raw, bytes | bytearray):  # pyright: ignore[reportUnnecessaryIsInstance]
+    elif isinstance(raw, Sequence) and not isinstance(raw, bytes | bytearray):
         values = tuple(raw)
     else:
         msg = "terms must be a string or an ordered sequence of strings; a set is rejected."
         raise InvalidArgumentError("terms", msg)
-    if not values or any(not isinstance(term, str) for term in values):  # pyright: ignore[reportUnnecessaryIsInstance]
+    if not values or any(not isinstance(term, str) for term in values):
         msg = "terms must be a non-empty sequence of strings."
         raise InvalidArgumentError("terms", msg)
     if any(not _is_encodable(term) for term in values):
@@ -390,17 +294,6 @@ def _is_encodable(text: object) -> bool:
 def validate_search_options(
     language: object, region: object, fresh: object, notify_webhooks: object
 ) -> None:
-    """Reject a search option of the wrong type before anything is sent.
-
-    Args:
-        language: The language, if any.
-        region: The region, if any.
-        fresh: Whether to skip the cache, if set.
-        notify_webhooks: Whether to notify webhooks, if set.
-
-    Raises:
-        InvalidArgumentError: If a text option isn't text or a flag isn't a boolean.
-    """
     for name, value in (("language", language), ("region", region)):
         if value is not None and not _is_encodable(value):
             msg = f"{name} must be a constant or a text code."
@@ -412,16 +305,6 @@ def validate_search_options(
 
 
 def validate_seconds(name: str, value: object, *, optional: bool = False) -> None:
-    """Reject a duration that isn't a finite number of seconds, at least zero.
-
-    Args:
-        name: The option's name.
-        value: The duration.
-        optional: Whether ``None`` means no bound.
-
-    Raises:
-        InvalidArgumentError: If it isn't a number, is NaN or infinite, or is negative.
-    """
     if value is None and optional:
         return
     if not _is_number(value) or not math.isfinite(cast("float", value)) or cast("float", value) < 0:
@@ -430,18 +313,6 @@ def validate_seconds(name: str, value: object, *, optional: bool = False) -> Non
 
 
 def validate_coordinates(coordinates: Coordinates | None) -> Coordinates | None:
-    """Reject NaN and infinity locally; the server checks ranges.
-
-    Args:
-        coordinates: The point that localises the search, if any.
-
-    Returns:
-        The coordinates, or ``None``.
-
-    Raises:
-        InvalidArgumentError: If ``coordinates`` isn't a ``Coordinates`` or a coordinate isn't a
-            finite number.
-    """
     if coordinates is None:
         return None
     raw = cast("object", coordinates)

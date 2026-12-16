@@ -107,7 +107,7 @@ def surface() -> dict[str, object]:
             value = cast("object", getattr(module, name))
             qualified = f"{module_name}.{name}"
             if isinstance(value, type):
-                cls = cast("type[object]", value)  # ty: ignore[redundant-cast]
+                cls = cast("type[object]", value)
                 exported[cls] = qualified
                 entries.append(entry([], qualified, class_kind(cls)))
                 entries += class_members(qualified, cls)

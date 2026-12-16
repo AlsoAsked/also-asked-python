@@ -21,7 +21,7 @@ import httpcore2
 import httpx2
 
 if sys.version_info >= (3, 12):
-    from typing import override  # pyright: ignore[reportUnreachable]  # pragma: no cover - 3.11 floor
+    from typing import override  # pragma: no cover - 3.11 floor
 else:
     from typing_extensions import override
 
@@ -41,15 +41,6 @@ def _remaining() -> float | None:
 
 
 def _cap(timeout: float | None, error: type[httpcore2.TimeoutException]) -> float | None:
-    """Return the socket timeout, cut at the time left in the attempt's window.
-
-    Args:
-        timeout: The timeout httpcore2 asked for, or ``None`` for none.
-        error: The timeout error to raise when no time is left.
-
-    Returns:
-        The timeout to use.
-    """  # noqa: DOC501, DOC503 - the raised class is the ``error`` argument
     remaining = _remaining()
     if remaining is None:
         return timeout
@@ -132,7 +123,7 @@ class _BoundedBackend(httpcore2.NetworkBackend):
 
 
 def _pools(client: httpx2.Client) -> list[object]:
-    transports = [client._transport, *client._mounts.values()]  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
+    transports = [client._transport, *client._mounts.values()]  # noqa: SLF001
     return [
         cast("object", getattr(transport, "_pool", None))
         for transport in transports
@@ -141,15 +132,6 @@ def _pools(client: httpx2.Client) -> list[object]:
 
 
 def make_bounded_client() -> httpx2.Client:
-    """Create the sync client the SDK owns, with a total time bound on each attempt's headers.
-
-    The bound reaches httpcore2's connection pool through its private ``_network_backend``. If a
-    release of httpx2 moves it, the client is returned unbounded, with a warning, and the tests
-    that run on the lowest and newest httpx2 fail.
-
-    Returns:
-        The client.
-    """
     client = httpx2.Client()
     pools = _pools(client)
     if not pools or any(not hasattr(pool, "_network_backend") for pool in pools):
@@ -165,27 +147,11 @@ def make_bounded_client() -> httpx2.Client:
 
 
 def is_bounded(client: httpx2.Client) -> bool:
-    """Whether the SDK created ``client`` with the total time bound.
-
-    Args:
-        client: A sync client.
-
-    Returns:
-        True when ``attempt_window`` bounds its socket operations.
-    """
     return client in _BOUNDED
 
 
 @contextmanager
 def attempt_window(seconds: float | None) -> Generator[None]:
-    """Bound the socket operations this thread makes in the block to ``seconds`` in total.
-
-    Args:
-        seconds: The time left, or ``None`` for no bound.
-
-    Yields:
-        None: Leaving the block ends the window.
-    """
     if seconds is None:
         yield
         return
