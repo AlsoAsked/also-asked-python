@@ -30,6 +30,7 @@ PY = "uv run --locked python"
 description = "Format Python, JSON and TOML, apply safe lint fixes and regenerate the locale constants"
 run = [
   "uv run --locked python tools/generate_locales.py",
+  "uv run --locked python tools/generate_clients.py",
   "uv run --locked ruff format",
   "uv run --locked ruff check --fix",
   "cd examples && uv run --locked ruff format",
@@ -52,6 +53,7 @@ run = [
   "$PY conformance/tools/readme_check.py README.md --language python",
   "$PY conformance/tools/snippets.py check --language python --target README.md --no-coverage",
   "$PY tools/generate_locales.py --check",
+  "$PY tools/generate_clients.py --check",
   "uv lock --check",
   "uv run --locked ruff format --check",
   "uv run --locked ruff check",

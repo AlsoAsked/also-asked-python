@@ -12,6 +12,7 @@ import httpx2
 
 from alsoasked._call import CallOptions, Deadline, SearchState
 from alsoasked._config import (
+    ClientConfig,
     make_config,
     validate_call_overrides,
     validate_coordinates,
@@ -64,18 +65,16 @@ __all__ = ["AsyncAlsoAskedClient"]
 class AsyncAlsoAskedClient:
     """The asyncio AlsoAsked API client.
 
-    It has the members of ``AlsoAskedClient`` except ``deadline``: bound a call with asyncio's own
-    timeouts (``asyncio.timeout``) or cancel its task. Cancelling neither stops nor refunds a
-    search, and a generated idempotency key is lost on cancellation unless you supplied it.
-
     The client is immutable after construction and safe to share across tasks. Create it in each
     worker process after a fork. Use it as an async context manager, or call ``close``, to close
     the HTTP client it created; closing is optional, and an injected ``http_client`` is never
     closed. Every duration is in seconds. Every call also accepts ``request_timeout``,
-    ``max_retries`` and ``max_retry_wait`` overrides for that call. The ``request_timeout`` maps
-    to httpx2's native per-operation timeout (connect, read, write and pool), not a total to the
-    response headers; once headers arrive, the body read uses a 30-second inactivity limit, and
-    ``wait_timeout`` lowers each attempt's timeout as it approaches.
+    ``max_retries``, ``max_retry_wait`` and ``deadline`` overrides for that call. The
+    ``request_timeout`` maps to httpx2's native per-operation timeout (connect, read, write and
+    pool), not a total to the response headers; once headers arrive, the body read uses a
+    30-second inactivity limit, and ``deadline`` and ``wait_timeout`` lower each attempt's timeout
+    as they approach. Cancelling neither stops nor refunds a search; a generated idempotency key
+    is lost on cancellation unless you supplied it.
     """
 
     def __init__(
@@ -118,9 +117,9 @@ class AsyncAlsoAskedClient:
                 before a retry; beyond it the call raises ``RateLimitError`` at once. 0 is
                 valid. Serverless handlers set 0.
             http_client: An httpx2 async client that supplies the transport (TLS, proxy,
-                connection pool). The SDK sets the URL, headers, timeouts and
-                ``follow_redirects=False`` on every request. Unit tests pass
-                ``httpx2.AsyncClient(transport=httpx2.MockTransport(...))``.
+                connection pool). The SDK sets the URL, headers, native timeouts and
+                ``follow_redirects=False`` on every request, and never changes or closes it.
+                Unit tests pass ``httpx2.AsyncClient(transport=httpx2.MockTransport(...))``.
             user_agent_suffix: Text appended to the User-Agent after a space.
             logger: An optional callable that receives one diagnostic string per request attempt,
                 retry or response. It never includes the API key or the signing key.
@@ -131,7 +130,7 @@ class AsyncAlsoAskedClient:
             >>> client.environment
             <Environment.SANDBOX: 'sandbox'>
         """
-        self._config = make_config(
+        self._config: ClientConfig = make_config(
             api_key,
             environment=environment,
             base_url=base_url,
@@ -299,19 +298,29 @@ class AsyncAlsoAskedClient:
         self,
         method: str,
         path: str,
+        *,
+        deadline: float | None,
         **options: Unpack[CallOptions],
     ) -> tuple[Response, ResponseMeta]:
+        validate_seconds("deadline", deadline, optional=True)
         raw_timeout = options.get("request_timeout")
         if "timeout_is_default" not in options:
             options["timeout_is_default"] = (
                 raw_timeout is None and self._config.request_timeout is None
             )
         options["request_timeout"] = self._transport.resolve_request_timeout(raw_timeout)
-        return await self._transport.request_async(self._http, method, path, **options)
+        return await self._transport.request_async(
+            self._http,
+            method,
+            path,
+            deadline=Deadline(deadline, self._transport.clock.monotonic),
+            **options,
+        )
 
     async def get_account(
         self,
         *,
+        deadline: float | None = None,
         request_timeout: float | None = None,
         max_retries: int | None = None,
         max_retry_wait: float | None = None,
@@ -319,9 +328,10 @@ class AsyncAlsoAskedClient:
         """Get the account the API key belongs to, with its credits.
 
         Under the defaults it can block for about 2.5 minutes before its last response
-        headers; bound it with ``asyncio.timeout``.
+        headers; ``deadline`` bounds the whole call.
 
         Args:
+            deadline: The overall bound on the call, in seconds; none by default.
             request_timeout: For this call only, httpx2's native per-operation timeout in
                 seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
@@ -343,6 +353,7 @@ class AsyncAlsoAskedClient:
             response, meta = await self._request(
                 "GET",
                 "/account",
+                deadline=deadline,
                 request_timeout=request_timeout,
                 max_retries=max_retries,
                 max_retry_wait=max_retry_wait,
@@ -354,6 +365,7 @@ class AsyncAlsoAskedClient:
         *,
         page: int | None = None,
         count: int | None = None,
+        deadline: float | None = None,
         request_timeout: float | None = None,
         max_retries: int | None = None,
         max_retry_wait: float | None = None,
@@ -364,11 +376,12 @@ class AsyncAlsoAskedClient:
         page, use ``iterate_searches``, which doesn't pace itself.
 
         Under the defaults it can block for about 2.5 minutes before its last response
-        headers; bound it with ``asyncio.timeout``.
+        headers; ``deadline`` bounds the whole call.
 
         Args:
             page: The page number. The server's default is 1.
             count: Searches per page, 1 to 100. The server's default is 10.
+            deadline: The overall bound on the call, in seconds; none by default.
             request_timeout: For this call only, httpx2's native per-operation timeout in
                 seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
@@ -397,6 +410,7 @@ class AsyncAlsoAskedClient:
             response, meta = await self._request(
                 "GET",
                 path,
+                deadline=deadline,
                 request_timeout=request_timeout,
                 max_retries=max_retries,
                 max_retry_wait=max_retry_wait,
@@ -408,6 +422,7 @@ class AsyncAlsoAskedClient:
         *,
         page: int = 1,
         count: int = 100,
+        deadline: float | None = None,
         request_timeout: float | None = None,
         max_retries: int | None = None,
         max_retry_wait: float | None = None,
@@ -421,6 +436,7 @@ class AsyncAlsoAskedClient:
         Args:
             page: The page to start from.
             count: Searches per page request, 1 to 100.
+            deadline: The overall bound on each page request, in seconds; none by default.
             request_timeout: For each page request of this iterator, httpx2's native
                 per-operation timeout in seconds, over the client's ``request_timeout``.
             max_retries: For each page request of this iterator, the retry limit, over the
@@ -442,6 +458,7 @@ class AsyncAlsoAskedClient:
         return self._iterate_searches(
             page=page,
             count=count,
+            deadline=deadline,
             request_timeout=request_timeout,
             max_retries=max_retries,
             max_retry_wait=max_retry_wait,
@@ -452,6 +469,7 @@ class AsyncAlsoAskedClient:
         *,
         page: int,
         count: int,
+        deadline: float | None,
         request_timeout: float | None,
         max_retries: int | None,
         max_retry_wait: float | None,
@@ -463,13 +481,14 @@ class AsyncAlsoAskedClient:
                 result = await self.list_searches(
                     page=current,
                     count=count,
+                    deadline=deadline,
                     request_timeout=request_timeout,
                     max_retries=max_retries,
                     max_retry_wait=max_retry_wait,
                 )
             except RateLimitError as error:
                 if error.page is None:
-                    error._set_resume_page(current)  # noqa: SLF001
+                    error.page = current
                 raise
             for item in result.results:
                 if item.id not in seen:
@@ -483,6 +502,7 @@ class AsyncAlsoAskedClient:
         self,
         search_id: str,
         *,
+        deadline: float | None = None,
         request_timeout: float | None = None,
         max_retries: int | None = None,
         max_retry_wait: float | None = None,
@@ -492,10 +512,12 @@ class AsyncAlsoAskedClient:
         A search that isn't in the search history raises ``NotFoundError``.
 
         Under the defaults it can block for about 2.5 minutes before its last response
-        headers; bound it with ``asyncio.timeout``.
+        headers; ``deadline`` bounds the whole call.
 
         Args:
             search_id: The search ID, ASCII letters and digits.
+            deadline: The overall bound on the call, in seconds; none by default. Reading a
+                large search's body has no other total bound.
             request_timeout: For this call only, httpx2's native per-operation timeout in
                 seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
@@ -518,6 +540,7 @@ class AsyncAlsoAskedClient:
             response, meta = await self._request(
                 "GET",
                 f"/search/{valid}",
+                deadline=deadline,
                 request_timeout=request_timeout,
                 max_retries=max_retries,
                 max_retry_wait=max_retry_wait,
@@ -530,6 +553,7 @@ class AsyncAlsoAskedClient:
         self,
         search_id: str,
         *,
+        deadline: float | None = None,
         request_timeout: float | None = None,
         max_retries: int | None = None,
         max_retry_wait: float | None = None,
@@ -537,10 +561,12 @@ class AsyncAlsoAskedClient:
         """Delete a search from the search history.
 
         Under the defaults it can block for about 2.5 minutes before its last response
-        headers; bound it with ``asyncio.timeout``.
+        headers; ``deadline`` bounds the whole call.
 
         Args:
             search_id: The search ID, ASCII letters and digits.
+            deadline: The overall bound on the call, in seconds; none by default. Reading a
+                large search's body has no other total bound.
             request_timeout: For this call only, httpx2's native per-operation timeout in
                 seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
@@ -563,6 +589,7 @@ class AsyncAlsoAskedClient:
             _, meta = await self._request(
                 "DELETE",
                 f"/search/{valid}",
+                deadline=deadline,
                 request_timeout=request_timeout,
                 max_retries=max_retries,
                 max_retry_wait=max_retry_wait,
@@ -581,6 +608,7 @@ class AsyncAlsoAskedClient:
         coordinates: Coordinates | None,
         idempotency_key: str | None,
         wait_timeout: float,
+        deadline: float | None,
         request_timeout: float | None,
         max_retries: int | None,
         max_retry_wait: float | None,
@@ -590,6 +618,7 @@ class AsyncAlsoAskedClient:
         check_depth(depth)
         validate_search_options(language, region, fresh, notify_webhooks)
         validate_seconds("wait_timeout", wait_timeout)
+        validate_seconds("deadline", deadline, optional=True)
         key = (
             validate_idempotency_key(idempotency_key)
             if idempotency_key is not None
@@ -612,13 +641,14 @@ class AsyncAlsoAskedClient:
         )
         state.async_first = (not wait) or len(values) > 1
         state.performing = wait
+        bound = Deadline(deadline, self._transport.clock.monotonic)
         wait_bound = Deadline(wait_timeout if wait else None, self._transport.clock.monotonic)
         conflict_bound = (
             None
             if wait
             else Deadline(START_SEARCH_CONFLICT_BUDGET, self._transport.clock.monotonic)
         )
-        decider = async_decider(Deadline(None, self._transport.clock.monotonic), wait_bound)
+        decider = async_decider(bound, wait_bound)
         post_default = (
             REQUEST_TIMEOUT_SYNC_POST if wait and len(values) == 1 else REQUEST_TIMEOUT_OTHER
         )
@@ -635,6 +665,7 @@ class AsyncAlsoAskedClient:
             "POST",
             "/search",
             body=body,
+            deadline=deadline,
             request_timeout=post_timeout,
             timeout_is_default=timeout_is_default,
             max_retries=max_retries,
@@ -653,6 +684,7 @@ class AsyncAlsoAskedClient:
             return await self._wait(
                 search.id,
                 state=state,
+                deadline=bound,
                 wait_deadline=wait_bound,
                 poll_index=0,
                 request_timeout=request_timeout,
@@ -675,6 +707,7 @@ class AsyncAlsoAskedClient:
         coordinates: Coordinates | None = None,
         idempotency_key: str | None = None,
         wait_timeout: float = WAIT_TIMEOUT,
+        deadline: float | None = None,
         request_timeout: float | None = None,
         max_retries: int | None = None,
         max_retry_wait: float | None = None,
@@ -701,11 +734,6 @@ class AsyncAlsoAskedClient:
         retryable whatever its class, and its message says to call ``wait_for_search``: calling
         ``perform_search`` again creates and charges a second search.
 
-        The SDK can't read an enclosing asyncio timeout, so to bound a search below about 100
-        seconds, set ``wait_timeout`` or ``request_timeout`` (which switch to an asynchronous
-        request first), or use ``start_search`` and ``wait_for_search`` with your own
-        ``idempotency_key``.
-
         Args:
             terms: One term, or an ordered sequence of terms; a ``set`` is rejected, because its
                 order changes between processes. The SDK sends them as given. The server refuses
@@ -720,12 +748,13 @@ class AsyncAlsoAskedClient:
             notify_webhooks: Send webhook events for this search. The server's default is true.
             coordinates: A point that localises the search.
             idempotency_key: A key you stored, for your own retries, a queue redelivery or a cron
-                re-run; by default the SDK generates one, which is lost if the task is cancelled.
-                A resend must keep the same terms in the same order. A key reused for a different
-                search raises ``IdempotencyKeyMismatchError``.
+                re-run; by default the SDK generates one. A resend must keep the same terms in
+                the same order. A key reused for a different search raises
+                ``IdempotencyKeyMismatchError``.
             wait_timeout: The overall bound on the search, in seconds, including reading the
                 final body; 20 minutes by default. Past it the call raises
                 ``SearchWaitTimeoutError``.
+            deadline: The overall bound on the call, in seconds; none by default.
             request_timeout: For this call only, including its retries and polls, httpx2's native
                 per-operation timeout in seconds, over the client's ``request_timeout``.
             max_retries: For this call only, including its retries and polls, the retry limit,
@@ -755,6 +784,7 @@ class AsyncAlsoAskedClient:
                 coordinates=coordinates,
                 idempotency_key=idempotency_key,
                 wait_timeout=wait_timeout,
+                deadline=deadline,
                 request_timeout=request_timeout,
                 max_retries=max_retries,
                 max_retry_wait=max_retry_wait,
@@ -772,6 +802,7 @@ class AsyncAlsoAskedClient:
         notify_webhooks: bool | None = None,
         coordinates: Coordinates | None = None,
         idempotency_key: str | None = None,
+        deadline: float | None = None,
         request_timeout: float | None = None,
         max_retries: int | None = None,
         max_retry_wait: float | None = None,
@@ -790,7 +821,7 @@ class AsyncAlsoAskedClient:
         ``error.retry_before``; it replays the search and waits for it.
 
         Under the defaults a call can block for about 2.8 minutes before its last response
-        headers; bound it with ``asyncio.timeout``.
+        headers, and ``deadline`` bounds the whole call.
 
         Args:
             terms: One term, or an ordered sequence of terms; a ``set`` is rejected, because its
@@ -809,6 +840,7 @@ class AsyncAlsoAskedClient:
                 re-run; by default the SDK generates one. A resend must keep the same terms in
                 the same order. A key reused for a different search raises
                 ``IdempotencyKeyMismatchError``.
+            deadline: The overall bound on the call, in seconds, including its retries and polls.
             request_timeout: For this call only, httpx2's native per-operation timeout in
                 seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
@@ -837,6 +869,7 @@ class AsyncAlsoAskedClient:
                 coordinates=coordinates,
                 idempotency_key=idempotency_key,
                 wait_timeout=WAIT_TIMEOUT,
+                deadline=deadline,
                 request_timeout=request_timeout,
                 max_retries=max_retries,
                 max_retry_wait=max_retry_wait,
@@ -848,6 +881,7 @@ class AsyncAlsoAskedClient:
         search_id: str,
         *,
         wait_timeout: float = WAIT_TIMEOUT,
+        deadline: float | None = None,
         request_timeout: float | None = None,
         max_retries: int | None = None,
         max_retry_wait: float | None = None,
@@ -862,6 +896,7 @@ class AsyncAlsoAskedClient:
             wait_timeout: The overall bound, in seconds; 20 minutes by default. Past it the call
                 raises ``SearchWaitTimeoutError``. It doesn't cut the first poll, so 0 reads the
                 search once and returns it if it is complete.
+            deadline: The overall bound on the call, in seconds; none by default.
             request_timeout: For this call only, including its retries and polls, httpx2's native
                 per-operation timeout in seconds, over the client's ``request_timeout``.
             max_retries: For this call only, including its retries and polls, the retry limit,
@@ -883,6 +918,7 @@ class AsyncAlsoAskedClient:
         async with self._call_scope():
             valid = validate_search_id(search_id)
             validate_seconds("wait_timeout", wait_timeout)
+            validate_seconds("deadline", deadline, optional=True)
             state = SearchState(
                 idempotency_key=None,
                 search_inputs=None,
@@ -892,6 +928,7 @@ class AsyncAlsoAskedClient:
             return await self._wait(
                 valid,
                 state=state,
+                deadline=Deadline(deadline, self._transport.clock.monotonic),
                 wait_deadline=Deadline(wait_timeout, self._transport.clock.monotonic),
                 poll_index=0,
                 immediate=True,
@@ -905,6 +942,7 @@ class AsyncAlsoAskedClient:
         search_id: str,
         *,
         state: SearchState,
+        deadline: Deadline,
         wait_deadline: Deadline,
         poll_index: int,
         request_timeout: float | None,
@@ -920,25 +958,25 @@ class AsyncAlsoAskedClient:
             else:
                 gap = POLL_GAPS[poll_index] if poll_index < len(POLL_GAPS) else POLL_INTERVAL
                 poll_index += 1
-            await self._transport._async_sleep(  # noqa: SLF001
-                bounded_sleep(gap, Deadline(None, self._transport.clock.monotonic), wait_deadline)
-            )
+            sleep = bounded_sleep(gap, deadline, wait_deadline)
+            await self._transport._async_sleep(sleep)  # noqa: SLF001
             configured = (
                 request_timeout if request_timeout is not None else self._config.request_timeout
             )
             default_timeout = REQUEST_TIMEOUT_OTHER if configured is None else configured
             # wait_for_search's first GET isn't capped by wait_timeout, so a wait_timeout of 0
             # still reads one search; every later attempt is.
-            if not first and wait_deadline.expired():
-                raise wait_timed_out(state, search_id, secret=self._config.api_key)
-            remaining = None if first else wait_deadline.remaining()
+            caps = (deadline,) if first else (deadline, wait_deadline)
+            if any(bound.expired() for bound in caps):
+                raise wait_timed_out(state, search_id, not_sent=first)
+            remaining = [value for bound in caps if (value := bound.remaining()) is not None]
+            poll_bound = max(0.0, min(remaining)) if remaining else None
             response, meta = await self._request(
                 "GET",
                 f"/search/{search_id}",
+                deadline=poll_bound,
                 request_timeout=(
-                    default_timeout
-                    if remaining is None
-                    else min(default_timeout, max(0.0, remaining))
+                    default_timeout if poll_bound is None else min(default_timeout, poll_bound)
                 ),
                 max_retries=max_retries,
                 max_retry_wait=max_retry_wait,

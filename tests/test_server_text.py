@@ -1,4 +1,4 @@
-"""Server-controlled error text scrubs the client's API key."""
+"""Server-supplied response text is returned as received; SDK text never leaks a key."""
 
 from __future__ import annotations
 
@@ -46,33 +46,22 @@ def assert_no_key(error: BaseException, key: str = KEY) -> None:
         assert key not in form, form
 
 
-def test_a_typed_message_that_echoes_the_key_is_redacted() -> None:
+def test_a_typed_message_that_echoes_the_key_is_returned_as_received() -> None:
     def handler(_request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(
-            403,
-            json={
-                "status": "invalid_api_key",
-                "message": f"Invalid API key {KEY}.",
-            },
-        )
+        message = f"Invalid API key {KEY}."
+        return httpx2.Response(403, json={"status": "invalid_api_key", "message": message})
 
     with pytest.raises(alsoasked.AuthenticationError) as caught:
         _ = client(handler).get_search(SEARCH_ID)
-    assert caught.value.message.startswith("Invalid API key [redacted].")
+    assert caught.value.message.startswith(f"Invalid API key {KEY}.")
     assert caught.value.type == "invalid_api_key"
-    assert_no_key(caught.value)
 
 
 @pytest.mark.anyio
-async def test_an_async_typed_message_that_echoes_the_key_is_redacted() -> None:
+async def test_the_async_typed_message_is_returned_as_received() -> None:
     async def handler(_request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(
-            403,
-            json={
-                "status": "invalid_api_key",
-                "message": f"Invalid API key {KEY}.",
-            },
-        )
+        message = f"Invalid API key {KEY}."
+        return httpx2.Response(403, json={"status": "invalid_api_key", "message": message})
 
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     async_client = alsoasked.AsyncAlsoAskedClient(
@@ -83,19 +72,17 @@ async def test_an_async_typed_message_that_echoes_the_key_is_redacted() -> None:
     )
     with pytest.raises(alsoasked.AuthenticationError) as caught:
         _ = await async_client.get_search(SEARCH_ID)
-    assert caught.value.message.startswith("Invalid API key [redacted].")
-    assert_no_key(caught.value)
+    assert caught.value.message.startswith(f"Invalid API key {KEY}.")
     await http.aclose()
 
 
-def test_untyped_message_html_excerpt_and_repeated_key_are_redacted() -> None:
+def test_untyped_messages_html_excerpt_and_repeated_key_return_as_received() -> None:
     def json_handler(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(403, json={"message": f"blocked {KEY}"})
 
     with pytest.raises(alsoasked.APIError) as caught:
         _ = client(json_handler).get_search(SEARCH_ID)
-    assert "blocked [redacted]" in caught.value.message
-    assert_no_key(caught.value)
+    assert f"blocked {KEY}" in caught.value.message
 
     html = f"<html><body>Bad gateway for X-Api-Key: {KEY}</body></html>".encode()
 
@@ -104,8 +91,8 @@ def test_untyped_message_html_excerpt_and_repeated_key_are_redacted() -> None:
 
     with pytest.raises(alsoasked.APIError) as caught_html:
         _ = client(html_handler).get_search(SEARCH_ID)
-    assert "X-Api-Key: [redacted]" in (caught_html.value.body_excerpt or "")
-    assert_no_key(caught_html.value)
+    assert caught_html.value.body_excerpt == html.decode()
+    assert "[redacted]" not in (caught_html.value.body_excerpt or "")
 
     repeated = ("12345" + KEY * 60).encode()
 
@@ -115,10 +102,8 @@ def test_untyped_message_html_excerpt_and_repeated_key_are_redacted() -> None:
     with pytest.raises(alsoasked.APIError) as caught_repeated:
         _ = client(repeated_handler).get_search(SEARCH_ID)
     excerpt = caught_repeated.value.body_excerpt or ""
-    assert excerpt.startswith("12345[redacted]")
-    assert "aa-sandbox" not in excerpt
-    assert "SECRET" not in excerpt
-    assert_no_key(caught_repeated.value)
+    assert excerpt.startswith("12345" + KEY)
+    assert "[redacted]" not in excerpt
 
 
 def test_a_plain_body_is_left_as_it_is() -> None:
@@ -130,18 +115,19 @@ def test_a_plain_body_is_left_as_it_is() -> None:
     assert caught.value.body_excerpt == "<html>Bad gateway</html>"
 
 
-def test_a_key_in_a_redirect_location_is_redacted() -> None:
+def test_a_key_in_a_redirect_location_is_returned_as_received() -> None:
+    location = f"https://elsewhere.example/?k={KEY}"
+
     def handler(_request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(302, headers={"Location": f"https://elsewhere.example/?k={KEY}"})
+        return httpx2.Response(302, headers={"Location": location})
 
     with pytest.raises(alsoasked.UnexpectedResponseError) as caught:
         _ = client(handler).get_search(SEARCH_ID)
-    assert "?k=[redacted]" in caught.value.message
-    assert caught.value.location == "https://elsewhere.example/?k=[redacted]"
-    assert_no_key(caught.value)
+    assert location in caught.value.message
+    assert caught.value.location == location
 
 
-def test_field_errors_allow_type_and_content_type_are_scrubbed() -> None:
+def test_field_errors_allow_type_headers_and_content_type_return_as_received() -> None:
     def validation(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
             422,
@@ -155,9 +141,8 @@ def test_field_errors_allow_type_and_content_type_are_scrubbed() -> None:
     with pytest.raises(alsoasked.ValidationError) as caught:
         _ = client(validation).get_search(SEARCH_ID)
     field = caught.value.field_errors[0]
-    assert field.field == "[redacted]"
-    assert field.message == "no [redacted]"
-    assert_no_key(caught.value)
+    assert field.field == KEY
+    assert field.message == f"no {KEY}"
 
     def method_not_allowed(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
@@ -168,16 +153,14 @@ def test_field_errors_allow_type_and_content_type_are_scrubbed() -> None:
 
     with pytest.raises(alsoasked.MethodNotAllowedError) as caught_allow:
         _ = client(method_not_allowed).get_search(SEARCH_ID)
-    assert caught_allow.value.allow == "GET, [redacted]"
-    assert_no_key(caught_allow.value)
+    assert caught_allow.value.allow == f"GET, {KEY}"
 
     def error_type(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(403, json={"status": KEY, "message": "x"})
 
     with pytest.raises(alsoasked.APIError) as caught_type:
         _ = client(error_type).get_search(SEARCH_ID)
-    assert caught_type.value.type == "[redacted]"
-    assert_no_key(caught_type.value)
+    assert caught_type.value.type == KEY
 
     def content_type(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
@@ -188,12 +171,11 @@ def test_field_errors_allow_type_and_content_type_are_scrubbed() -> None:
 
     with pytest.raises(alsoasked.APIError) as caught_content_type:
         _ = client(content_type).get_search(SEARCH_ID)
-    assert caught_content_type.value.content_type == "text/html; key=[redacted]"
-    assert "[redacted]" in caught_content_type.value.message
-    assert_no_key(caught_content_type.value)
+    assert caught_content_type.value.content_type == f"text/html; key={KEY}"
+    assert f"text/html; key={KEY}" in caught_content_type.value.message
 
 
-def test_cloudflare_and_request_id_text_is_redacted() -> None:
+def test_cloudflare_and_request_ids_return_as_received() -> None:
     def cloudflare(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
             502,
@@ -206,11 +188,8 @@ def test_cloudflare_and_request_id_text_is_redacted() -> None:
 
     with pytest.raises(alsoasked.APIError) as caught:
         _ = client(cloudflare).get_search(SEARCH_ID)
-    assert "Cloudflare returned error E[redacted] (502). Ray ID ray-[redacted]." in (
-        caught.value.message
-    )
-    assert caught.value.ray_id == "ray-[redacted]"
-    assert_no_key(caught.value)
+    assert f"Cloudflare returned error E{KEY} (502). Ray ID ray-{KEY}." in caught.value.message
+    assert caught.value.ray_id == f"ray-{KEY}"
 
     def headers(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
@@ -224,33 +203,63 @@ def test_cloudflare_and_request_id_text_is_redacted() -> None:
 
     with pytest.raises(alsoasked.APIError) as caught_headers:
         _ = client(headers).get_search(SEARCH_ID)
-    assert caught_headers.value.request_id == "req-[redacted]"
-    assert caught_headers.value.ray_id == "ray-[redacted]"
-    assert caught_headers.value.request_ids == ("req-[redacted]",)
-    assert caught_headers.value.ray_ids == ("ray-[redacted]",)
-    assert_no_key(caught_headers.value)
+    assert caught_headers.value.request_id == f"req-{KEY}"
+    assert caught_headers.value.ray_id == f"ray-{KEY}"
+    assert caught_headers.value.request_ids == (f"req-{KEY}",)
+    assert caught_headers.value.ray_ids == (f"ray-{KEY}",)
 
 
-def test_an_unsupported_encoding_header_and_decode_failure_excerpt_are_redacted() -> None:
+def test_an_unsupported_encoding_and_decode_failure_return_as_received() -> None:
+    encoding_value = f"bad-{KEY}"
+
     def encoding(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
             200,
             content=b"{}",
-            headers={"Content-Encoding": f"bad-{KEY}"},
+            headers={"Content-Encoding": encoding_value},
         )
 
     with pytest.raises(alsoasked.UnexpectedResponseError) as caught:
         _ = client(encoding).get_account()
-    assert "bad-[redacted]" in caught.value.message
-    assert_no_key(caught.value)
+    assert encoding_value in caught.value.message
 
     def decode_failure(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, content=f"not json {KEY}".encode())
 
     with pytest.raises(alsoasked.UnexpectedResponseError) as caught_decode:
         _ = client(decode_failure).get_account()
-    assert "[redacted]" in (caught_decode.value.body_excerpt or "")
-    assert_no_key(caught_decode.value)
+    assert caught_decode.value.body_excerpt == f"not json {KEY}"
+
+
+def test_the_key_is_absent_from_sdk_messages_client_forms_and_transport_causes() -> None:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            403,
+            json={
+                "status": "invalid_api_key",
+                "message": "The API key provided is invalid.",
+            },
+        )
+
+    sdk = client(handler)
+    for form in (str(sdk), repr(sdk), repr(vars(sdk)), *string_forms(sdk)):
+        assert KEY not in form, form
+    with pytest.raises(alsoasked.AuthenticationError) as caught:
+        _ = sdk.get_search(SEARCH_ID)
+    assert_no_key(caught.value)
+
+    def reset(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError(f"failed for X-Api-Key: {KEY}", request=request)
+
+    with pytest.raises(alsoasked.APIConnectionError) as transport_error:
+        _ = client(reset).get_account()
+    assert_no_key(transport_error.value)
+    assert transport_error.value.__cause__ is not None
+    assert "X-Api-Key" in str(transport_error.value.__cause__)
+    assert "[redacted]" in str(transport_error.value.__cause__)
+    assert KEY not in repr(transport_error.value.__cause__)
+    assert KEY not in str(transport_error.value.__cause__)
+    assert KEY not in pickle.dumps(transport_error.value).decode("utf-8", errors="replace")
 
 
 def test_a_short_key_does_not_mangle_the_sdks_own_message_text() -> None:

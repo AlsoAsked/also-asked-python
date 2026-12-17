@@ -274,8 +274,8 @@ with AlsoAskedClient.from_env(environment=Environment.SANDBOX, max_retries=0) as
 | `logger` | none | A callable that receives one human-readable diagnostic string per request attempt, retry or response. It never includes your API key or signing key. |
 
 Every method that calls the API also takes `request_timeout=`, `max_retries=` and `max_retry_wait=` overrides for that
-call, including its retries and polls. It also takes `deadline=`, a number of seconds that bounds the whole call,
-retries included; the async client has none, so use `asyncio.timeout()` there. `perform_search()` and
+call, including its retries and polls. Both clients also take `deadline=`, a number of seconds that bounds the whole
+call, retries included; the async client can still be cancelled with `asyncio.timeout()`. `perform_search()` and
 `wait_for_search()` take `wait_timeout=`, 20 minutes by default. Timeouts are httpx2's native per-operation timeouts,
 not totals: a trickling server can extend a call while each read stays inside the timeout, and reading a response
 body uses the read timeout with a 30-second inactivity limit. `deadline` and `wait_timeout` lower each attempt's

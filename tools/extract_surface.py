@@ -91,6 +91,12 @@ def class_members(qualified: str, cls: type[object]) -> list[Entry]:
         if kind != "constant":
             method = cast("Callable[..., object]", getattr(cls, name))
             entries += arguments([qualified, name], method)
+    if issubclass(cls, BaseException):
+        listed = {entry["symbol"] for entry in entries if entry["owner"] == owner}
+        for parameter in inspect.signature(cls.__init__).parameters.values():
+            if parameter.name in SKIPPED_PARAMETERS or parameter.name in listed:
+                continue
+            entries.append(entry(owner, parameter.name, "property"))
     return entries
 
 

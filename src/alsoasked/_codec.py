@@ -144,7 +144,7 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
     if not isinstance(search_id, str):
         msg = "response has no search id"
         raise DecodeError(msg)
-    return Search(
+    search = Search(
         id=search_id,
         language=_optional_text(data.get("language")),
         region=_optional_text(data.get("region")),
@@ -158,8 +158,9 @@ def decode_search(wire: object, *, meta: ResponseMeta | None = None) -> Search:
         cached_at=parse_datetime(data.get("cached_at")),
         queries=tuple(decode_query(item) for item in _list(data.get("queries"))),
         meta=meta,
-        _queries_present=data.get("queries") is not None,
     )
+    object.__setattr__(search, "_queries_present", data.get("queries") is not None)
+    return search
 
 
 def decode_search_summary(wire: object) -> SearchSummary:

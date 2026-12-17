@@ -255,7 +255,7 @@ class Query:
 class Search:
     """A search, as ``get_search``, ``perform_search`` and webhook events return it.
 
-    A deleted search has ``is_deleted`` set, ``id``, ``created_at`` and ``updated_at`` (the
+    A deleted search has ``deleted`` set, ``id``, ``created_at`` and ``updated_at`` (the
     deletion time), and ``None`` or empty values elsewhere.
 
     Attributes:
@@ -270,7 +270,7 @@ class Search:
         created_at: When the search was created.
         updated_at: When the search last changed (for a deleted search, the deletion time).
         cached_at: When the stored results were fetched, or ``None``.
-        queries: One query per unique term. ``is_complete`` and ``is_deleted`` say why it may be
+        queries: One query per unique term. ``is_complete`` and ``deleted`` say why it may be
             empty.
         meta: The response metadata, or ``None`` for a search parsed from a webhook event.
     """
@@ -288,9 +288,7 @@ class Search:
     cached_at: dt.datetime | None
     queries: tuple[Query, ...]
     meta: ResponseMeta | None = dataclasses.field(default=None, compare=False)
-    _queries_present: bool = dataclasses.field(
-        default=True, repr=False, compare=False, kw_only=True
-    )
+    _queries_present: bool = dataclasses.field(default=True, init=False, repr=False, compare=False)
 
     @property
     def is_complete(self) -> bool:
@@ -308,16 +306,6 @@ class Search:
         if self.status in _RUNNING_STATUSES:
             return False
         return self._queries_present
-
-    @property
-    def is_deleted(self) -> bool:
-        """Whether the search was deleted.
-
-        Examples:
-            >>> search.is_deleted
-            False
-        """
-        return self.deleted
 
     def results_depth_first(self) -> Iterator[Result]:
         """Return every result of every query in pre-order, so one loop prints every question.
@@ -339,7 +327,7 @@ class SearchSummary:
     """One item of the search history, from ``list_searches`` and ``iterate_searches``.
 
     The API reference calls this schema ``Search``. It has the terms but no queries; call
-    ``get_search`` for the results. Deleted searches appear too, with ``is_deleted`` set.
+    ``get_search`` for the results. Deleted searches appear too, with ``deleted`` set.
 
     Attributes:
         id: The search ID.
@@ -368,16 +356,6 @@ class SearchSummary:
     updated_at: dt.datetime
     cached_at: dt.datetime | None
     terms: tuple[str, ...]
-
-    @property
-    def is_deleted(self) -> bool:
-        """Whether the search was deleted.
-
-        Examples:
-            >>> summary.is_deleted
-            False
-        """
-        return self.deleted
 
 
 @final

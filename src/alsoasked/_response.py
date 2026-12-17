@@ -2,10 +2,9 @@
 
 import datetime as dt
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 
-from alsoasked._messages import redact_text
 from alsoasked._models import RateLimit, ResponseMeta
 
 
@@ -19,10 +18,6 @@ class Response:
     ray_ids: tuple[str, ...] = ()
     attempts: int = 0
     unsupported_encoding: str | None = None
-    secret: str | None = field(default=None, repr=False, compare=False)
-
-    def redact(self, text: str) -> str:
-        return redact_text(text, self.secret)
 
     def header(self, name: str) -> str | None:
         lower = name.lower()
@@ -36,8 +31,7 @@ class Response:
         return value
 
     def display_header(self, name: str) -> str | None:
-        value = self.header(name)
-        return None if value is None else self.redact(value)
+        return self.header(name)
 
     @property
     def replayed(self) -> bool:

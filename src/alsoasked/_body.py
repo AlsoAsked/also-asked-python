@@ -17,7 +17,6 @@ from alsoasked._decoding import (
     encoding_validator,
     unsupported_encoding,
 )
-from alsoasked._messages import redact_text
 from alsoasked._response import Response
 
 if sys.version_info >= (3, 12):
@@ -58,10 +57,9 @@ class _ObservingStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
 
 @final
 class BodyReader:
-    def __init__(self, clock: Clock, inactivity_limit: float, secret: str | None = None) -> None:
+    def __init__(self, clock: Clock, inactivity_limit: float) -> None:
         self.clock: Clock = clock
         self.inactivity_limit: float = inactivity_limit
-        self.secret: str | None = secret
 
     def read_response(
         self,
@@ -85,12 +83,15 @@ class BodyReader:
         self,
         raw: httpx2.Response,
         *,
+        deadline: Deadline | None = None,
         wait_deadline: Deadline | None = None,
     ) -> Response:
-        self.apply_body_timeout(raw, deadline=None, wait_deadline=wait_deadline)
+        self.apply_body_timeout(raw, deadline=deadline, wait_deadline=wait_deadline)
         try:
-            async with asyncio.timeout(least_remaining(wait_deadline)):
-                body = await self.read_body_bytes_async(raw, wait_deadline=wait_deadline)
+            async with asyncio.timeout(least_remaining(deadline, wait_deadline)):
+                body = await self.read_body_bytes_async(
+                    raw, deadline=deadline, wait_deadline=wait_deadline
+                )
         except UnsupportedEncodingError as exc:
             return self.response_from_raw(raw, exc.body, unsupported_encoding=exc.encoding)
         except TimeoutError as exc:
@@ -139,7 +140,10 @@ class BodyReader:
 
     @staticmethod
     async def read_body_bytes_async(
-        raw: httpx2.Response, *, wait_deadline: Deadline | None = None
+        raw: httpx2.Response,
+        *,
+        deadline: Deadline | None = None,
+        wait_deadline: Deadline | None = None,
     ) -> bytes:
         encoding = raw.headers.get("Content-Encoding")
         unsupported = unsupported_encoding(encoding)
@@ -153,7 +157,7 @@ class BodyReader:
         if unsupported is not None:
             chunks: list[bytes] = []
             async for chunk in raw.aiter_raw():
-                BodyReader.check_body_bounds(None, wait_deadline)
+                BodyReader.check_body_bounds(deadline, wait_deadline)
                 chunks.append(chunk)
             exc = UnsupportedEncodingError(unsupported)
             exc.body = b"".join(chunks)
@@ -163,7 +167,7 @@ class BodyReader:
             raw.stream = _ObservingStream(raw.stream, validator.feed)
         decoded: list[bytes] = []
         async for chunk in raw.aiter_bytes():
-            BodyReader.check_body_bounds(None, wait_deadline)
+            BodyReader.check_body_bounds(deadline, wait_deadline)
             decoded.append(chunk)
         if validator is not None:
             validator.finish()
@@ -201,18 +205,13 @@ class BodyReader:
         self, raw: httpx2.Response, body: bytes, *, unsupported_encoding: str | None = None
     ) -> Response:
         return Response(
-            unsupported_encoding=(
-                None
-                if unsupported_encoding is None
-                else redact_text(unsupported_encoding, self.secret)
-            ),
+            unsupported_encoding=unsupported_encoding,
             status=raw.status_code,
             headers=[
                 (key.decode("latin-1"), value.decode("latin-1")) for key, value in raw.headers.raw
             ],
             body=body,
             arrived_at=self.clock.now(),
-            secret=self.secret,
         )
 
 

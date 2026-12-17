@@ -8,11 +8,16 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Added
 
+- Both clients accept `deadline=` on every API method, and error fields are plain attributes.
 - Add a `logger` client option that receives human-readable diagnostics for requests and retries, without secrets.
 - Every API method accepts `request_timeout`, `max_retries` and `max_retry_wait` overrides for that call.
 
 ### Changed
 
+- `Search` and `SearchSummary` drop the duplicate `is_deleted` helper; use `deleted`.
+- Server-supplied response text and headers are returned as received; SDK-generated messages, logs and
+  transport causes still never contain the API key.
+- The `Search` constructor no longer exposes the internal `_queries_present` keyword.
 - Response JSON numbers and timestamps are decoded with Python's standard parsers; fractional or
   out-of-range integers and zone-less timestamps read as missing.
 - Compressed responses are decoded by httpx2; an unknown `Content-Encoding` still raises

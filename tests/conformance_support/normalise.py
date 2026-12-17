@@ -35,7 +35,6 @@ def normalise_value(value: Any) -> Any:
             "cachedAt": _time(value.cached_at),
             "queries": [normalise_value(query) for query in value.queries],
             "isComplete": value.is_complete,
-            "isDeleted": value.is_deleted,
             "resultsDepthFirst": [
                 list(position)
                 for query in value.queries
@@ -58,7 +57,6 @@ def normalise_value(value: Any) -> Any:
             "updatedAt": _time(value.updated_at),
             "cachedAt": _time(value.cached_at),
             "terms": list(value.terms),
-            "isDeleted": value.is_deleted,
         }
     if isinstance(value, alsoasked.SearchPage):
         return {

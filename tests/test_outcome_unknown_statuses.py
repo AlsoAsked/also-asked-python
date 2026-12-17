@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import httpx2
 import pytest
@@ -75,7 +75,7 @@ def test_a_typed_body_on_its_own_status_proves_no_search_exists(
 ) -> None:
     with pytest.raises(error_class) as caught:
         _ = call(_client(_typed(status, body_type)))
-    assert not isinstance(caught.value, alsoasked.SearchOutcomeUnknownError)
+    assert not isinstance(cast("object", caught.value), alsoasked.SearchOutcomeUnknownError)
 
 
 @pytest.mark.parametrize("call", CALLS)

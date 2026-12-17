@@ -25,14 +25,7 @@ from alsoasked._errors import (
     ValidationError,
 )
 from alsoasked._failures import outcome_unknown_error, unexpected_response_error
-from alsoasked._messages import (
-    RequestIdentity,
-    body_excerpt,
-    redact_identity,
-    redact_json,
-    redact_meta,
-    redact_text,
-)
+from alsoasked._messages import RequestIdentity, body_excerpt
 from alsoasked._models import FieldError, ResponseMeta
 from alsoasked._policy import is_server_error
 from alsoasked._response import Response, parse_retry_after, response_meta
@@ -146,9 +139,6 @@ def with_body_ray_id(
 
 @final
 class ResponseErrors:
-    def __init__(self, api_key: str = "") -> None:
-        self._api_key: str = api_key
-
     def typed_body(self, response: Response) -> tuple[str | None, dict[str, object] | None]:
         try:
             body = self.body_json(response)
@@ -189,28 +179,20 @@ class ResponseErrors:
             replayed=response.replayed if is_post else False,
         )
         meta = with_body_ray_id(meta, body, response.status)
-        identity = redact_identity(identity, self._api_key)
-        meta = redact_meta(meta, self._api_key)
         classified = classify_response(response, body_type, body)
         cls = classified.cls
         if cls is NotFoundError:
             # The search is gone, so the sentence that says to keep waiting for it would 404 again.
             identity = dataclasses.replace(identity, known_search_id=None)
         message = (
-            redact_text(classified.typed_message, self._api_key)
+            classified.typed_message
             if classified.typed_message is not None
             else self.untyped_message(response, body, retry_after)
         )
         message += self._wait_sentence(cls, classified.typed_message, response, body, retry_after)
         message += identity.suffix
-        allow = None if classified.allow is None else redact_text(classified.allow, self._api_key)
-        field_errors = tuple(
-            FieldError(
-                field=None if error.field is None else redact_text(error.field, self._api_key),
-                message=redact_text(error.message, self._api_key),
-            )
-            for error in classified.field_errors
-        )
+        allow = classified.allow
+        field_errors = classified.field_errors
         if search_state is not None:
             search_state.last_meta = meta
             search_state.last_retry_after = retry_after
@@ -218,7 +200,7 @@ class ResponseErrors:
         error = cls(
             message,
             status_code=status,
-            type=None if body_type is None else redact_text(body_type, self._api_key),
+            type=body_type,
             request_ids=identity.request_ids,
             ray_ids=identity.ray_ids,
             attempts=attempts,
@@ -286,18 +268,15 @@ class ResponseErrors:
     ) -> str:
         status = response.status
         if response.unsupported_encoding is not None:
-            encoding = redact_text(response.unsupported_encoding, self._api_key)
+            encoding = response.unsupported_encoding
             return (
                 f"The response used the Content-Encoding {encoding!r}, which this SDK can't decode."
             )
         content_type = self.content_type(response)
         if body is not None:
             if _is_json_integer(body.get("status")):
-                code = redact_text(_cloudflare_code(body.get("error_code")), self._api_key)
-                ray = redact_text(
-                    response.identifier("CF-Ray") or _body_ray_id(body) or "unknown",
-                    self._api_key,
-                )
+                code = _cloudflare_code(body.get("error_code"))
+                ray = response.identifier("CF-Ray") or _body_ray_id(body) or "unknown"
                 if status == HTTPStatus.TOO_MANY_REQUESTS and retry_after is not None:
                     return (
                         f"Cloudflare returned error {code} ({status}). Ray ID {ray}. "
@@ -306,7 +285,7 @@ class ResponseErrors:
                 return f"Cloudflare returned error {code} ({status}). Ray ID {ray}."
             message = body.get("message")
             if isinstance(message, str):
-                return redact_text(message, self._api_key)
+                return message
         if status in {404, 405}:
             return (
                 f"The AlsoAsked API didn't send this {status} response. "
@@ -337,16 +316,10 @@ class ResponseErrors:
             replayed=response.replayed if is_post else False,
         )
         _, raw_body = self.typed_body(response)
-        body = (
-            None
-            if raw_body is None
-            else cast("dict[str, object]", redact_json(raw_body, self._api_key))
-        )
+        body = raw_body
         meta = with_body_ray_id(meta, body, response.status)
-        identity = redact_identity(identity, self._api_key)
-        meta = redact_meta(meta, self._api_key)
         raw_location = response.header("Location")
-        location = None if raw_location is None else redact_text(raw_location, self._api_key)
+        location = raw_location
         message = (
             f"The API redirected to {location}; redirects are never followed."
             if location is not None
@@ -416,16 +389,8 @@ class ResponseErrors:
             meta = self.decode_response(response, idempotency_key=state.idempotency_key)
         if body is None and meta.ray_id is None:
             _, raw_body = self.typed_body(response)
-            body = (
-                None
-                if raw_body is None
-                else cast("dict[str, object]", redact_json(raw_body, self._api_key))
-            )
-        elif body is not None:
-            body = cast("dict[str, object]", redact_json(body, self._api_key))
+            body = raw_body
         meta = with_body_ray_id(meta, body, response.status)
-        identity = redact_identity(identity, self._api_key)
-        meta = redact_meta(meta, self._api_key)
         raise outcome_unknown_error(
             state,
             attempts=attempts,
@@ -459,8 +424,7 @@ class ResponseErrors:
         return decode_response_json(response.body, response.unsupported_encoding)
 
     def body_excerpt(self, body: bytes) -> str:
-        return body_excerpt(body, self._api_key)
+        return body_excerpt(body)
 
     def content_type(self, response: Response) -> str | None:
-        value = response.header("Content-Type")
-        return None if value is None else redact_text(value, self._api_key)
+        return response.header("Content-Type")

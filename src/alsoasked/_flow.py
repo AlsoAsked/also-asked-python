@@ -23,8 +23,6 @@ from alsoasked._messages import (
     RequestIdentity,
     body_excerpt,
     decode_failure_message,
-    redact_identity,
-    redact_meta,
 )
 from alsoasked._models import (
     Account,
@@ -44,16 +42,13 @@ def response_json(response: Response) -> object:
 def response_identity(
     response: Response, method: str, path: str, *, known_search_id: str | None = None
 ) -> RequestIdentity:
-    return redact_identity(
-        RequestIdentity(
-            response.request_ids,
-            response.ray_ids,
-            method,
-            path,
-            last_response_at=response.arrived_at,
-            known_search_id=known_search_id,
-        ),
-        response.secret,
+    return RequestIdentity(
+        response.request_ids,
+        response.ray_ids,
+        method,
+        path,
+        last_response_at=response.arrived_at,
+        known_search_id=known_search_id,
     )
 
 
@@ -72,7 +67,6 @@ def unexpected_decode(
     identity = response_identity(
         response, method, path, known_search_id=search_id if search_known else None
     )
-    meta = redact_meta(meta, response.secret)
     return unexpected_response_error(
         decode_failure_message(
             response.status,
@@ -86,7 +80,7 @@ def unexpected_decode(
         attempts=response.attempts,
         key=key,
         content_type=response.display_header("Content-Type"),
-        excerpt=body_excerpt(response.body, response.secret),
+        excerpt=body_excerpt(response.body),
         retry_after=parse_retry_after(response, now=response.arrived_at),
         search_id=search_id,
         cause=cause,
@@ -153,14 +147,14 @@ def started_search(
             resend_key=key if state.ambiguous else None,
         ) from exc
     retry_after = parse_retry_after(response, now=response.arrived_at)
-    if search.is_deleted:
+    if search.deleted:
         if not wait:
             return search, True
         raise deleted_error(
             search.id,
             key=key,
             identity=response_identity(response, "POST", "/search"),
-            meta=redact_meta(meta, response.secret),
+            meta=meta,
             while_waiting=False,
             retry_after=retry_after,
         )
@@ -197,12 +191,12 @@ def polled_search(
     state.last_search = search
     state.last_meta = meta
     state.last_retry_after = parse_retry_after(response, now=response.arrived_at)
-    if search.is_deleted:
+    if search.deleted:
         raise deleted_error(
             search.id,
             key=key,
             identity=response_identity(response, "GET", path),
-            meta=redact_meta(meta, response.secret),
+            meta=meta,
             while_waiting=True,
             retry_after=state.last_retry_after,
         )
@@ -212,11 +206,7 @@ def polled_search(
 
 
 def wait_timed_out(
-    state: SearchState,
-    search_id: str,
-    *,
-    not_sent: bool = False,
-    secret: str | None = None,
+    state: SearchState, search_id: str, *, not_sent: bool = False
 ) -> SearchWaitTimeoutError:
     identity = state.last_identity
     if not_sent:
@@ -227,9 +217,7 @@ def wait_timed_out(
             path=f"/search/{search_id}",
             not_sent=True,
         )
-    if identity is not None:
-        identity = redact_identity(identity, secret)
-    meta = None if not_sent or state.last_meta is None else redact_meta(state.last_meta, secret)
+    meta = None if not_sent else state.last_meta
     return wait_timeout_error(
         search_id,
         key=state.idempotency_key,

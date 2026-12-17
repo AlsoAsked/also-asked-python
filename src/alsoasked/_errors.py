@@ -1,13 +1,12 @@
 """The error classes.
 
 Every class extends ``AlsoAskedError``; classes for API responses extend ``APIError``. The fields
-are read-only properties. A class's fields include its parents' fields. The stack's exception is
-only ``__cause__``, never an attribute.
+are plain attributes. A class's fields include its parents' fields. The stack's exception is only
+``__cause__``, never an attribute.
 """
 
 import datetime as dt
 import sys
-from dataclasses import dataclass
 from typing import Required, TypedDict, Unpack, cast
 
 if sys.version_info >= (3, 12):
@@ -43,14 +42,6 @@ __all__ = [
     "WebhookMalformedBodyError",
     "WebhookVerificationError",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class _AttemptInfo:
-    request_ids: tuple[str, ...] = ()
-    ray_ids: tuple[str, ...] = ()
-    attempts: int = 0
-    idempotency_key: str | None = None
 
 
 def _resolve_request_id(request_id: str | None, request_ids: tuple[str, ...]) -> str | None:
@@ -91,14 +82,14 @@ class AlsoAskedError(Exception):
             cause: The stack's exception, attached only as ``__cause__``.
         """
         super().__init__(message)
-        self._message: str = message
-        self._retryable: bool = retryable
-        self._request_id: str | None = request_id
-        self._ray_id: str | None = ray_id
-        self._credits: int | None = credits
-        self._rate_limit: RateLimit | None = rate_limit
-        self._retry_after: float | None = retry_after
-        self._search_id: str | None = search_id
+        self.message: str = message
+        self.retryable: bool = retryable
+        self.request_id: str | None = request_id
+        self.ray_id: str | None = ray_id
+        self.credits: int | None = credits
+        self.rate_limit: RateLimit | None = rate_limit
+        self.retry_after: float | None = retry_after
+        self.search_id: str | None = search_id
         if cause is not None:
             self.__cause__: BaseException | None = cause
 
@@ -109,7 +100,7 @@ class AlsoAskedError(Exception):
         Returns:
             The class, its constructor-free argument, and the secret-free state.
         """
-        return (_rebuild_error, (type(self), self._message), self.__getstate__())
+        return (_rebuild_error, (type(self), self.message), self.__getstate__())
 
     @override
     def __getstate__(self) -> dict[str, object]:
@@ -130,7 +121,7 @@ class AlsoAskedError(Exception):
         if state is None:
             return
         self.__dict__.update(state)
-        Exception.__init__(self, self._message)
+        Exception.__init__(self, self.message)
 
     @override
     def __str__(self) -> str:
@@ -139,7 +130,7 @@ class AlsoAskedError(Exception):
         Returns:
             The message.
         """
-        return self._message
+        return self.message
 
     @override
     def __repr__(self) -> str:
@@ -148,52 +139,7 @@ class AlsoAskedError(Exception):
         Returns:
             The class name and the message.
         """
-        return f"{type(self).__name__}({self._message!r})"
-
-    @property
-    def message(self) -> str:
-        """The message. It never contains the API key or the webhook signing key."""
-        return self._message
-
-    @property
-    def retryable(self) -> bool:
-        """Whether sending this exact call again is safe.
-
-        It is false for every error ``perform_search`` raises once its search exists, whatever the
-        class: the call would create a second search. Call ``wait_for_search`` with ``search_id``
-        instead; its own errors keep the class's value.
-        """
-        return self._retryable
-
-    @property
-    def request_id(self) -> str | None:
-        """The last ``X-Request-Id`` seen, or ``None`` when no response had one."""
-        return self._request_id
-
-    @property
-    def ray_id(self) -> str | None:
-        """The last Cloudflare Ray ID seen, or ``None``."""
-        return self._ray_id
-
-    @property
-    def credits(self) -> int | None:
-        """The account's credits from the last response's header, or ``None``."""
-        return self._credits
-
-    @property
-    def rate_limit(self) -> RateLimit | None:
-        """The rate limit from the last response's headers, or ``None``."""
-        return self._rate_limit
-
-    @property
-    def retry_after(self) -> float | None:
-        """The last response's ``Retry-After`` in seconds, or ``None``."""
-        return self._retry_after
-
-    @property
-    def search_id(self) -> str | None:
-        """The search ID when the call was waiting on a known search, or ``None``."""
-        return self._search_id
+        return f"{type(self).__name__}({self.message!r})"
 
 
 class ConfigurationError(AlsoAskedError):
@@ -228,12 +174,7 @@ class InvalidArgumentError(AlsoAskedError):
         """
         text = message if message is not None else f"Invalid argument {argument}."
         super().__init__(text, retryable=False)
-        self._argument: str = argument
-
-    @property
-    def argument(self) -> str:
-        """The name of the argument that failed the local check."""
-        return self._argument
+        self.argument: str = argument
 
 
 class APIError(AlsoAskedError):
@@ -301,55 +242,16 @@ class APIError(AlsoAskedError):
             search_id=search_id,
             cause=cause,
         )
-        self._type: str | None = type
-        self._status_code: int = status_code
-        self._attempt: _AttemptInfo = _AttemptInfo(
-            tuple(request_ids), tuple(ray_ids), attempts, idempotency_key
-        )
-        self._content_type: str | None = content_type
-        self._body_excerpt: str | None = body_excerpt
-        self._allow: str | None = allow
-        self._field_errors: tuple[FieldError, ...] = field_errors
-
-    @property
-    def request_ids(self) -> tuple[str, ...]:
-        """Every request ID seen, in order."""
-        return self._attempt.request_ids
-
-    @property
-    def ray_ids(self) -> tuple[str, ...]:
-        """Every Ray ID seen, in order."""
-        return self._attempt.ray_ids
-
-    @property
-    def attempts(self) -> int:
-        """The number of attempts sent."""
-        return self._attempt.attempts
-
-    @property
-    def idempotency_key(self) -> str | None:
-        """The idempotency key the call sent, or ``None`` when it sent none."""
-        return self._attempt.idempotency_key
-
-    @property
-    def type(self) -> str | None:
-        """The error type from the body's ``status`` field, or ``None`` for an untyped body."""
-        return self._type
-
-    @property
-    def status_code(self) -> int:
-        """The HTTP status code of the last response."""
-        return self._status_code
-
-    @property
-    def content_type(self) -> str | None:
-        """The last response's ``Content-Type`` for an untyped body, or ``None``."""
-        return self._content_type
-
-    @property
-    def body_excerpt(self) -> str | None:
-        """A text excerpt of an untyped body, at most 500 code points, or ``None``."""
-        return self._body_excerpt
+        self.type: str | None = type
+        self.status_code: int = status_code
+        self.request_ids: tuple[str, ...] = tuple(request_ids)
+        self.ray_ids: tuple[str, ...] = tuple(ray_ids)
+        self.attempts: int = attempts
+        self.idempotency_key: str | None = idempotency_key
+        self.content_type: str | None = content_type
+        self.body_excerpt: str | None = body_excerpt
+        self.allow: str | None = allow
+        self.field_errors: tuple[FieldError, ...] = field_errors
 
 
 class AuthenticationError(APIError):
@@ -387,11 +289,6 @@ class UnknownEndpointError(APIError):
 class MethodNotAllowedError(APIError):
     """The endpoint doesn't accept the method (``method_not_allowed``). Never retryable."""
 
-    @property
-    def allow(self) -> str | None:
-        """The response's ``Allow`` header, or ``None``."""
-        return self._allow
-
 
 class ValidationError(APIError):
     """The server rejected an input (``validation``, 422), with the fields in ``field_errors``.
@@ -399,11 +296,6 @@ class ValidationError(APIError):
     Its name is also used by pydantic, Django and jsonschema, so catch it as
     ``alsoasked.ValidationError``. Never retryable.
     """
-
-    @property
-    def field_errors(self) -> tuple[FieldError, ...]:
-        """The fields the server rejected, with wire field names; empty when absent."""
-        return self._field_errors
 
 
 class IdempotencyKeyMismatchError(APIError):
@@ -457,15 +349,7 @@ class RateLimitError(APIError):
             **kwargs: The API error fields.
         """
         super().__init__(message, **kwargs)
-        self._page: int | None = page
-
-    def _set_resume_page(self, page: int) -> None:
-        self._page = page
-
-    @property
-    def page(self) -> int | None:
-        """The page to resume ``iterate_searches`` from, or ``None`` outside it."""
-        return self._page
+        self.page: int | None = page
 
 
 class ServerError(APIError):
@@ -533,53 +417,14 @@ class UnexpectedResponseError(AlsoAskedError):
             search_id=search_id,
             cause=cause,
         )
-        self._status_code: int = status_code
-        self._attempt: _AttemptInfo = _AttemptInfo(
-            tuple(request_ids), tuple(ray_ids), attempts, idempotency_key
-        )
-        self._content_type: str | None = content_type
-        self._body_excerpt: str | None = body_excerpt
-        self._location: str | None = location
-
-    @property
-    def request_ids(self) -> tuple[str, ...]:
-        """Every request ID seen, in order."""
-        return self._attempt.request_ids
-
-    @property
-    def ray_ids(self) -> tuple[str, ...]:
-        """Every Ray ID seen, in order."""
-        return self._attempt.ray_ids
-
-    @property
-    def attempts(self) -> int:
-        """The number of attempts sent."""
-        return self._attempt.attempts
-
-    @property
-    def idempotency_key(self) -> str | None:
-        """The idempotency key the call sent, or ``None`` when it sent none."""
-        return self._attempt.idempotency_key
-
-    @property
-    def status_code(self) -> int:
-        """The HTTP status code of the last response."""
-        return self._status_code
-
-    @property
-    def content_type(self) -> str | None:
-        """The last response's ``Content-Type`` for an untyped body, or ``None``."""
-        return self._content_type
-
-    @property
-    def body_excerpt(self) -> str | None:
-        """A text excerpt of an untyped body, at most 500 code points, or ``None``."""
-        return self._body_excerpt
-
-    @property
-    def location(self) -> str | None:
-        """The ``Location`` of a 3xx response, or ``None``."""
-        return self._location
+        self.status_code: int = status_code
+        self.request_ids: tuple[str, ...] = tuple(request_ids)
+        self.ray_ids: tuple[str, ...] = tuple(ray_ids)
+        self.attempts: int = attempts
+        self.idempotency_key: str | None = idempotency_key
+        self.content_type: str | None = content_type
+        self.body_excerpt: str | None = body_excerpt
+        self.location: str | None = location
 
 
 class APIConnectionError(AlsoAskedError):
@@ -634,29 +479,10 @@ class APIConnectionError(AlsoAskedError):
             search_id=search_id,
             cause=cause,
         )
-        self._attempt: _AttemptInfo = _AttemptInfo(
-            tuple(request_ids), tuple(ray_ids), attempts, idempotency_key
-        )
-
-    @property
-    def request_ids(self) -> tuple[str, ...]:
-        """Every request ID seen, in order."""
-        return self._attempt.request_ids
-
-    @property
-    def ray_ids(self) -> tuple[str, ...]:
-        """Every Ray ID seen, in order."""
-        return self._attempt.ray_ids
-
-    @property
-    def attempts(self) -> int:
-        """The number of attempts sent."""
-        return self._attempt.attempts
-
-    @property
-    def idempotency_key(self) -> str | None:
-        """The idempotency key the call sent, or ``None`` when it sent none."""
-        return self._attempt.idempotency_key
+        self.request_ids: tuple[str, ...] = tuple(request_ids)
+        self.ray_ids: tuple[str, ...] = tuple(ray_ids)
+        self.attempts: int = attempts
+        self.idempotency_key: str | None = idempotency_key
 
 
 class APITimeoutError(APIConnectionError):
@@ -727,48 +553,13 @@ class SearchOutcomeUnknownError(AlsoAskedError):
             search_id=search_id,
             cause=cause,
         )
-        self._idempotency_key: str = idempotency_key
-        self._search_inputs: SearchInputs = search_inputs
-        self._first_sent_at: dt.datetime = first_sent_at
-        self._retry_before: dt.datetime = retry_before
-        self._attempt: _AttemptInfo = _AttemptInfo(
-            tuple(request_ids), tuple(ray_ids), attempts, idempotency_key
-        )
-
-    @property
-    def request_ids(self) -> tuple[str, ...]:
-        """Every request ID seen, in order."""
-        return self._attempt.request_ids
-
-    @property
-    def ray_ids(self) -> tuple[str, ...]:
-        """Every Ray ID seen, in order."""
-        return self._attempt.ray_ids
-
-    @property
-    def attempts(self) -> int:
-        """The number of attempts sent."""
-        return self._attempt.attempts
-
-    @property
-    def idempotency_key(self) -> str:
-        """The idempotency key to resend with."""
-        return self._idempotency_key
-
-    @property
-    def search_inputs(self) -> SearchInputs:
-        """The terms and inputs as sent in the request body, never headers, for the resend."""
-        return self._search_inputs
-
-    @property
-    def first_sent_at(self) -> dt.datetime:
-        """When the first attempt was sent."""
-        return self._first_sent_at
-
-    @property
-    def retry_before(self) -> dt.datetime:
-        """The time to resend by: 24 hours after the first attempt."""
-        return self._retry_before
+        self.idempotency_key: str = idempotency_key
+        self.search_inputs: SearchInputs = search_inputs
+        self.first_sent_at: dt.datetime = first_sent_at
+        self.retry_before: dt.datetime = retry_before
+        self.request_ids: tuple[str, ...] = tuple(request_ids)
+        self.ray_ids: tuple[str, ...] = tuple(ray_ids)
+        self.attempts: int = attempts
 
 
 class SearchWaitTimeoutError(AlsoAskedError):
@@ -818,20 +609,9 @@ class SearchWaitTimeoutError(AlsoAskedError):
             retry_after=retry_after,
             search_id=search_id,
         )
-        self._last_search: Search | None = last_search
-        self._attempt: _AttemptInfo = _AttemptInfo(
-            tuple(request_ids), tuple(ray_ids), 0, idempotency_key
-        )
-
-    @property
-    def idempotency_key(self) -> str | None:
-        """The idempotency key the call sent, or ``None`` when it sent none."""
-        return self._attempt.idempotency_key
-
-    @property
-    def last_search(self) -> Search | None:
-        """The last search seen while waiting, or ``None``."""
-        return self._last_search
+        _ = ray_ids
+        self.last_search: Search | None = last_search
+        self.idempotency_key: str | None = idempotency_key
 
 
 class SearchDeletedError(AlsoAskedError):
@@ -878,14 +658,8 @@ class SearchDeletedError(AlsoAskedError):
             rate_limit=rate_limit,
             retry_after=retry_after,
         )
-        self._attempt: _AttemptInfo = _AttemptInfo(
-            tuple(request_ids), tuple(ray_ids), 0, idempotency_key
-        )
-
-    @property
-    def idempotency_key(self) -> str | None:
-        """The idempotency key the call sent, or ``None`` when it sent none."""
-        return self._attempt.idempotency_key
+        _ = ray_ids
+        self.idempotency_key: str | None = idempotency_key
 
 
 class WebhookVerificationError(AlsoAskedError):
@@ -902,12 +676,7 @@ class WebhookVerificationError(AlsoAskedError):
             message: The message the error carries.
         """
         super().__init__(message, retryable=False)
-        self._reason: str = reason
-
-    @property
-    def reason(self) -> str:
-        """Why verification failed, a raw string; compare it with ``WebhookVerificationReason``."""
-        return self._reason
+        self.reason: str = reason
 
 
 class WebhookMalformedBodyError(AlsoAskedError):
@@ -942,12 +711,7 @@ class WebhookBodyTooLargeError(AlsoAskedError):
         super().__init__(
             f"The webhook body is larger than the {max_body_bytes} byte limit.", retryable=False
         )
-        self._max_body_bytes: int = max_body_bytes
-
-    @property
-    def max_body_bytes(self) -> int:
-        """The body cap in bytes that the read went past."""
-        return self._max_body_bytes
+        self.max_body_bytes: int = max_body_bytes
 
 
 def _rebuild_error(cls: type[AlsoAskedError], message: str) -> AlsoAskedError:

@@ -5,7 +5,7 @@ Each rejected line carries a mypy ignore comment. mypy's ``warn_unused_ignores``
 the type check.
 """
 
-from alsoasked import AlsoAskedClient, AsyncAlsoAskedClient
+from alsoasked import AlsoAskedClient
 
 
 def terms_reject_sets(client: AlsoAskedClient) -> None:
@@ -20,8 +20,3 @@ def terms_reject_sets(client: AlsoAskedClient) -> None:
 def options_are_keyword_only(client: AlsoAskedClient) -> None:
     """Options can't be passed by position."""
     client.perform_search("coffee", "en")  # type: ignore[call-arg]
-
-
-async def async_client_has_no_deadline(client: AsyncAlsoAskedClient) -> None:
-    """The asyncio client uses asyncio timeouts, not a deadline option."""
-    await client.get_account(deadline=5.0)  # type: ignore[call-arg]

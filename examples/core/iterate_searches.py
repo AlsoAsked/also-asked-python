@@ -16,7 +16,7 @@ with AlsoAskedClient.from_env(max_retry_wait=0) as client:
             for summary in client.iterate_searches(page=page, count=2):
                 if summary.id not in seen:
                     seen.add(summary.id)
-                    print(f"{summary.id}: {'deleted' if summary.is_deleted else summary.status}")
+                    print(f"{summary.id}: {'deleted' if summary.deleted else summary.status}")
             break
         except alsoasked.RateLimitError as error:
             print(f"Rate limited; retry after {error.retry_after} seconds")

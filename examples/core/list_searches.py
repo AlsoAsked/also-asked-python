@@ -1,4 +1,4 @@
-# snippet:start list_searches op.listSearches helper.SearchSummary.isDeleted
+# snippet:start list_searches op.listSearches
 """List one page of search history and read the rate limit from its response."""
 
 from alsoasked import AlsoAskedClient
@@ -6,7 +6,7 @@ from alsoasked import AlsoAskedClient
 with AlsoAskedClient.from_env() as client:
     page = client.list_searches(page=1, count=4)
     for summary in page.results:
-        if summary.is_deleted:
+        if summary.deleted:
             print(f"{summary.id}: deleted")
         else:
             print(f"{summary.id}: {summary.status} {summary.terms}")

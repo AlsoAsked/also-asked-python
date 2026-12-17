@@ -25,7 +25,7 @@ from alsoasked._models import ResponseMeta, Search
 
 
 def forbid_resend(error: AlsoAskedError) -> None:
-    error._retryable = False  # noqa: SLF001
+    error.retryable = False
 
 
 def outcome_unknown_error(

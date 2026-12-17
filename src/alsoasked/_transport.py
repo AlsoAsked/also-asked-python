@@ -38,12 +38,15 @@ from alsoasked._engine import (
     Slept,
 )
 from alsoasked._errors import ConfigurationError
-from alsoasked._messages import redact_text
 from alsoasked._models import ResponseMeta
 from alsoasked._response import Response, parse_retry_after
 from alsoasked._response_errors import ResponseErrors
 
 __all__ = ["Transport"]
+
+
+def _redact_text(text: str, secret: str) -> str:
+    return text.replace(secret, "[redacted]")
 
 
 @final
@@ -62,8 +65,8 @@ class Transport:
         self._clock: Clock = clock or config.clock
         self.random: Callable[[], float] = randomness or random.random
         self.key_factory: Callable[[], str] = key_factory or (lambda: str(uuid.uuid4()))
-        self.errors: ResponseErrors = ResponseErrors(config.api_key)
-        self.body: BodyReader = BodyReader(self._clock, body_inactivity_limit, config.api_key)
+        self.errors: ResponseErrors = ResponseErrors()
+        self.body: BodyReader = BodyReader(self._clock, body_inactivity_limit)
         self._async_sleep_seam: Callable[[float], Awaitable[None]] | None = async_sleep
 
     @property
@@ -188,7 +191,6 @@ class Transport:
                 identity=call.identity(),
                 is_post=call.is_post,
             ),
-            api_key=self.config.api_key,
             log=self.config.logger,
         )
 
@@ -197,9 +199,9 @@ class Transport:
         if not isinstance(error, httpx2.HTTPError):
             return sent
         try:
-            clean: httpx2.HTTPError = type(error)(redact_text(str(error), self.config.api_key))
+            clean: httpx2.HTTPError = type(error)(_redact_text(str(error), self.config.api_key))
         except TypeError:
-            clean = httpx2.TransportError(redact_text(str(error), self.config.api_key))
+            clean = httpx2.TransportError(_redact_text(str(error), self.config.api_key))
         clean.__cause__ = error.__cause__
         clean.__traceback__ = error.__traceback__
         return dataclasses.replace(sent, error=clean)
@@ -272,9 +274,11 @@ class Transport:
         client: httpx2.AsyncClient,
         method: str,
         path: str,
+        *,
+        deadline: Deadline | None = None,
         **options: Unpack[CallOptions],
     ) -> tuple[Response, ResponseMeta]:
-        call = self._new_call(method, path, None, options)
+        call = self._new_call(method, path, deadline, options)
         drive = self._engine_for(call).run()
         effect: Effect = next(drive)
         while True:
@@ -312,6 +316,7 @@ class Transport:
         try:
             response = await self.body.read_response_async(
                 raw,
+                deadline=call.deadline,
                 wait_deadline=call.wait_bound(call.attempt_number),
             )
         except BodyTimeoutError as exc:

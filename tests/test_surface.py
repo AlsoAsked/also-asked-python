@@ -13,7 +13,6 @@ from alsoasked import (
     Query,
     Result,
     Search,
-    SearchSummary,
 )
 
 
@@ -34,8 +33,6 @@ MODELS: list[type] = [
 
 HELPER_PROPERTIES = [
     (Search, "is_complete"),
-    (Search, "is_deleted"),
-    (SearchSummary, "is_deleted"),
     (Query, "is_success"),
 ]
 
@@ -79,10 +76,10 @@ def test_options_are_keyword_only(client: type) -> None:
             assert parameter.kind is inspect.Parameter.KEYWORD_ONLY, (name, parameter.name)
 
 
-def test_deadline_is_on_the_sync_client_only() -> None:
+def test_deadline_is_on_both_clients() -> None:
     for name in OPERATIONS:
         assert "deadline" in inspect.signature(member(AlsoAskedClient, name)).parameters
-        assert "deadline" not in inspect.signature(member(AsyncAlsoAskedClient, name)).parameters
+        assert "deadline" in inspect.signature(member(AsyncAlsoAskedClient, name)).parameters
 
 
 def test_async_operations_are_coroutines() -> None:

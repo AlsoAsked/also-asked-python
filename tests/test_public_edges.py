@@ -13,6 +13,7 @@ from alsoasked import (
     AlsoAskedClient,
     APIConnectionError,
     APIError,
+    APITimeoutError,
     AsyncAlsoAskedClient,
     ConfigurationError,
     NotFoundError,
@@ -323,3 +324,18 @@ def test_body_ray_ids_stay_consistent_across_attempts() -> None:
         _ = client.get_account()
     assert caught.value.ray_id == "body-ray"
     assert caught.value.ray_ids == ("hdr-ray", "body-ray")
+
+
+@pytest.mark.anyio
+async def test_an_async_deadline_that_has_already_passed_sends_nothing() -> None:
+    seen: list[httpx2.Request] = []
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"id": "acct"})
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    client = AsyncAlsoAskedClient(KEY, base_url=BASE, http_client=http)
+    with pytest.raises(APITimeoutError):
+        _ = await client.get_account(deadline=0)
+    assert seen == []
