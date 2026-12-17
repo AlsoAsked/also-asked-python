@@ -7,6 +7,7 @@ here, so the two drivers cannot drift.
 """
 
 import contextlib
+import inspect
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -101,7 +102,11 @@ class Engine:
             return
         # A logger must never change the outcome of a call or lose a created search.
         with contextlib.suppress(Exception):
-            hook(message)
+            result: object = hook(message)
+            if inspect.isawaitable(result):
+                close = getattr(result, "close", None)
+                if callable(close):
+                    close()
 
     def run(self) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta]]:
         call = self.call

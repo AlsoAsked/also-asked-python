@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import TYPE_CHECKING, cast
 
 import httpx2
@@ -90,6 +91,43 @@ def test_from_env_accepts_a_logger(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_non_callable_logger_is_a_configuration_error() -> None:
     with pytest.raises(ConfigurationError, match="logger"):
         _ = AlsoAskedClient(KEY, logger=cast("object", 1))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("client", [AlsoAskedClient, AsyncAlsoAskedClient])
+def test_an_async_logger_is_a_configuration_error_at_construction(
+    client: type[AlsoAskedClient | AsyncAlsoAskedClient],
+) -> None:
+    async def logger(_message: str) -> None:
+        return None
+
+    with pytest.raises(ConfigurationError, match="async"):
+        _ = client(KEY, logger=cast("Callable[[str], None]", logger))
+
+
+def test_a_logger_returning_an_awaitable_is_closed_and_dropped() -> None:
+    class AsyncCallable:
+        async def __call__(self, _message: str) -> None:
+            return None
+
+    async def coroutine(_message: str) -> None:
+        return None
+
+    for logger in (AsyncCallable(), lambda message: coroutine(message)):
+        client = AlsoAskedClient(
+            KEY,
+            base_url=BASE,
+            http_client=_http(lambda _request: _account()),
+            logger=cast("Callable[[str], None]", logger),
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            assert client.get_account().id == "acct"
+        assert not [
+            warning
+            for warning in caught
+            if issubclass(warning.category, RuntimeWarning)
+            and "was never awaited" in str(warning.message)
+        ]
 
 
 def test_a_logging_logger_gets_debug_diagnostics_without_the_key(

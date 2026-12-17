@@ -8,8 +8,13 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ### Added
 
-- Both clients accept a `deadline=` bound on every API method, and error fields are plain attributes.
+- The async client accepts a `deadline=` bound on every API method, as the sync client already did.
 - Every API method accepts `request_timeout`, `max_retries` and `max_retry_wait` overrides for that call.
+- `logger`, a client option accepting a `logging.Logger`, a `logging.LoggerAdapter` (logs at debug
+  level) or a callable that receives one diagnostic string per request attempt, retry or response.
+  Logger errors are ignored, messages never include API keys, signing keys, bodies or headers, and an
+  `async def` logger is refused with `ConfigurationError` at construction. Any awaitable a logger
+  returns is closed and dropped.
 
 ### Changed
 
@@ -17,23 +22,23 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
   seconds for every operation. Once response headers arrive, a body read also has a 30-second inactivity limit.
 - **Breaking:** `verify_webhook` rejects API v1 webhook bodies with `WebhookMalformedBodyError`, and
   `WebhookFormat.V1` is removed.
-- **Breaking:** `logger` accepts a `logging.Logger` or `logging.LoggerAdapter` as well as a callable. A logger object
-  logs at debug level; logger exceptions are ignored.
 - **Breaking:** `Search.is_deleted` and `SearchSummary.is_deleted` are removed; use `deleted`.
 - **Breaking:** The `Search` constructor no longer accepts the internal `_queries_present` keyword.
-- **Breaking:** After `close()`, every call raises `ConfigurationError` instead of `RuntimeError`. Calls already in
-  progress finish first, and `new_idempotency_key` keeps working.
-- **Breaking:** The default webhook body cap is 32 MiB, down from 1 GiB.
+- **Breaking:** After `close()`, every call raises `ConfigurationError` instead of `RuntimeError`, including when an
+  `http_client` was injected (1.0.1 kept working after `close()`). Calls already in progress finish first, and
+  `new_idempotency_key` keeps working.
+- **Breaking:** A `base_url` whose last path segment is `v1` is refused with `ConfigurationError`; use `/v1.1`.
 - Server-supplied response text and headers are returned as received.
-- Response JSON numbers and timestamps are decoded with Python's standard parsers; fractional or out-of-range integers
-  and zone-less timestamps read as missing.
+- Response integers outside the declared range read as missing, and timestamps without a time zone read as missing
+  instead of being treated as UTC; aware timestamps are returned in UTC.
 - Compressed responses are decoded by httpx2; an unknown `Content-Encoding` still raises `UnexpectedResponseError`.
 - The package metadata no longer marks the release as beta.
 - An error from `perform_search` after the search was created is no longer retryable. Its message says to call
   `wait_for_search` instead, so you don't pay for a second search.
-- `request_timeout` must be positive and finite, and `wait_timeout` and `deadline` must be finite.
+- **Breaking:** `request_timeout` must be positive and finite (`0` was accepted), and `wait_timeout` and `deadline`
+  must be finite.
 - `start_search` is no longer cut off by the 20-minute default `wait_timeout`.
-- Successful responses decode faster.
+- Error fields are now plain attributes instead of read-only properties.
 - The examples now handle unknown outcomes and long waits the way a real program needs to.
 - The SDK no longer declares `httpcore2` as a direct dependency.
 
@@ -41,23 +46,20 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 - `verify_webhook` checks the timestamp tolerance before the signature, so an expired delivery reports
   `timestamp_outside_tolerance`, and its message and enum docs don't call the request authentic.
-- A logger that raises no longer loses a created search or fails a call.
-- A non-numeric or out-of-range port in `base_url` raises `ConfigurationError` at construction instead of an
-  `InvalidURL` on the first call.
 - A poll that keeps getting `429` now backs off up to 8 seconds instead of retrying about every second.
-- A response field of the wrong type decodes as missing instead of failing the whole response.
 - Unusable JSON (huge numbers and deep nesting) raises an SDK error instead of `ValueError` or `RecursionError`.
 - Every `429` is a `RateLimitError`, and a status of 600 or above is no longer retried as a server error.
 - After a lost response, `perform_search` and `start_search` no longer read an unrelated error as proof that no search
   exists.
 - `wait_for_search` with `wait_timeout=0` now checks the search once instead of failing without a request.
-- A call whose `deadline` has already passed sends nothing and says so in its error message.
+- A call whose `deadline` has already passed now says no request was sent.
 - Errors after a lost response keep the Ray ID, credits, rate limit and `Retry-After` of the last response.
-- Ray IDs from Cloudflare error bodies are recorded when the `CF-Ray` header is missing.
-- Late sleeps during `409` conflicts and `429`s raise the right error and never send an extra `POST`.
+- A sleep that returns late past the deadline or the `409` conflict budget raises that bound's error and sends no
+  extra `POST`.
 - `verify_webhook` is stricter about signing keys, headers and malformed bodies.
-- Unusable headers, timestamps and `Retry-After` values, including overflowing integers, are treated as missing
-  instead of misread.
+- `Retry-After` seconds are parsed as an integer and clamped to one year (365 days); malformed values read as missing.
+- Out-of-range rate-limit and credits headers, repeated headers, and empty or comma-joined request and Ray IDs read
+  as missing.
 - `meta.replayed` is set only by the `POST /search` response.
 - Wrong-typed `coordinates` or webhook keys raise SDK errors instead of `AttributeError` or `TypeError`.
 

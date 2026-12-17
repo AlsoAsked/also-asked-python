@@ -111,10 +111,15 @@ def make_http(
     """Build the HTTP client the scenario's ``httpClient`` option names, on the given transport.
 
     ``sdk``, ``default`` and ``readme-form`` are httpx2's plain client, the form the README and the
-    examples show; the others configure it as the option says.
+    examples show; the others configure it as the option says. In socket mode, ``default`` is a
+    default-constructed client with no explicit transport, so the stack's own defaults apply.
     """
     named = scenario_http_client(scenario)
     kwargs: dict[str, Any] = {}
+    if named == "default" and isinstance(
+        transport, httpx2.HTTPTransport | httpx2.AsyncHTTPTransport
+    ):
+        transport = None
     if named == "marker-header":
         transport = None if transport is None else MarkerTransport(transport)
     elif named == "default-with-headers":
@@ -122,10 +127,12 @@ def make_http(
     elif named == "default-timeout-2s":
         kwargs["timeout"] = 2.0
     if async_client:
-        return httpx2.AsyncClient(
-            transport=cast("httpx2.AsyncBaseTransport | None", transport), **kwargs
-        )
-    return httpx2.Client(transport=cast("httpx2.BaseTransport | None", transport), **kwargs)
+        if transport is None:
+            return httpx2.AsyncClient(**kwargs)
+        return httpx2.AsyncClient(transport=cast("httpx2.AsyncBaseTransport", transport), **kwargs)
+    if transport is None:
+        return httpx2.Client(**kwargs)
+    return httpx2.Client(transport=cast("httpx2.BaseTransport", transport), **kwargs)
 
 
 def scenario_http_client(scenario: dict[str, Any]) -> str:

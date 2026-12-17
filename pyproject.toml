@@ -180,6 +180,7 @@ max-args = 12
 ]
 # Scripts run directly (uv run python tools/<name>.py), not as a package.
 "tools/**" = ["INP001"]
+"tools/test_*.py" = ["S101", "S603", "D103"]
 
 [tool.uv]
 # The 7-day cooldown. Exempt a package for a security fix with
