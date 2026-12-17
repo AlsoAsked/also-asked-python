@@ -14,12 +14,6 @@ client = AlsoAskedClient.from_env()
 signing_key = os.environ["ALSOASKED_WEBHOOK_SIGNING_KEY"]
 
 
-def is_our_search(search_id: str) -> bool:
-    """Return whether the app made this search; replace this with your own lookup."""
-    _ = search_id
-    return False
-
-
 @app.post("/webhooks/alsoasked")
 def alsoasked_webhook() -> tuple[str, int]:
     """Verify an event and queue its search."""
@@ -31,12 +25,9 @@ def alsoasked_webhook() -> tuple[str, int]:
         logger.warning("Webhook failed verification: %s", error.reason)
         return "", 401
     except alsoasked.WebhookMalformedBodyError:
-        logger.warning("Authentic webhook with an unusable body")
+        logger.warning("Webhook has an unusable body")
         return "", 204
-    if event.environment is None:  # A v1 body: accept only searches this app made.
-        if not is_our_search(event.search.id):
-            return "", 204
-    elif event.environment != client.environment:
+    if event.environment != client.environment:
         return "", 204
     logger.info("Queue search %s", event.search.id)
     return "", 204

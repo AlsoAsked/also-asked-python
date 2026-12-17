@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from contextlib import contextmanager
@@ -91,6 +92,14 @@ class MarkerTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         request.headers["X-Injected-Client"] = "1"
         return await cast("httpx2.AsyncBaseTransport", self.inner).handle_async_request(request)
+
+
+class ThrowingLogger(logging.Logger):
+    """A native logger whose debug call raises, to prove the SDK drops logger errors."""
+
+    @override
+    def debug(self, msg: object, *args: object, **kwargs: object) -> None:
+        raise RuntimeError("scripted logger failure")
 
 
 def make_http(
@@ -208,6 +217,8 @@ def build_client(
     if base_url is not None:
         kwargs["base_url"] = base_url
     seam = client_spec.get("seams", {})
+    if seam.get("logger") == "throwing":
+        kwargs["logger"] = ThrowingLogger("alsoasked.conformance.throwing")
     if transport is None:
         transport = InProcessTransport(
             scenario, clock, base_path=base_path(base_url or "http://127.0.0.1/v1.1")

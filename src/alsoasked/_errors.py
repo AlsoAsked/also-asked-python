@@ -680,7 +680,7 @@ class WebhookVerificationError(AlsoAskedError):
 
 
 class WebhookMalformedBodyError(AlsoAskedError):
-    """An authentic webhook body that is empty, not a JSON object or can't be decoded.
+    """A signed webhook body that is empty, not a JSON object or can't be decoded.
 
     Answer the request with a 2xx and log it, because a retry rebuilds the same body.
     """

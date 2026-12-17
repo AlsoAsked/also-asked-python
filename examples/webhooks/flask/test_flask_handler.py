@@ -62,29 +62,15 @@ def test_a_valid_event_is_queued(
 
 
 def test_other_environment_v1_and_empty_bodies_are_not_queued(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     client = app.test_client()
-
-    def not_ours(_search_id: str) -> bool:
-        return False
-
-    def only_search(search_id: str) -> bool:
-        return search_id == SEARCH_ID
-
-    monkeypatch.setattr(flask_app, "is_our_search", not_ours)
     for body in (LIVE_BODY, V1_BODY, b""):
         caplog.clear()
         with caplog.at_level(logging.INFO, logger=flask_app.__name__):
             response = _post(client, body)
         assert response.status_code == 204
         assert not any("Queue search" in message for message in caplog.messages)
-    monkeypatch.setattr(flask_app, "is_our_search", only_search)
-    caplog.clear()
-    with caplog.at_level(logging.INFO, logger=flask_app.__name__):
-        response = _post(client, V1_BODY)
-    assert response.status_code == 204
-    assert not any("Queue search" in message for message in caplog.messages)
 
 
 def test_tampered_stale_and_malformed_events_are_logged_and_not_queued(

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, cast
 
 import httpx2
 import pytest
+from typing_extensions import override
 
 from alsoasked import (
     AlsoAskedClient,
@@ -88,6 +90,69 @@ def test_from_env_accepts_a_logger(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_non_callable_logger_is_a_configuration_error() -> None:
     with pytest.raises(ConfigurationError, match="logger"):
         _ = AlsoAskedClient(KEY, logger=cast("object", 1))  # type: ignore[arg-type]
+
+
+def test_a_logging_logger_gets_debug_diagnostics_without_the_key(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    logger = logging.getLogger("alsoasked.tests.logger")
+    client = AlsoAskedClient(
+        KEY,
+        base_url=BASE,
+        http_client=_http(lambda _request: _account()),
+        logger=logger,
+    )
+    with caplog.at_level(logging.DEBUG, logger=logger.name):
+        assert client.get_account().id == "acct"
+    records = [record for record in caplog.records if record.name == logger.name]
+    messages = [record.getMessage() for record in records]
+    assert any("GET /account attempt 1" in message for message in messages)
+    assert any("response 200" in message for message in messages)
+    assert all(record.levelno == logging.DEBUG for record in records)
+    assert all(KEY not in message for message in messages)
+
+
+def test_a_logging_logger_adapter_gets_debug_diagnostics(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    logger = logging.getLogger("alsoasked.tests.adapter")
+    adapter = logging.LoggerAdapter(logger, {"request": 1})
+    client = AlsoAskedClient(
+        KEY,
+        base_url=BASE,
+        http_client=_http(lambda _request: _account()),
+        logger=adapter,
+    )
+    with caplog.at_level(logging.DEBUG, logger=logger.name):
+        assert client.get_account().id == "acct"
+    records = [record for record in caplog.records if record.name == logger.name]
+    assert any("GET /account attempt 1" in record.getMessage() for record in records)
+    assert all(record.levelno == logging.DEBUG for record in records)
+
+
+class _ThrowingLogger(logging.Logger):
+    @override
+    def debug(self, msg: object, *args: object, **kwargs: object) -> None:
+        raise RuntimeError("logger failed")
+
+
+def test_a_throwing_logger_keeps_a_created_search_and_its_key() -> None:
+    key = "1f3b3bb6-1b7b-4b2d-9a4d-1bb5f7f0c0f1"
+
+    def throwing(_message: str) -> None:
+        raise RuntimeError("logger failed")
+
+    for logger in (throwing, _ThrowingLogger("alsoasked.tests.throwing")):
+        client = AlsoAskedClient(
+            KEY,
+            base_url=BASE,
+            http_client=_http(lambda _request: _search()),
+            logger=logger,
+        )
+        search = client.perform_search("beans", idempotency_key=key)
+        assert search.id == "abc123"
+        assert search.meta is not None
+        assert search.meta.idempotency_key == key
 
 
 @pytest.mark.anyio

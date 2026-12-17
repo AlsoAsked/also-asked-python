@@ -9,8 +9,8 @@ Examples, from the SDK root:
 
 Each pass writes its raw observations beside its results file
 (``observations-<mode>-<client>.json``) and asks the conformance repository's
-``tools/check_observations.py`` to check them into the results entries. Then merge the two results
-files and validate with conformance/tools/check_results.py.
+``tools/check_observations.py --serve`` to check them into the results entries. Then merge the two
+results files and validate with conformance/tools/check_results.py.
 """
 
 from __future__ import annotations
@@ -169,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "in-process" and client == clients[0]:
             observations.update(run_vectors())
         observations_document: dict[str, Any] = {
-            "format": checker.module().FORMAT,
+            "format": checker.FORMAT,
             "sdk": document["sdk"],
             "sdkVersion": document["sdkVersion"],
             "contract": document["contract"],

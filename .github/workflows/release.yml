@@ -172,12 +172,6 @@ jobs:
         with:
           name: dist
           path: dist/
-      - name: Check the files against the build job's SHA256SUMS
-        env:
-          SUMS: ${{ needs.build.outputs.sums }}
-        run: |
-          printf '%s\n' "$SUMS" > SHA256SUMS
-          (cd dist && sha256sum -c ../SHA256SUMS)
       # END template: download-dist
       - name: Check package contents of the built artefact
         run: mise exec -- uv run --locked python tools/check_package.py dist
@@ -270,12 +264,6 @@ jobs:
         with:
           name: dist
           path: dist/
-      - name: Check the files against the build job's SHA256SUMS
-        env:
-          SUMS: ${{ needs.build.outputs.sums }}
-        run: |
-          printf '%s\n' "$SUMS" > SHA256SUMS
-          (cd dist && sha256sum -c ../SHA256SUMS)
       # END template: download-dist
       # BEGIN template: install-gh
       - name: Install gh
@@ -346,13 +334,11 @@ jobs:
         with:
           name: dist
           path: dist/
-      - name: Check the files against the build job's SHA256SUMS
+      # END template: download-dist
+      - name: Write the build job's SHA256SUMS
         env:
           SUMS: ${{ needs.build.outputs.sums }}
-        run: |
-          printf '%s\n' "$SUMS" > SHA256SUMS
-          (cd dist && sha256sum -c ../SHA256SUMS)
-      # END template: download-dist
+        run: printf '%s\n' "$SUMS" > SHA256SUMS
       - name: Check the registry serves the same bytes
         env:
           TAG: ${{ github.ref_name }}

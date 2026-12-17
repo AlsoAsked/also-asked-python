@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, cast
 
@@ -60,6 +61,7 @@ def test_webhook_valid_event_and_each_failure_reason() -> None:
             body, _signed(body, timestamp=int(time.time()) - 301), SIGNING_KEY
         )
     assert caught.value.reason == "timestamp_outside_tolerance"
+    assert "authentic" not in str(caught.value).lower()
 
     stale = _signed(body, timestamp=int(time.time()) - 301)
     with pytest.raises(WebhookVerificationError) as caught:
@@ -126,6 +128,37 @@ def test_webhook_header_shapes_and_configuration_errors() -> None:
         _ = alsoasked.verify_webhook(b"{}", _signed(b"{}"), SIGNING_KEY)
 
 
+def test_v1_webhook_bodies_are_rejected_and_webhook_format_v1_is_gone() -> None:
+    assert not hasattr(alsoasked.WebhookFormat, "V1")
+    assert list(alsoasked.WebhookFormat) == [alsoasked.WebhookFormat.V1_1]
+    assert "authentic" not in (alsoasked.WebhookVerificationReason.__doc__ or "").lower()
+    sample = cast("dict[str, object]", json.loads(SAMPLE_WEBHOOK_BODY))
+    v1 = {
+        key: value
+        for key, value in sample.items()
+        if key not in {"event_id", "event_type", "environment"}
+    }
+    body = json.dumps(v1, separators=(",", ":")).encode()
+    with pytest.raises(WebhookMalformedBodyError, match="API v1"):
+        _ = alsoasked.verify_webhook(body, _signed(body), SIGNING_KEY)
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://x.example:abc/v1.1",
+        "http://127.0.0.1:abc/v1.1",
+        "https://x.example:70000/v1.1",
+    ],
+)
+@pytest.mark.parametrize("client", [AlsoAskedClient, AsyncAlsoAskedClient])
+def test_a_bad_port_is_a_configuration_error_at_construction(
+    client: type[AlsoAskedClient | AsyncAlsoAskedClient], base_url: str
+) -> None:
+    with pytest.raises(ConfigurationError):
+        _ = client(KEY, base_url=base_url)
+
+
 def test_a_closed_sync_http_client_is_a_configuration_error() -> None:
     http = httpx2.Client(
         transport=httpx2.MockTransport(lambda _request: httpx2.Response(200, json={"id": "acct"}))
@@ -134,6 +167,52 @@ def test_a_closed_sync_http_client_is_a_configuration_error() -> None:
     http.close()
     with pytest.raises(ConfigurationError, match="closed"):
         _ = client.get_account()
+
+
+def test_a_sync_attempt_past_its_total_timeout_is_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 0.0
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal now
+        now = 2.0
+        return httpx2.Response(200, json={"id": "acct"})
+
+    client = AlsoAskedClient(
+        KEY,
+        base_url=BASE,
+        request_timeout=1,
+        max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+    )
+    monkeypatch.setattr(client._transport.clock, "monotonic", lambda: now)
+    with pytest.raises(APITimeoutError):
+        _ = client.get_account()
+
+
+@pytest.mark.anyio
+async def test_an_async_attempt_past_its_total_timeout_is_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 0.0
+
+    async def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal now
+        now = 2.0
+        return httpx2.Response(200, json={"id": "acct"})
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    client = AsyncAlsoAskedClient(
+        KEY,
+        base_url=BASE,
+        request_timeout=1,
+        max_retries=0,
+        http_client=http,
+    )
+    monkeypatch.setattr(client._transport.clock, "monotonic", lambda: now)
+    with pytest.raises(APITimeoutError):
+        _ = await client.get_account()
 
 
 def test_an_injected_transport_exception_is_a_connection_error() -> None:

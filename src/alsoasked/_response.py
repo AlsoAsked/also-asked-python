@@ -70,11 +70,12 @@ def _clamped(seconds: float) -> float:
     return float(min(max(0.0, seconds), MAX_RETRY_AFTER))
 
 
-def _delta_seconds(digits: str) -> float:
-    significant = digits.lstrip("0")
-    if len(significant) > len(str(MAX_RETRY_AFTER)):
-        return float(MAX_RETRY_AFTER)
-    return _clamped(int(significant or "0"))
+def _delta_seconds(digits: str) -> float | None:
+    try:
+        seconds = int(digits)
+    except ValueError:
+        return None
+    return _clamped(seconds)
 
 
 def parse_retry_after(response: Response, *, now: float) -> float | None:

@@ -457,6 +457,7 @@ def _observe_scenario(
         return {
             "kind": "scenario",
             "pass": "in-process",
+            "requests": [],
             "construct": _run_construct_observation(
                 scenario, expected["construct"], clock, transport
             ),
@@ -465,7 +466,14 @@ def _observe_scenario(
     if "construct" in expected:
         construct = _run_construct_observation(scenario, expected["construct"], clock, transport)
         if "error" in expected["construct"]:
-            return {"kind": "scenario", "pass": pass_name, "construct": construct}
+            observation: dict[str, Any] = {
+                "kind": "scenario",
+                "pass": pass_name,
+                "construct": construct,
+            }
+            if not socket_pass:
+                observation["requests"] = []
+            return observation
     own_http = socket_pass and ("realTime" in expected or not injects_http_client(scenario))
     if socket_pass and http_client is not None and not own_http:
         client, inprocess = build_client(scenario, clock, transport, async_client=False)
@@ -619,6 +627,7 @@ def observe_async_scenario(
                 return {
                     "kind": "scenario",
                     "pass": "in-process",
+                    "requests": [],
                     "construct": await _run_construct_observation_async(
                         scenario, expected["construct"], clock, transport
                     ),
@@ -629,7 +638,14 @@ def observe_async_scenario(
                     scenario, expected["construct"], clock, transport
                 )
                 if "error" in expected["construct"]:
-                    return {"kind": "scenario", "pass": pass_name, "construct": construct}
+                    observation: dict[str, Any] = {
+                        "kind": "scenario",
+                        "pass": pass_name,
+                        "construct": construct,
+                    }
+                    if not socket_pass:
+                        observation["requests"] = []
+                    return observation
             own_http = socket_pass and ("realTime" in expected or not injects_http_client(scenario))
             client, inprocess = build_client(
                 scenario,

@@ -18,7 +18,7 @@ Tell us what you found, how to reproduce it, and which version or commit it affe
 
 ## Supported versions
 
-Only the latest major version gets fixes. Version 1 targets the AlsoAsked API v1.1; this policy was last checked
+Only the latest major version gets fixes. Version 2 targets the AlsoAsked API v1.1; this policy was last checked
 against the API's changelog on 2026-12-07.
 
 Semantic versioning applies from 1.0.0: a breaking change is a new major, and httpx2 3.x means a new SDK major.
@@ -33,10 +33,10 @@ CHANGELOG that names the replacement. It is removed only in a later major, at le
 Releases carry PyPI attestations. Check a downloaded wheel with `gh attestation verify` (gh 2.102.0 or later):
 
 ```sh
-gh attestation verify alsoasked-1.0.0-py3-none-any.whl \
+gh attestation verify alsoasked-2.0.0-py3-none-any.whl \
   --repo AlsoAsked/also-asked-python \
   --signer-workflow AlsoAsked/also-asked-python/.github/workflows/release.yml \
-  --source-ref refs/tags/v1.0.0
+  --source-ref refs/tags/v2.0.0
 ```
 
 Use the file and tag of the release you downloaded; `--source-ref` makes a wheel built from a branch run fails the check.

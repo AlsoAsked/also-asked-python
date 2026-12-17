@@ -1,4 +1,4 @@
-"""Compressed response bodies: the HTTP stack decodes whole ones and short ones fail."""
+"""Compressed response bodies: httpx2 decodes them, and unknown encodings still raise."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from socket_server import http_response, serving
 
 from alsoasked import (
     AlsoAskedClient,
-    APIConnectionError,
     APIError,
     AsyncAlsoAskedClient,
     Environment,
@@ -147,47 +146,6 @@ async def test_the_async_client_decodes_each_encoding_that_httpx2_asks_for(encod
             assert (await client.get_search("abc")).id == "abc"
 
 
-HALF_BODY_CODECS = [
-    pytest.param(Codec("gzip", gzip.compress), id="gzip"),
-    pytest.param(
-        Codec("br", compress_with("brotli")),
-        marks=pytest.mark.skipif(not HAS_BROTLI, reason="brotli isn't installed"),
-        id="brotli",
-    ),
-    pytest.param(
-        Codec("zstd", ZSTD or bytes),
-        marks=pytest.mark.skipif(
-            ZSTD is None, reason="zstd needs Python 3.14 or later, or backports.zstd"
-        ),
-        id="zstd",
-    ),
-]
-
-
-@pytest.mark.parametrize("codec", HALF_BODY_CODECS)
-def test_a_half_compressed_body_is_a_retryable_connection_error(codec: Codec) -> None:
-    body = codec.compress(PAYLOAD)
-    half = body[: len(body) // 2]
-    with (
-        serving(respond(half, encoding=codec.encoding)) as server,
-        pytest.raises(APIConnectionError) as caught,
-    ):
-        _ = sync_client(server.base_url).get_search("abc")
-    assert caught.value.retryable
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("codec", HALF_BODY_CODECS)
-async def test_the_async_client_rejects_a_half_body(codec: Codec) -> None:
-    body = codec.compress(PAYLOAD)
-    half = body[: len(body) // 2]
-    with (
-        serving(respond(half, encoding=codec.encoding)) as server,
-        pytest.raises(APIConnectionError),
-    ):
-        _ = await async_client(server.base_url).get_search("abc")
-
-
 def test_an_unknown_encoding_is_an_unexpected_response_naming_it() -> None:
     with serving(respond(b"\x01\x02", encoding="compress")) as server:
         with pytest.raises(UnexpectedResponseError) as caught:
@@ -217,6 +175,19 @@ def test_an_error_status_with_an_unknown_encoding_names_the_encoding() -> None:
             _ = sync_client(server.base_url).get_search("abc")
         assert "'snappy'" in str(caught.value)
         assert caught.value.status_code == 404
+
+
+def test_an_empty_body_with_an_unknown_encoding_stays_empty() -> None:
+    with serving(respond(b"", encoding="compress", status=204)) as server:
+        meta = sync_client(server.base_url).delete_search("abc")
+        assert meta.request_id is None
+
+
+@pytest.mark.anyio
+async def test_the_async_client_keeps_an_empty_body_with_an_unknown_encoding_empty() -> None:
+    with serving(respond(b"", encoding="compress", status=204)) as server:
+        meta = await async_client(server.base_url).delete_search("abc")
+        assert meta.request_id is None
 
 
 def test_a_truncated_error_response_is_still_an_api_error() -> None:

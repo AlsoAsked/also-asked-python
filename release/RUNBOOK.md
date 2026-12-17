@@ -48,5 +48,6 @@ direct dependencies.
 - Re-run only the failed jobs after a partial publish; they reuse the build's files and skip files already
   uploaded. After a whole-run rerun or any change to the build, cut a new version: the publish fails closed when
   the bytes differ.
-- An injected sync `http_client` keeps httpx2's per-read `request_timeout`; `deadline` and `wait_timeout` act only
-  between reads for it. The client the SDK creates holds all three in total.
+- A blocking connect, write or header read in an injected sync `http_client` is still bounded by httpx2's own
+  per-operation timeout. The SDK enforces the attempt's `request_timeout`, `deadline` and `wait_timeout` over the
+  body read and between reads for both clients.
