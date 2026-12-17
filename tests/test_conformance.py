@@ -80,7 +80,6 @@ def test_sync_scenario_in_process(scenario_id: str, case: str | None) -> None:
         if "wire-only" not in entry["tags"] and "python" in entry.get("onlyFor", ["python"])
         for case in (entry["cases"] or [None])
         if (not case or "python" in case.get("onlyFor", ["python"]))
-        and not scenarios.is_deadline_scenario(entry["id"], case["name"] if case else None)
     ],
     ids=lambda value: str(value),
 )

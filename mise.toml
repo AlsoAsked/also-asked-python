@@ -59,6 +59,7 @@ run = [
   "uv run --locked ruff check",
   "uv run --locked mypy",
   "uv run --locked pydoclint src",
+  "uv run --locked pytest -q tools/test_api_break.py",
 ]
 depends = ["examples-lint"]
 

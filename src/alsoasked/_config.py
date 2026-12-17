@@ -1,5 +1,6 @@
 """Client configuration and argument validation."""
 
+import inspect
 import ipaddress
 import logging
 import math
@@ -189,13 +190,17 @@ def make_config(  # noqa: C901, PLR0912 - one check per option
         msg = "user_agent_suffix must be ASCII text without control characters."
         raise ConfigurationError(msg)
     raw_logger = cast("object", logger)
-    if (
-        raw_logger is not None
-        and not isinstance(raw_logger, logging.Logger | logging.LoggerAdapter)
-        and not callable(raw_logger)
-    ):
-        msg = "logger must be a logging.Logger, logging.LoggerAdapter, callable or None."
-        raise ConfigurationError(msg)
+    if isinstance(raw_logger, logging.Logger | logging.LoggerAdapter):
+        if inspect.iscoroutinefunction(raw_logger.debug):
+            msg = "logger.debug must be synchronous; an async logger would never be awaited."
+            raise ConfigurationError(msg)
+    elif raw_logger is not None:
+        if not callable(raw_logger):
+            msg = "logger must be a logging.Logger, logging.LoggerAdapter, callable or None."
+            raise ConfigurationError(msg)
+        if inspect.iscoroutinefunction(raw_logger):
+            msg = "logger must be synchronous; an async logger would never be awaited."
+            raise ConfigurationError(msg)
     inferred = _infer_environment(api_key)
     if environment is not None:
         try:

@@ -257,9 +257,9 @@ with AlsoAskedClient.from_env(environment=Environment.SANDBOX, max_retries=0) as
 | `max_retries` | 2 | Automatic retries. 0 turns them off. |
 | `max_retry_wait` | 60 | The longest rate-limit wait the SDK sleeps through before it raises instead. |
 | `http_client` | created by the SDK | Your own `httpx2.Client` (`httpx2.AsyncClient` for the async client). The SDK turns redirects off on every request, so a redirect can't send your API key to another host. |
-| `base_url` | from the key | Another server, such as a mock. `from_env()` also reads `ALSOASKED_BASE_URL`. |
+| `base_url` | from the key | Another server, such as a mock. `from_env()` also reads `ALSOASKED_BASE_URL`. A path whose last segment is `v1` is refused; use `/v1.1`. |
 | `user_agent_suffix` | none | Text added to the `User-Agent` header. |
-| `logger` | none | A `logging.Logger` or `logging.LoggerAdapter` (logs at debug level), or a callable that receives one human-readable diagnostic string per request attempt, retry or response. A logger error is ignored, and messages never include your API keys, bodies or headers. |
+| `logger` | none | A `logging.Logger` or `logging.LoggerAdapter` (logs at debug level), or a callable that receives one human-readable diagnostic string per request attempt, retry or response. An `async def` logger is refused at construction, and any awaitable a logger returns is closed and dropped. A logger error is ignored, and messages never include your API keys, bodies or headers. |
 
 Every method that calls the API also takes `request_timeout=`, `max_retries=` and `max_retry_wait=` overrides for that
 call, including its retries and polls. Both clients also take `deadline=`, a number of seconds that bounds the whole
@@ -267,6 +267,10 @@ call, retries included; the async client can still be cancelled with `asyncio.ti
 `wait_for_search()` take `wait_timeout=`, 20 minutes by default. `request_timeout` is a total per attempt, including
 the response body; after response headers, each body read must also receive bytes within a 30-second inactivity limit.
 `deadline` and `wait_timeout` lower each attempt's remaining time as they approach.
+
+In the synchronous client, response headers or body bytes that trickle in can let a call overrun `request_timeout`,
+`deadline` or `wait_timeout`, including with an injected `http_client`; the async client bounds the call with
+`asyncio.timeout()`.
 
 ### Network
 

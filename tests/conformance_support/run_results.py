@@ -116,10 +116,6 @@ def run_pass(mode: str, client: str) -> tuple[dict[str, Any], dict[str, Any]]:
                 continue
             if mode == "in-process" and "wire-only" in tags:
                 continue
-            if client == "async" and scenarios.is_deadline_scenario(
-                scenario_id, case["name"] if case else None
-            ):
-                continue
             unmet = unmet_conditions(mode, entry, case)
             if unmet:
                 left_out_results[key] = left_out(unmet, wire_only="wire-only" in tags)

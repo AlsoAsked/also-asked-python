@@ -79,7 +79,7 @@ def has_deadline_argument(node: Any) -> bool:
 
 
 def is_deadline_scenario(scenario_id: str, case: str | None = None) -> bool:
-    """Whether the scenario takes a ``deadline`` step argument, which only the sync client has."""
+    """Whether the scenario takes a ``deadline`` step argument."""
     return has_deadline_argument(load_scenario(scenario_id, case)["steps"])
 
 

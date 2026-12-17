@@ -21,7 +21,7 @@ import pytest
 from socket_server import ScriptedServer, http_response, read_request, serving
 
 import alsoasked
-from alsoasked import AlsoAskedClient
+from alsoasked import AlsoAskedClient, AsyncAlsoAskedClient
 from alsoasked.testing import SAMPLE_WEBHOOK_BODY, sign_webhook_for_testing
 
 if TYPE_CHECKING:
@@ -83,6 +83,26 @@ def test_an_account_hides_its_name_and_email_in_every_string_form() -> None:
     for form in (repr(account), str(account), f"{account}", f"{account!r}"):
         assert "Private Person" not in form
         assert "person@example.com" not in form
+
+
+def test_a_default_constructed_injected_httpx2_client_reaches_a_local_server() -> None:
+    def script(connection: socket.socket, _request: bytes) -> None:
+        connection.sendall(http_response(200, {"Content-Type": "application/json"}, ACCOUNT))
+
+    with serving(script) as server, httpx2.Client() as http_client:
+        client = AlsoAskedClient(KEY, base_url=server.base_url, http_client=http_client)
+        assert client.get_account().id == "abc123"
+
+
+@pytest.mark.anyio
+async def test_a_default_constructed_injected_async_httpx2_client_reaches_a_local_server() -> None:
+    def script(connection: socket.socket, _request: bytes) -> None:
+        connection.sendall(http_response(200, {"Content-Type": "application/json"}, ACCOUNT))
+
+    with serving(script) as server:
+        async with httpx2.AsyncClient() as http_client:
+            client = AsyncAlsoAskedClient(KEY, base_url=server.base_url, http_client=http_client)
+            assert (await client.get_account()).id == "abc123"
 
 
 def test_a_webhook_error_never_holds_the_signing_key() -> None:
