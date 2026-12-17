@@ -3,7 +3,7 @@
 from typing import Final
 
 REQUEST_TIMEOUT_SYNC_POST: Final[float] = 130.0
-REQUEST_TIMEOUT_OTHER: Final[float] = 30.0
+REQUEST_TIMEOUT_OTHER: Final[float] = 130.0
 MAX_RETRIES: Final[int] = 2
 MAX_RETRY_WAIT: Final[float] = 60.0
 WAIT_TIMEOUT: Final[float] = 1200.0
@@ -18,7 +18,7 @@ ASYNC_FIRST_MARGIN: Final[float] = 10.0
 POLL_GAPS: Final[tuple[float, ...]] = (5.0, 10.0, 20.0, 40.0)
 POLL_INTERVAL: Final[float] = 60.0
 BODY_EXCERPT_LIMIT: Final[int] = 500
-WEBHOOK_MAX_BODY_BYTES: Final[int] = 1073741824
+WEBHOOK_MAX_BODY_BYTES: Final[int] = 33554432
 WEBHOOK_TOLERANCE: Final[float] = 300.0
 IDEMPOTENCY_KEY_RETENTION: Final[float] = 86400.0
 IDEMPOTENCY_KEY_CLAIM_TIMEOUT: Final[float] = 360.0
@@ -33,12 +33,7 @@ def defaults_dump(
     body_inactivity_limit: float,
 ) -> dict[str, object]:
     return {
-        "requestTimeout": {
-            "synchronousPerformSearchPost": (
-                REQUEST_TIMEOUT_SYNC_POST if request_timeout is None else request_timeout
-            ),
-            "other": REQUEST_TIMEOUT_OTHER if request_timeout is None else request_timeout,
-        },
+        "requestTimeout": REQUEST_TIMEOUT_OTHER if request_timeout is None else request_timeout,
         "maxRetries": max_retries,
         "maxRetryWait": max_retry_wait,
         "waitTimeout": WAIT_TIMEOUT,

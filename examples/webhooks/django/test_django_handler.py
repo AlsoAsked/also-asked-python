@@ -92,22 +92,10 @@ def test_other_environment_v1_and_empty_bodies_are_not_queued(
         queued.append(search_id)
 
     monkeypatch.setattr(views, "queue_search", record)
-
-    def not_ours(_search_id: str) -> bool:
-        return False
-
-    def only_search(search_id: str) -> bool:
-        return search_id == SEARCH_ID
-
-    monkeypatch.setattr(views, "is_our_search", not_ours)
     for body in (LIVE_BODY, V1_BODY, b""):
         queued.clear()
         assert _post(body).status_code == 204
         assert queued == []
-    monkeypatch.setattr(views, "is_our_search", only_search)
-    queued.clear()
-    assert _post(V1_BODY).status_code == 204
-    assert queued == []
 
 
 def test_tampered_stale_and_malformed_events_are_logged_and_not_queued(

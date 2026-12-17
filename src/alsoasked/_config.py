@@ -1,6 +1,7 @@
 """Client configuration and argument validation."""
 
 import ipaddress
+import logging
 import math
 import platform
 import re
@@ -10,7 +11,7 @@ import unicodedata
 import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Final, cast, final
+from typing import Any, Final, TypeAlias, cast, final
 
 from alsoasked._enums import Environment
 from alsoasked._errors import (
@@ -27,6 +28,8 @@ IDEMPOTENCY_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^[\x21\x23-\x2B\x2D-\x5B\x5D-\x7E]{1,255}$"
 )
 SEARCH_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9]+$")
+
+LoggerOption: TypeAlias = logging.Logger | logging.LoggerAdapter[Any] | Callable[[str], None]
 
 
 @final
@@ -99,6 +102,7 @@ def validate_base_url(base_url: str) -> str:
         raise ConfigurationError(msg)
     try:
         parsed = urllib.parse.urlsplit(base_url)
+        _ = parsed.port
     except ValueError:
         msg = "The base URL isn't a valid URL."
         raise ConfigurationError(msg) from None
@@ -144,6 +148,14 @@ def _infer_environment(api_key: str) -> Environment | None:
     return None
 
 
+def _log_sink(logger: LoggerOption | None) -> Callable[[str], None] | None:
+    if logger is None:
+        return None
+    if isinstance(logger, logging.Logger | logging.LoggerAdapter):
+        return logger.debug
+    return logger
+
+
 def make_config(  # noqa: C901, PLR0912 - one check per option
     api_key: str,
     *,
@@ -153,7 +165,7 @@ def make_config(  # noqa: C901, PLR0912 - one check per option
     max_retries: int,
     max_retry_wait: float,
     user_agent_suffix: str | None,
-    logger: Callable[[str], None] | None = None,
+    logger: LoggerOption | None = None,
 ) -> ClientConfig:
     validate_api_key(api_key)
     if request_timeout is not None and (
@@ -177,8 +189,12 @@ def make_config(  # noqa: C901, PLR0912 - one check per option
         msg = "user_agent_suffix must be ASCII text without control characters."
         raise ConfigurationError(msg)
     raw_logger = cast("object", logger)
-    if raw_logger is not None and not callable(raw_logger):
-        msg = "logger must be callable or None."
+    if (
+        raw_logger is not None
+        and not isinstance(raw_logger, logging.Logger | logging.LoggerAdapter)
+        and not callable(raw_logger)
+    ):
+        msg = "logger must be a logging.Logger, logging.LoggerAdapter, callable or None."
         raise ConfigurationError(msg)
     inferred = _infer_environment(api_key)
     if environment is not None:
@@ -213,7 +229,7 @@ def make_config(  # noqa: C901, PLR0912 - one check per option
         max_retry_wait=float(max_retry_wait),
         user_agent_suffix=user_agent_suffix,
         user_agent=agent,
-        logger=logger,
+        logger=_log_sink(logger),
     )
 
 

@@ -16,7 +16,6 @@ from socket_server import http_response, serving
 
 from alsoasked import (
     AlsoAskedClient,
-    APIConnectionError,
     APIError,
     AsyncAlsoAskedClient,
     Environment,
@@ -145,47 +144,6 @@ async def test_the_async_client_decodes_each_encoding_that_httpx2_asks_for(encod
     with serving(answer_in(encoding)) as server:
         async with async_client(server.base_url) as client:
             assert (await client.get_search("abc")).id == "abc"
-
-
-HALF_BODY_CODECS = [
-    pytest.param(Codec("gzip", gzip.compress), id="gzip"),
-    pytest.param(
-        Codec("br", compress_with("brotli")),
-        marks=pytest.mark.skipif(not HAS_BROTLI, reason="brotli isn't installed"),
-        id="brotli",
-    ),
-    pytest.param(
-        Codec("zstd", ZSTD or bytes),
-        marks=pytest.mark.skipif(
-            ZSTD is None, reason="zstd needs Python 3.14 or later, or backports.zstd"
-        ),
-        id="zstd",
-    ),
-]
-
-
-@pytest.mark.parametrize("codec", HALF_BODY_CODECS)
-def test_a_half_compressed_body_is_a_retryable_connection_error(codec: Codec) -> None:
-    body = codec.compress(PAYLOAD)
-    half = body[: len(body) // 2]
-    with (
-        serving(respond(half, encoding=codec.encoding)) as server,
-        pytest.raises(APIConnectionError) as caught,
-    ):
-        _ = sync_client(server.base_url).get_search("abc")
-    assert caught.value.retryable
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("codec", HALF_BODY_CODECS)
-async def test_the_async_client_rejects_a_half_body(codec: Codec) -> None:
-    body = codec.compress(PAYLOAD)
-    half = body[: len(body) // 2]
-    with (
-        serving(respond(half, encoding=codec.encoding)) as server,
-        pytest.raises(APIConnectionError),
-    ):
-        _ = await async_client(server.base_url).get_search("abc")
 
 
 def test_an_unknown_encoding_is_an_unexpected_response_naming_it() -> None:

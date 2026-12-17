@@ -91,11 +91,9 @@ class WebhookFormat(enum.StrEnum):
     """The body format of a webhook event, as in ``WebhookEvent.format``.
 
     Attributes:
-        V1: Kept for compatibility; API v1 bodies aren't decoded.
         V1_1: A body from a search made through API v1.1.
     """
 
-    V1 = "v1"
     V1_1 = "v1.1"
 
 
@@ -126,7 +124,8 @@ class WebhookVerificationReason(enum.StrEnum):
         INVALID_SIGNATURE_FORMAT: The signature header isn't 96 hexadecimal characters.
         SIGNATURE_MISMATCH: The signature doesn't match. The usual cause is a body that was parsed
             and serialised again; pass the raw request body.
-        TIMESTAMP_OUTSIDE_TOLERANCE: The event is authentic but more than 300 seconds old or ahead.
+        TIMESTAMP_OUTSIDE_TOLERANCE: The timestamp is more than 300 seconds old or ahead, so the
+            signature wasn't checked.
     """
 
     MISSING_HEADER = "missing_header"

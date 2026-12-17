@@ -235,6 +235,7 @@ class Transport:
         if client.is_closed:
             msg = "Cannot send a request: the HTTP client is closed."
             raise ConfigurationError(msg)
+        attempt_deadline = Deadline(effect.timeout, self.clock.monotonic)
         # Building the request is local: a failure here is a defect in the arguments, not a
         # network failure, so it is neither retried nor reported as an ambiguous send.
         http_request = client.build_request(
@@ -246,6 +247,10 @@ class Transport:
         )
         try:
             raw = client.send(http_request, stream=True, follow_redirects=False)
+            if attempt_deadline.expired():
+                raw.close()
+                timeout = httpx2.ReadTimeout("the attempt passed its request_timeout")
+                return Sent(None, timed_out=True, error=timeout, sent_at=sent_at)
         except httpx2.TimeoutException as exc:
             return Sent(None, timed_out=True, error=exc, sent_at=sent_at)
         except httpx2.HTTPError as exc:
@@ -257,6 +262,7 @@ class Transport:
                 raw,
                 deadline=call.deadline,
                 wait_deadline=call.wait_bound(call.attempt_number),
+                attempt_deadline=attempt_deadline,
             )
         except BodyTimeoutError as exc:
             return Sent(exc.response, timed_out=True, error=exc.cause, sent_at=sent_at)
@@ -298,6 +304,7 @@ class Transport:
         if client.is_closed:
             msg = "Cannot send a request: the HTTP client is closed."
             raise ConfigurationError(msg)
+        attempt_deadline = Deadline(effect.timeout, self.clock.monotonic)
         http_request = client.build_request(
             call.method,
             self._url(call.path),
@@ -306,9 +313,17 @@ class Transport:
             timeout=self._attempt_timeout(effect.timeout),
         )
         try:
-            raw = await client.send(http_request, stream=True, follow_redirects=False)
+            async with asyncio.timeout(effect.timeout):
+                raw = await client.send(http_request, stream=True, follow_redirects=False)
+            if attempt_deadline.expired():
+                await raw.aclose()
+                timeout = httpx2.ReadTimeout("the attempt passed its request_timeout")
+                return Sent(None, timed_out=True, error=timeout, sent_at=sent_at)
         except httpx2.TimeoutException as exc:
             return Sent(None, timed_out=True, error=exc, sent_at=sent_at)
+        except TimeoutError:
+            timeout = httpx2.ReadTimeout("the attempt passed its request_timeout")
+            return Sent(None, timed_out=True, error=timeout, sent_at=sent_at)
         except httpx2.HTTPError as exc:
             return Sent(None, timed_out=False, error=exc, sent_at=sent_at)
         except Exception as exc:  # noqa: BLE001 - injected transports may raise their own type
@@ -318,6 +333,7 @@ class Transport:
                 raw,
                 deadline=call.deadline,
                 wait_deadline=call.wait_bound(call.attempt_number),
+                attempt_deadline=attempt_deadline,
             )
         except BodyTimeoutError as exc:
             return Sent(exc.response, timed_out=True, error=exc.cause, sent_at=sent_at)

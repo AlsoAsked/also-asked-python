@@ -6,6 +6,7 @@ conflict budget, the deadline bounds, the response-class policy and the error co
 here, so the two drivers cannot drift.
 """
 
+import contextlib
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -95,8 +96,12 @@ class Engine:
         self._last_sent: Sent | None = None
 
     def _emit(self, message: str) -> None:
-        if self._log_hook is not None:
-            self._log_hook(message)
+        hook = self._log_hook
+        if hook is None:
+            return
+        # A logger must never change the outcome of a call or lose a created search.
+        with contextlib.suppress(Exception):
+            hook(message)
 
     def run(self) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta]]:
         call = self.call

@@ -116,8 +116,8 @@ with AlsoAskedClient.from_env() as client:
 
 ## Webhooks
 
-`alsoasked.verify_webhook()` verifies the headers, timestamp and signature, then returns the event with its search. In
-Django:
+`alsoasked.verify_webhook()` verifies the headers, timestamp and signature, then returns the event with its search. An
+API v1 body (without an `event_id`) raises `WebhookMalformedBodyError`; answer it with a 2xx and log it. In Django:
 
 <!-- snippet: webhook_django -->
 ```python
@@ -134,15 +134,6 @@ from django.views.decorators.http import require_POST
 logger = logging.getLogger(__name__)
 client = AlsoAskedClient.from_env()
 signing_key = os.environ["ALSOASKED_WEBHOOK_SIGNING_KEY"]
-
-
-def is_our_search(search_id: str) -> bool:
-    """Return whether the app made this search; replace this with your own lookup.
-
-    The stub answers no, so a v1 body is ignored until the lookup exists.
-    """
-    _ = search_id
-    return False
 
 
 def queue_search(search_id: str) -> None:
@@ -162,12 +153,9 @@ def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
         logger.warning("Webhook failed verification: %s", error.reason)
         return HttpResponse(status=401)
     except alsoasked.WebhookMalformedBodyError:
-        logger.warning("Authentic webhook with an unusable body")
+        logger.warning("Webhook has an unusable body")
         return HttpResponse(status=204)
-    if event.environment is None:  # A v1 body: accept only searches this app made.
-        if not is_our_search(event.search.id):
-            return HttpResponse(status=204)
-    elif event.environment != client.environment:  # One key signs live and sandbox.
+    if event.environment != client.environment:  # One key signs live and sandbox.
         return HttpResponse(status=204)
     queue_search(event.search.id)  # Dedupe on event.event_id in the job.
     return HttpResponse(status=204)
@@ -265,21 +253,20 @@ with AlsoAskedClient.from_env(environment=Environment.SANDBOX, max_retries=0) as
 | Option | Default | What it does |
 |---|---|---|
 | `environment` | from the key | Insist on `Environment.SANDBOX` or `Environment.LIVE`; a key for the other one raises. Use it in tests. |
-| `request_timeout` | 30, or 130 for `perform_search()` | httpx2's native timeout per socket operation (connect, read, write, pool), not a total to the response headers. |
+| `request_timeout` | 130 | Total time allowed per attempt, including the response body. After response headers, a body read also has a 30-second inactivity limit. |
 | `max_retries` | 2 | Automatic retries. 0 turns them off. |
 | `max_retry_wait` | 60 | The longest rate-limit wait the SDK sleeps through before it raises instead. |
 | `http_client` | created by the SDK | Your own `httpx2.Client` (`httpx2.AsyncClient` for the async client). The SDK turns redirects off on every request, so a redirect can't send your API key to another host. |
 | `base_url` | from the key | Another server, such as a mock. `from_env()` also reads `ALSOASKED_BASE_URL`. |
 | `user_agent_suffix` | none | Text added to the `User-Agent` header. |
-| `logger` | none | A callable that receives one human-readable diagnostic string per request attempt, retry or response. It never includes your API key or signing key. |
+| `logger` | none | A `logging.Logger` or `logging.LoggerAdapter` (logs at debug level), or a callable that receives one human-readable diagnostic string per request attempt, retry or response. A logger error is ignored, and messages never include your API keys, bodies or headers. |
 
 Every method that calls the API also takes `request_timeout=`, `max_retries=` and `max_retry_wait=` overrides for that
 call, including its retries and polls. Both clients also take `deadline=`, a number of seconds that bounds the whole
 call, retries included; the async client can still be cancelled with `asyncio.timeout()`. `perform_search()` and
-`wait_for_search()` take `wait_timeout=`, 20 minutes by default. Timeouts are httpx2's native per-operation timeouts,
-not totals: a trickling server can extend a call while each read stays inside the timeout, and reading a response
-body uses the read timeout with a 30-second inactivity limit. `deadline` and `wait_timeout` lower each attempt's
-timeout as they approach.
+`wait_for_search()` take `wait_timeout=`, 20 minutes by default. `request_timeout` is a total per attempt, including
+the response body; after response headers, each body read must also receive bytes within a 30-second inactivity limit.
+`deadline` and `wait_timeout` lower each attempt's remaining time as they approach.
 
 ### Network
 
