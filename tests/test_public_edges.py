@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import time
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import httpx2
 import pytest
-from socket_server import serving
 
 import alsoasked
 from alsoasked import (
     AlsoAskedClient,
     APIConnectionError,
     APIError,
-    APITimeoutError,
     AsyncAlsoAskedClient,
     ConfigurationError,
     NotFoundError,
@@ -24,10 +21,6 @@ from alsoasked import (
     WebhookVerificationError,
 )
 from alsoasked.testing import SAMPLE_WEBHOOK_BODY, sign_webhook_for_testing
-
-if TYPE_CHECKING:
-    import socket
-    from collections.abc import Callable
 
 KEY = "aa-sandbox-" + "0" * 32
 SIGNING_KEY = "0" * 96
@@ -190,88 +183,63 @@ def test_a_transport_error_that_cannot_be_rebuilt_still_loses_its_request() -> N
         _ = cause.request
 
 
-def _trickle(total: float) -> Callable[[socket.socket, bytes], None]:
-    def script(connection: socket.socket, _request: bytes) -> None:
-        connection.sendall(b"HTTP/1.1 200 OK\r\n")
-        sent = 0.0
-        while sent < total:
-            time.sleep(0.5)
-            sent += 0.5
-            connection.sendall(f"X-Pad-{sent}: 1\r\n".encode())
-        connection.sendall(b"Content-Length: 2\r\nConnection: close\r\n\r\n{}")
-
-    return script
-
-
-def test_an_injected_client_keeps_its_own_per_read_limit_and_stays_usable() -> None:
-    http = httpx2.Client()
-    with serving(_trickle(2.0)) as server:
-        client = AlsoAskedClient(
-            KEY,
-            base_url=server.base_url,
-            http_client=http,
-            request_timeout=1.0,
-            max_retries=0,
-        )
-        started = time.monotonic()
-        with pytest.raises(APITimeoutError):
-            _ = client.get_account()
-        assert time.monotonic() - started >= 1.9
-    assert not http.is_closed
-    http.close()
-
-
-def _delete_then_confirm(confirm_body: bytes) -> Callable[[httpx2.Request], httpx2.Response]:
-    deletes = 0
+def test_a_not_found_on_a_retry_after_a_lost_response_counts_as_success() -> None:
+    seen: list[str] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        nonlocal deletes
-        if request.method == "DELETE":
-            deletes += 1
-            if deletes == 1:
-                raise httpx2.ReadError("reset", request=request)
-            return httpx2.Response(
-                404,
-                content=json.dumps({"status": "not_found", "message": "gone"}).encode(),
-                headers=JSON,
-            )
-        return httpx2.Response(200, content=confirm_body, headers=JSON)
+        seen.append(request.method)
+        if len(seen) == 1:
+            raise httpx2.ReadError("reset", request=request)
+        return httpx2.Response(404, json={"status": "not_found", "message": "gone"})
 
-    return handler
-
-
-def test_a_confirming_get_that_returns_a_non_object_leaves_the_not_found() -> None:
     client = AlsoAskedClient(
         KEY,
         base_url=BASE,
         max_retries=1,
-        http_client=httpx2.Client(transport=httpx2.MockTransport(_delete_then_confirm(b"[]"))),
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+    )
+    meta = client.delete_search("abc")
+    assert seen == ["DELETE", "DELETE"]
+    assert meta.request_id is None
+
+
+def test_a_not_found_after_a_429_is_not_a_success() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.method)
+        if len(seen) == 1:
+            return httpx2.Response(
+                429, json={"status": "rate_limit_exceeded"}, headers={"Retry-After": "0"}
+            )
+        return httpx2.Response(404, json={"status": "not_found", "message": "gone"})
+
+    client = AlsoAskedClient(
+        KEY,
+        base_url=BASE,
+        max_retries=1,
+        max_retry_wait=10,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
     )
     with pytest.raises(NotFoundError):
         _ = client.delete_search("abc")
+    assert seen == ["DELETE", "DELETE"]
 
 
 @pytest.mark.anyio
-async def test_the_async_confirming_get_handles_a_non_object_too() -> None:
-    deletes = 0
+async def test_the_async_delete_retry_treats_a_not_found_after_a_reset_as_success() -> None:
+    seen: list[str] = []
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
-        nonlocal deletes
-        if request.method == "DELETE":
-            deletes += 1
-            if deletes == 1:
-                raise httpx2.ReadError("reset", request=request)
-            return httpx2.Response(
-                404,
-                content=json.dumps({"status": "not_found", "message": "gone"}).encode(),
-                headers=JSON,
-            )
-        return httpx2.Response(200, content=b"[]", headers=JSON)
+        seen.append(request.method)
+        if len(seen) == 1:
+            raise httpx2.ReadError("reset", request=request)
+        return httpx2.Response(404, json={"status": "not_found", "message": "gone"})
 
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     client = AsyncAlsoAskedClient(KEY, base_url=BASE, max_retries=1, http_client=http)
-    with pytest.raises(NotFoundError):
-        _ = await client.delete_search("abc")
+    _ = await client.delete_search("abc")
+    assert seen == ["DELETE", "DELETE"]
 
 
 def _error_client(reply: httpx2.Response, *, max_retries: int = 0) -> AlsoAskedClient:

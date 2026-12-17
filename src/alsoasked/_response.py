@@ -3,6 +3,7 @@
 import datetime as dt
 import re
 from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
 
 from alsoasked._messages import redact_text
 from alsoasked._models import RateLimit, ResponseMeta
@@ -44,58 +45,31 @@ class Response:
         return value is not None and value.isascii() and value.strip(" \t").lower() == "true"
 
 
-# 2^53 - 1 and 9999-12-31T23:59:59Z: the largest values every language holds exactly or formats.
-_MAX_COUNT = 9007199254740991
-_MAX_RESET = 253402300799
-
-
-_MONTHS: dict[str, int] = {
-    name: number
-    for number, name in enumerate(
-        ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1
-    )
-}
-_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-_IMF_FIXDATE = re.compile(
-    r"(?P<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?P<day>[0-9]{2}) "
-    r"(?P<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?P<year>[0-9]{4}) "
-    r"(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2}) GMT"
-)
 # The longest delay the SDK uses or reports: 365 days (CONTRACT.md, "Rate limits").
 MAX_RETRY_AFTER = 31536000
 
 
-def imf_fixdate(value: str | None) -> float | None:
+def http_date(value: str | None) -> float | None:
     if value is None:
         return None
-    match = _IMF_FIXDATE.fullmatch(value)
-    if match is None:
-        return None
     try:
-        moment = dt.datetime(
-            int(match["year"]),
-            _MONTHS[match["month"]],
-            int(match["day"]),
-            int(match["hour"]),
-            int(match["minute"]),
-            int(match["second"]),
-            tzinfo=dt.UTC,
-        )
-    except ValueError:
+        moment = parsedate_to_datetime(value)
+    except (TypeError, ValueError, OverflowError):
         return None
-    if _WEEKDAYS[moment.weekday()] != match["weekday"]:
+    moment = moment.replace(tzinfo=dt.UTC) if moment.tzinfo is None else moment.astimezone(dt.UTC)
+    try:
+        return moment.timestamp()
+    except (OverflowError, OSError, ValueError):
         return None
-    return moment.timestamp()
 
 
-def _integer(text: str | None, *, maximum: int) -> int | None:
-    if text is None or not re.fullmatch(r"[0-9]+", text):
+def _integer(text: str | None) -> int | None:
+    if text is None or re.fullmatch(r"[0-9]+", text) is None:
         return None
     try:
-        value = int(text)
+        return int(text)
     except ValueError:
         return None
-    return value if value <= maximum else None
 
 
 def _clamped(seconds: float) -> float:
@@ -115,10 +89,10 @@ def parse_retry_after(response: Response, *, now: float) -> float | None:
         return None
     if re.fullmatch(r"[0-9]+", value):
         return _delta_seconds(value)
-    retry_at = imf_fixdate(value)
+    retry_at = http_date(value)
     if retry_at is None:
         return None
-    date = imf_fixdate(response.header("Date"))
+    date = http_date(response.header("Date"))
     base = date if date is not None else now
     return _clamped(retry_at - base)
 
@@ -129,14 +103,18 @@ def response_meta(
     request_id = response.identifier("X-Request-Id")
     ray_id = response.identifier("CF-Ray")
     credits_text = response.header("X-AlsoAsked-Credits")
-    credit_balance = _integer(credits_text, maximum=_MAX_COUNT)
-    limit = _integer(response.header("X-RateLimit-Limit"), maximum=_MAX_COUNT)
-    remaining = _integer(response.header("X-RateLimit-Remaining"), maximum=_MAX_COUNT)
-    reset = _integer(response.header("X-RateLimit-Reset"), maximum=_MAX_RESET)
+    credit_balance = _integer(credits_text)
+    limit = _integer(response.header("X-RateLimit-Limit"))
+    remaining = _integer(response.header("X-RateLimit-Remaining"))
+    reset = _integer(response.header("X-RateLimit-Reset"))
     rate_limit: RateLimit | None = None
     if limit is not None and remaining is not None and reset is not None:
-        reset_at = dt.datetime.fromtimestamp(reset, tz=dt.UTC)
-        rate_limit = RateLimit(limit=limit, remaining=remaining, reset_at=reset_at)
+        try:
+            reset_at = dt.datetime.fromtimestamp(reset, tz=dt.UTC)
+        except (OverflowError, OSError, ValueError):
+            pass
+        else:
+            rate_limit = RateLimit(limit=limit, remaining=remaining, reset_at=reset_at)
     return ResponseMeta(
         request_id=request_id,
         ray_id=ray_id,

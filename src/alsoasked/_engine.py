@@ -103,9 +103,8 @@ class Engine:
 
     def run(self) -> Generator[Effect, Cause, tuple[ResponseLike, ResponseMeta]]:
         call = self.call
-        last: ResponseLike | None = None
         while True:
-            self._raise_if_bounded(last)
+            self._raise_if_bounded()
             call.attempt_number += 1
             effect = self._send_effect()
             self._emit(
@@ -127,7 +126,6 @@ class Engine:
                 self._emit(
                     f"{call.method} {call.path} attempt {call.attempt_number} failed: {failure}"
                 )
-            last = response
             self._last_sent = sent
             call.last_attempt_at = sent.sent_at
             call.rate_streak = (
@@ -327,10 +325,9 @@ class Engine:
             return self._meta(response, key), self._retry_after(response)
         return self.call.last_response_meta, self.call.last_response_retry_after
 
-    def _raise_if_bounded(self, last: ResponseLike | None = None) -> None:
+    def _raise_if_bounded(self) -> None:
         if self._expired_bounds():
-            rate_limited = last is not None and last.status == HTTPStatus.TOO_MANY_REQUESTS
-            self._raise_deadline_expired(last if rate_limited else None)
+            self._raise_deadline_expired(None)
 
     def _raise_deadline_expired(self, response: ResponseLike | None) -> NoReturn:
         call = self.call
@@ -357,8 +354,6 @@ class Engine:
                 meta=meta if call.attempt_number else state_meta,
                 retry_after=retry_after if call.attempt_number else state_retry_after,
             )
-        if response is not None and response.status == HTTPStatus.TOO_MANY_REQUESTS:
-            self._raise_response_error(response)
         message = (
             "The call's deadline passed before a response arrived."
             if response is None

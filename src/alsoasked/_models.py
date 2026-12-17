@@ -439,16 +439,16 @@ class WebhookEvent:
     Branch on ``search.status``, never on ``type``.
 
     Attributes:
-        event_id: The event ID, the same on every retry; ``None`` for a v1 body.
-        format: The body format, a raw string; compare it with ``WebhookFormat``.
+        event_id: The event ID, the same on every retry.
+        format: The body format, always ``v1.1``; compare it with ``WebhookFormat``.
         type: The event type from the signed body, a raw string compared with
-            ``WebhookEventType``; ``None`` for a v1 body.
+            ``WebhookEventType``.
         environment: ``live`` or ``sandbox`` from the signed body, compared with
-            ``Environment``; ``None`` for a v1 body. Ignore events from the other environment.
+            ``Environment``. Ignore events from the other environment.
         search: The search, the same type ``get_search`` returns, with no ``meta``.
     """
 
-    event_id: str | None
+    event_id: str
     format: str
     type: str | None
     environment: str | None

@@ -6,11 +6,9 @@ like a missing field; integer fields take a standard JSON integer in range. ``id
 field whose absence makes decoding fail.
 """
 
-import copy
 import datetime as dt
 import json
 import math
-from collections import Counter
 from typing import cast
 
 from alsoasked._enums import WebhookFormat
@@ -232,98 +230,6 @@ def decode_field_errors(wire: object) -> tuple[FieldError, ...]:
     return tuple(out)
 
 
-def _canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-
-
-def _descendants(result: JsonObject) -> list[JsonObject]:
-    out: list[JsonObject] = []
-    for child in _list(result.get("results")):
-        if isinstance(child, dict):
-            child_object = cast("JsonObject", child)
-            out.append(child_object)
-            out.extend(_descendants(child_object))
-    return out
-
-
-def _with_positions(results: list[JsonObject], parent: list[int]) -> list[JsonObject]:
-    out: list[JsonObject] = []
-    for index, result in enumerate(results, start=1):
-        position = [*parent, index]
-        children = _with_positions(
-            [
-                cast("JsonObject", item)
-                for item in _list(result.get("results"))
-                if isinstance(item, dict)
-            ],
-            position,
-        )
-        out.append({**result, "position": position, "results": children})
-    return out
-
-
-def _v1_roots(results: list[JsonObject]) -> list[JsonObject]:
-    canonical = [_canonical(result) for result in results]
-    descendants = [_descendants(result) for result in results]
-    owed: Counter[str] = Counter()
-    kept: set[int] = set()
-    for index in sorted(range(len(results)), key=lambda i: (-len(descendants[i]), -i)):
-        if owed[canonical[index]] > 0:
-            owed[canonical[index]] -= 1
-            continue
-        kept.add(index)
-        owed.update(_canonical(item) for item in descendants[index])
-    roots = [result for index, result in enumerate(results) if index in kept]
-    return _with_positions(roots, [])
-
-
-def _checked_results(value: object, where: str) -> list[JsonObject]:
-    if value is None:
-        return []
-    if not isinstance(value, list):
-        msg = f"{where} is {type(value).__name__}, not a list"
-        raise DecodeError(msg)
-    items = cast("list[object]", value)
-    checked: list[JsonObject] = []
-    for index, item in enumerate(items):
-        if not isinstance(item, dict):
-            msg = f"{where}[{index}] is {type(item).__name__}, not an object"
-            raise DecodeError(msg)
-        child = cast("JsonObject", item)
-        _ = _checked_results(child.get("results"), f"{where}[{index}].results")
-        checked.append(child)
-    return checked
-
-
-def normalise_v1(body: JsonObject) -> JsonObject:
-    queries = body.get("queries")
-    if queries is not None and not isinstance(queries, list):
-        msg = f"queries is {type(queries).__name__}, not a list"
-        raise DecodeError(msg)
-    normalised: list[JsonObject] = []
-    query_list = cast("list[object]", queries or [])
-    for index, query in enumerate(query_list):
-        if not isinstance(query, dict):
-            msg = f"queries[{index}] is {type(query).__name__}, not an object"
-            raise DecodeError(msg)
-        query_object = cast("JsonObject", query)
-        roots = _v1_roots(
-            _checked_results(query_object.get("results"), f"queries[{index}].results")
-        )
-        # v1 has no query status: a query with results succeeded. One without can be error or
-        # no_results, which v1 can't tell apart, so its status is null.
-        normalised.append(
-            {**query_object, "status": "success" if roots else None, "results": roots}
-        )
-    out = copy.deepcopy(body)
-    if queries is None:
-        out["queries"] = None
-    else:
-        # The API lists v1 queries for a successful search only.
-        out["queries"] = normalised if body.get("status") == "success" else []
-    return out
-
-
 def _parse_json(text: str) -> object:
     return cast("object", json.loads(text))
 
@@ -338,13 +244,13 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
         msg = f"body is a JSON {type(body).__name__}, not an object"
         raise DecodeError(msg)
     body_object = cast("JsonObject", body)
-    is_v1 = "event_id" not in body_object
-    if not is_v1 and not isinstance(body_object["event_id"], str):
+    if "event_id" not in body_object:
+        msg = "The webhook body has no event_id: the search was created through API v1."
+        raise DecodeError(msg)
+    if not isinstance(body_object["event_id"], str):
         msg = "event_id isn't a JSON string"
         raise DecodeError(msg)
     try:
-        if is_v1:
-            body_object = normalise_v1(body_object)
         search = decode_search(body_object)
     except RecursionError as exc:
         msg = "body can't be decoded: body is nested too deeply"
@@ -353,10 +259,10 @@ def decode_webhook(raw: bytes) -> WebhookEvent:
         msg = f"body can't be decoded: {exc}"
         raise DecodeError(msg) from exc
     return WebhookEvent(
-        event_id=None if is_v1 else _optional_text(body_object.get("event_id")),
-        format=WebhookFormat.V1 if is_v1 else WebhookFormat.V1_1,
-        type=None if is_v1 else _optional_text(body_object.get("event_type")),
-        environment=None if is_v1 else _optional_text(body_object.get("environment")),
+        event_id=body_object["event_id"],
+        format=WebhookFormat.V1_1,
+        type=_optional_text(body_object.get("event_type")),
+        environment=_optional_text(body_object.get("environment")),
         search=search,
     )
 

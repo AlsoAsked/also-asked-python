@@ -107,7 +107,7 @@ def test_other_environment_v1_and_empty_bodies_are_not_queued(
     monkeypatch.setattr(views, "is_our_search", only_search)
     queued.clear()
     assert _post(V1_BODY).status_code == 204
-    assert queued == [SEARCH_ID]
+    assert queued == []
 
 
 def test_tampered_stale_and_malformed_events_are_logged_and_not_queued(

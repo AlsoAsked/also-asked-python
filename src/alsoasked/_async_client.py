@@ -72,9 +72,10 @@ class AsyncAlsoAskedClient:
     worker process after a fork. Use it as an async context manager, or call ``close``, to close
     the HTTP client it created; closing is optional, and an injected ``http_client`` is never
     closed. Every duration is in seconds. Every call also accepts ``request_timeout``,
-    ``max_retries`` and ``max_retry_wait`` overrides for that call. Under the defaults a call that
-    isn't a wait can block for about 2.5 minutes before its last response headers, and reading a
-    large body adds time that only an asyncio timeout bounds.
+    ``max_retries`` and ``max_retry_wait`` overrides for that call. The ``request_timeout`` maps
+    to httpx2's native per-operation timeout (connect, read, write and pool), not a total to the
+    response headers; once headers arrive, the body read uses a 30-second inactivity limit, and
+    ``wait_timeout`` lowers each attempt's timeout as it approaches.
     """
 
     def __init__(
@@ -102,15 +103,16 @@ class AsyncAlsoAskedClient:
             environment: ``Environment.LIVE`` or ``Environment.SANDBOX``, checked against the
                 key's prefix. Pass ``Environment.SANDBOX`` in tests, so a live key fails locally.
             base_url: The API's origin plus version path, for example a mock server's
-                ``http://127.0.0.1:8080/v1.1``. It turns off the prefix inference. ``https`` is
-                required, except to ``localhost``, ``127.x.y.z`` or ``[::1]``. A URL whose path
-                ends in ``/v1`` (API v1, which this SDK doesn't support), or that has whitespace
-                or a control character anywhere, a backslash, a dot path segment (including a
-                percent-encoded one), credentials, a query or a fragment, raises
-                ``ConfigurationError``.
-            request_timeout: Seconds per attempt, to the response headers. Leave it out for 130
+                ``http://127.0.0.1:8080/v1.1``. It turns off the prefix inference. It is parsed
+                with the standard URL parser: ``https`` is required, or ``http`` to a loopback
+                host; userinfo, a query or a fragment, an empty path, or a path whose last
+                segment is ``v1`` raises ``ConfigurationError``. Paths are appended to its path
+                by concatenation.
+            request_timeout: Maps to httpx2's native per-operation timeout in seconds (connect,
+                read, write and pool), not a total to the response headers. Leave it out for 130
                 seconds on a synchronous ``POST /search`` and 30 seconds elsewhere; when set, it
-                applies to every request.
+                applies to every request. The body read uses a 30-second inactivity limit once
+                headers arrive, lowered by any remaining ``wait_timeout`` or ``deadline``.
             max_retries: Retries after no response, a 5xx or a 429. 0 turns retries off.
             max_retry_wait: The longest 429 ``Retry-After``, in seconds, the client sleeps for
                 before a retry; beyond it the call raises ``RateLimitError`` at once. 0 is
@@ -320,8 +322,8 @@ class AsyncAlsoAskedClient:
         headers; bound it with ``asyncio.timeout``.
 
         Args:
-            request_timeout: For this call only, the seconds per attempt to the response
-                headers, over the client's ``request_timeout``.
+            request_timeout: For this call only, httpx2's native per-operation timeout in
+                seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
             max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
                 ``max_retry_wait``.
@@ -367,8 +369,8 @@ class AsyncAlsoAskedClient:
         Args:
             page: The page number. The server's default is 1.
             count: Searches per page, 1 to 100. The server's default is 10.
-            request_timeout: For this call only, the seconds per attempt to the response
-                headers, over the client's ``request_timeout``.
+            request_timeout: For this call only, httpx2's native per-operation timeout in
+                seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
             max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
                 ``max_retry_wait``.
@@ -419,8 +421,8 @@ class AsyncAlsoAskedClient:
         Args:
             page: The page to start from.
             count: Searches per page request, 1 to 100.
-            request_timeout: For each page request of this iterator, the seconds per attempt to
-                the response headers, over the client's ``request_timeout``.
+            request_timeout: For each page request of this iterator, httpx2's native
+                per-operation timeout in seconds, over the client's ``request_timeout``.
             max_retries: For each page request of this iterator, the retry limit, over the
                 client's ``max_retries``.
             max_retry_wait: For each page request of this iterator, the longest 429 wait in
@@ -494,8 +496,8 @@ class AsyncAlsoAskedClient:
 
         Args:
             search_id: The search ID, ASCII letters and digits.
-            request_timeout: For this call only, the seconds per attempt to the response
-                headers, over the client's ``request_timeout``.
+            request_timeout: For this call only, httpx2's native per-operation timeout in
+                seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
             max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
                 ``max_retry_wait``.
@@ -539,8 +541,8 @@ class AsyncAlsoAskedClient:
 
         Args:
             search_id: The search ID, ASCII letters and digits.
-            request_timeout: For this call only, the seconds per attempt to the response
-                headers, over the client's ``request_timeout``.
+            request_timeout: For this call only, httpx2's native per-operation timeout in
+                seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
             max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
                 ``max_retry_wait``.
@@ -564,7 +566,6 @@ class AsyncAlsoAskedClient:
                 request_timeout=request_timeout,
                 max_retries=max_retries,
                 max_retry_wait=max_retry_wait,
-                delete_search_id=valid,
             )
             return meta
 
@@ -725,8 +726,8 @@ class AsyncAlsoAskedClient:
             wait_timeout: The overall bound on the search, in seconds, including reading the
                 final body; 20 minutes by default. Past it the call raises
                 ``SearchWaitTimeoutError``.
-            request_timeout: For this call only, including its retries and polls, the seconds per
-                attempt to the response headers, over the client's ``request_timeout``.
+            request_timeout: For this call only, including its retries and polls, httpx2's native
+                per-operation timeout in seconds, over the client's ``request_timeout``.
             max_retries: For this call only, including its retries and polls, the retry limit,
                 over the client's ``max_retries``.
             max_retry_wait: For this call only, including its retries and polls, the longest 429
@@ -808,8 +809,8 @@ class AsyncAlsoAskedClient:
                 re-run; by default the SDK generates one. A resend must keep the same terms in
                 the same order. A key reused for a different search raises
                 ``IdempotencyKeyMismatchError``.
-            request_timeout: For this call only, the seconds per attempt to the response
-                headers, over the client's ``request_timeout``.
+            request_timeout: For this call only, httpx2's native per-operation timeout in
+                seconds, over the client's ``request_timeout``.
             max_retries: For this call only, the retry limit, over the client's ``max_retries``.
             max_retry_wait: For this call only, the longest 429 wait in seconds, over the client's
                 ``max_retry_wait``.
@@ -861,8 +862,8 @@ class AsyncAlsoAskedClient:
             wait_timeout: The overall bound, in seconds; 20 minutes by default. Past it the call
                 raises ``SearchWaitTimeoutError``. It doesn't cut the first poll, so 0 reads the
                 search once and returns it if it is complete.
-            request_timeout: For this call only, including its retries and polls, the seconds per
-                attempt to the response headers, over the client's ``request_timeout``.
+            request_timeout: For this call only, including its retries and polls, httpx2's native
+                per-operation timeout in seconds, over the client's ``request_timeout``.
             max_retries: For this call only, including its retries and polls, the retry limit,
                 over the client's ``max_retries``.
             max_retry_wait: For this call only, including its retries and polls, the longest 429

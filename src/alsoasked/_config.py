@@ -1,5 +1,6 @@
 """Client configuration and argument validation."""
 
+import ipaddress
 import math
 import platform
 import re
@@ -22,14 +23,9 @@ from alsoasked._version import __version__
 LIVE_BASE_URL: Final[str] = "https://alsoaskedapi.com/v1.1"
 SANDBOX_BASE_URL: Final[str] = "https://sandbox.alsoaskedapi.com/v1.1"
 USER_AGENT_PRODUCT: Final[str] = "also-asked-python"
-# Local request building and mock transports take some time; only a server that keeps sending
-# headers beyond the limit counts as late.
-LOCAL_OVERHEAD_GRACE: Final[float] = 0.05
 IDEMPOTENCY_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^[\x21\x23-\x2B\x2D-\x5B\x5D-\x7E]{1,255}$"
 )
-MAX_PORT: Final[int] = 65535
-MAX_OCTET: Final[int] = 255
 SEARCH_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9]+$")
 
 
@@ -97,79 +93,47 @@ def validate_api_key(api_key: str) -> None:
         raise ConfigurationError(msg)
 
 
-def _check_base_path(path: str, candidate: str) -> None:
-    if path in {"", "/"}:
-        msg = f"The base URL {candidate} has no path. Include the API version, for example https://alsoaskedapi.com/v1.1."
-        raise ConfigurationError(msg)
-    if "//" in path or path.endswith("/"):
-        msg = "The base URL's path must not contain empty segments."
-        raise ConfigurationError(msg)
-    for segment in path.split("/"):
-        if segment in {".", ".."} or urllib.parse.unquote(segment) in {".", ".."}:
-            msg = "The base URL's path must not contain a dot segment."
-            raise ConfigurationError(msg)
-    if path.rsplit("/", 1)[-1] == "v1":
-        msg = (
-            f"The base URL {candidate} points at API v1, which this SDK doesn't support. "
-            "Use /v1.1 instead, for example https://alsoaskedapi.com/v1.1."
-        )
-        raise ConfigurationError(msg)
-
-
-def _check_port(netloc: str, port: int | None) -> None:
-    if netloc.endswith(":"):
-        msg = "The base URL's port is empty. Write a port from 1 to 65535 or leave out the colon."
-        raise ConfigurationError(msg)
-    if port is not None and not 1 <= port <= MAX_PORT:
-        msg = "The base URL's port must be from 1 to 65535."
-        raise ConfigurationError(msg)
-
-
 def validate_base_url(base_url: str) -> str:
     if not _is_text(base_url):
         msg = "The base URL must be a string."
         raise ConfigurationError(msg)
-    if not base_url:
-        msg = "The base URL is empty. Include the API version, for example https://alsoaskedapi.com/v1.1."
-        raise ConfigurationError(msg)
-    if base_url.strip() != base_url:
-        msg = "The base URL has leading or trailing whitespace."
-        raise ConfigurationError(msg)
-    if _has_bad_key_characters(base_url) or not base_url.isascii():
-        msg = "The base URL contains whitespace, control or non-ASCII characters."
-        raise ConfigurationError(msg)
-    if "\\" in base_url:
-        msg = "The base URL must not contain a backslash."
-        raise ConfigurationError(msg)
-    candidate = base_url.removesuffix("/")
     try:
-        parsed = urllib.parse.urlsplit(candidate)
-        port = parsed.port
+        parsed = urllib.parse.urlsplit(base_url)
     except ValueError:
         msg = "The base URL isn't a valid URL."
         raise ConfigurationError(msg) from None
-    if "@" in parsed.netloc or "?" in candidate or "#" in candidate:
-        msg = "The base URL must not contain credentials, a query or a fragment."
-        raise ConfigurationError(msg)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         msg = "The base URL must be an https URL, except to a loopback host."
         raise ConfigurationError(msg)
-    _check_port(parsed.netloc, port)
-    _check_base_path(parsed.path, candidate)
+    if parsed.username is not None or parsed.password is not None:
+        msg = "The base URL must not contain userinfo."
+        raise ConfigurationError(msg)
+    if parsed.query or parsed.fragment:
+        msg = "The base URL must not contain a query or a fragment."
+        raise ConfigurationError(msg)
+    path = parsed.path.removesuffix("/")
+    if not path:
+        msg = f"The base URL {base_url} has no path. Include the API version, for example https://alsoaskedapi.com/v1.1."
+        raise ConfigurationError(msg)
+    if path.rsplit("/", 1)[-1] == "v1":
+        msg = (
+            f"The base URL {base_url} points at API v1, which this SDK doesn't support. "
+            "Use /v1.1 instead, for example https://alsoaskedapi.com/v1.1."
+        )
+        raise ConfigurationError(msg)
     if parsed.scheme == "http" and not _is_loopback(parsed.hostname):
         msg = "Plain http base URLs are allowed only to a loopback host."
         raise ConfigurationError(msg)
-    return candidate
-
-
-_LOOPBACK_IPV4 = re.compile(r"127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})")
+    return base_url[:-1] if parsed.path.endswith("/") else base_url
 
 
 def _is_loopback(host: str) -> bool:
-    if host in {"localhost", "::1"}:
+    if host.lower() == "localhost":
         return True
-    match = _LOOPBACK_IPV4.fullmatch(host)
-    return match is not None and all(int(part) <= MAX_OCTET for part in match.groups())
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _infer_environment(api_key: str) -> Environment | None:

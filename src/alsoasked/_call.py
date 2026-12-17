@@ -78,7 +78,6 @@ class CallOptions(TypedDict, total=False):
     async_decider: Callable[[float], bool] | None
     poll: bool
     conflict_deadline: Deadline | None
-    delete_search_id: str | None
     wait_deadline: Deadline | None
     first_attempt_unbounded_by_wait: bool
 
@@ -102,7 +101,6 @@ class Call:
     wait_deadline: Deadline | None = None
     first_attempt_unbounded_by_wait: bool = False
     deadline: Deadline | None = None
-    delete_search_id: str | None = None
     request_ids: list[str] = field(default_factory=list)
     ray_ids: list[str] = field(default_factory=list)
     attempt_number: int = 0

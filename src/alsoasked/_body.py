@@ -7,7 +7,6 @@ from typing import cast, final
 
 import httpx2
 
-from alsoasked._bounded import attempt_window
 from alsoasked._call import (
     Deadline,
 )
@@ -73,9 +72,7 @@ class BodyReader:
     ) -> Response:
         self.apply_body_timeout(raw, deadline=deadline, wait_deadline=wait_deadline)
         try:
-            # A sync client the SDK created also caps each read at the time the call has left.
-            with attempt_window(least_remaining(deadline, wait_deadline)):
-                body = self.read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
+            body = self.read_body_bytes(raw, deadline=deadline, wait_deadline=wait_deadline)
         except UnsupportedEncodingError as exc:
             return self.response_from_raw(raw, exc.body, unsupported_encoding=exc.encoding)
         except httpx2.TimeoutException as exc:

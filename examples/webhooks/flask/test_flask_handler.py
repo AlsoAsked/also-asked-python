@@ -84,7 +84,7 @@ def test_other_environment_v1_and_empty_bodies_are_not_queued(
     with caplog.at_level(logging.INFO, logger=flask_app.__name__):
         response = _post(client, V1_BODY)
     assert response.status_code == 204
-    assert f"Queue search {SEARCH_ID}" in caplog.messages
+    assert not any("Queue search" in message for message in caplog.messages)
 
 
 def test_tampered_stale_and_malformed_events_are_logged_and_not_queued(

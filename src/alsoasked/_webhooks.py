@@ -116,7 +116,8 @@ def verify_webhook(
         ConfigurationError: If the signing key isn't a string, is empty, or its first or last
             character is a space, a control character or outside printable ASCII.
         TypeError: If ``raw_body`` isn't ``bytes``, for example a parsed object.
-        WebhookMalformedBodyError: If the signature is valid but the body isn't a v1 or v1.1 event.
+        WebhookMalformedBodyError: If the signature is valid but the body isn't a v1.1 event, or
+            is an API v1 body.
         WebhookVerificationError: If a header is missing or malformed, the signature doesn't match
             or the timestamp is outside the tolerance.
     """  # noqa: DOC503 - the signing-key check is in a helper
@@ -172,7 +173,7 @@ def verify_webhook(
     try:
         return decode_webhook(raw_body)
     except DecodeError as exc:
-        msg = "The webhook body is authentic but empty, not a JSON object or can't be decoded."
+        msg = f"The webhook body is authentic but can't be decoded: {exc}"
         raise WebhookMalformedBodyError(msg) from exc
 
 

@@ -91,7 +91,7 @@ class WebhookFormat(enum.StrEnum):
     """The body format of a webhook event, as in ``WebhookEvent.format``.
 
     Attributes:
-        V1: A body from a search made through API v1, parsed best-effort.
+        V1: Kept for compatibility; API v1 bodies aren't decoded.
         V1_1: A body from a search made through API v1.1.
     """
 

@@ -3,8 +3,8 @@
 The configuration, the received response, the error built from it and the body reads live in
 ``_config``, ``_response``, ``_response_errors`` and ``_body``. This module and the clients that
 declare ``http_client`` are the only ones that send with ``httpx2``; ``_body`` reads from its
-responses and ``_bounded`` wraps its pools. Every request sets the absolute URL, headers, timeout
-and ``follow_redirects=False``; no httpx2 exception escapes the public API.
+responses. Every request sets the absolute URL, headers, native timeout and
+``follow_redirects=False``; no httpx2 exception escapes the public API.
 """
 
 import asyncio
@@ -18,11 +18,8 @@ from typing import Unpack, cast, final
 import httpx2
 
 from alsoasked._body import BodyFailureError, BodyReader, BodyTimeoutError
-from alsoasked._bounded import attempt_window, is_bounded
 from alsoasked._call import Call, CallOptions, Deadline, ResponseLike
-from alsoasked._codec import DecodeError
 from alsoasked._config import (
-    LOCAL_OVERHEAD_GRACE,
     ClientConfig,
     Clock,
     validate_idempotency_key,
@@ -40,10 +37,7 @@ from alsoasked._engine import (
     Sleep,
     Slept,
 )
-from alsoasked._errors import (
-    AlsoAskedError,
-    ConfigurationError,
-)
+from alsoasked._errors import ConfigurationError
 from alsoasked._messages import redact_text
 from alsoasked._models import ResponseMeta
 from alsoasked._response import Response, parse_retry_after
@@ -162,7 +156,6 @@ class Transport:
             wait_deadline=options.get("wait_deadline"),
             first_attempt_unbounded_by_wait=options.get("first_attempt_unbounded_by_wait", False),
             deadline=deadline,
-            delete_search_id=options.get("delete_search_id"),
         )
 
     def _engine_for(self, call: Call) -> Engine:
@@ -237,7 +230,6 @@ class Transport:
 
     def _send_sync(self, client: httpx2.Client, call: Call, effect: Send) -> Sent:
         sent_at = self.clock.now()
-        started = self.clock.monotonic()
         if client.is_closed:
             msg = "Cannot send a request: the HTTP client is closed."
             raise ConfigurationError(msg)
@@ -251,15 +243,7 @@ class Transport:
             timeout=self._attempt_timeout(effect.timeout),
         )
         try:
-            with attempt_window(effect.timeout):
-                raw = client.send(http_request, stream=True, follow_redirects=False)
-            # A client the caller injected only limits each socket read, so headers that trickle
-            # in can arrive late; the client the SDK created is bounded in total.
-            late = self.clock.monotonic() - started > effect.timeout + LOCAL_OVERHEAD_GRACE
-            if late and not is_bounded(client):
-                raw.close()
-                msg = "response headers arrived after the request timeout"
-                raise httpx2.ReadTimeout(msg)  # noqa: TRY301 - the boundary is here
+            raw = client.send(http_request, stream=True, follow_redirects=False)
         except httpx2.TimeoutException as exc:
             return Sent(None, timed_out=True, error=exc, sent_at=sent_at)
         except httpx2.HTTPError as exc:
@@ -277,17 +261,9 @@ class Transport:
         except BodyFailureError as exc:
             return Sent(exc.response, timed_out=False, error=exc.cause, sent_at=sent_at)
         response.arrived_at = self.clock.now()
-        if self._needs_delete_confirmation(call, response):
-            confirmed = self._confirm_deleted_sync(
-                client,
-                call.delete_search_id or "",
-                request_timeout=effect.timeout,
-                deadline=call.deadline,
-                max_retries=call.max_retries,
-                max_retry_wait=call.max_retry_wait,
-            )
+        if self._delete_counts_as_success(call, response):
             return Sent(
-                response, timed_out=False, error=None, sent_at=sent_at, confirmed_deleted=confirmed
+                response, timed_out=False, error=None, sent_at=sent_at, confirmed_deleted=True
             )
         return Sent(response, timed_out=False, error=None, sent_at=sent_at)
 
@@ -326,16 +302,7 @@ class Transport:
             timeout=self._attempt_timeout(effect.timeout),
         )
         try:
-            async with asyncio.timeout(effect.timeout):
-                raw = await client.send(http_request, stream=True, follow_redirects=False)
-        except TimeoutError as exc:
-            # The attempt's total time to the response headers passed; a per-read timeout inside
-            # httpx2 never fires while bytes keep arriving.
-            timeout = httpx2.ReadTimeout(
-                "the response headers took longer than the request timeout"
-            )
-            timeout.__cause__ = exc
-            return Sent(None, timed_out=True, error=timeout, sent_at=sent_at)
+            raw = await client.send(http_request, stream=True, follow_redirects=False)
         except httpx2.TimeoutException as exc:
             return Sent(None, timed_out=True, error=exc, sent_at=sent_at)
         except httpx2.HTTPError as exc:
@@ -352,26 +319,18 @@ class Transport:
         except BodyFailureError as exc:
             return Sent(exc.response, timed_out=False, error=exc.cause, sent_at=sent_at)
         response.arrived_at = self.clock.now()
-        if self._needs_delete_confirmation(call, response):
-            confirmed = await self._confirm_deleted_async(
-                client,
-                call.delete_search_id or "",
-                request_timeout=effect.timeout,
-                max_retries=call.max_retries,
-                max_retry_wait=call.max_retry_wait,
-            )
+        if self._delete_counts_as_success(call, response):
             return Sent(
-                response, timed_out=False, error=None, sent_at=sent_at, confirmed_deleted=confirmed
+                response, timed_out=False, error=None, sent_at=sent_at, confirmed_deleted=True
             )
         return Sent(response, timed_out=False, error=None, sent_at=sent_at)
 
-    def _needs_delete_confirmation(self, call: Call, response: Response) -> bool:
+    def _delete_counts_as_success(self, call: Call, response: Response) -> bool:
         return (
             call.method == "DELETE"
             and response.status == HTTPStatus.NOT_FOUND
             and call.attempt_number > 1
             and call.last_failure_retryable
-            and call.delete_search_id is not None
             and self.errors.typed_body(response)[0] == "not_found"
         )
 
@@ -381,57 +340,3 @@ class Transport:
             return
         if seconds > 0:
             await asyncio.sleep(seconds)
-
-    def _confirm_deleted_sync(
-        self,
-        client: httpx2.Client,
-        search_id: str,
-        *,
-        request_timeout: float,
-        deadline: Deadline | None,
-        max_retries: int,
-        max_retry_wait: float,
-    ) -> bool:
-        try:
-            response, _ = self.request_sync(
-                client,
-                "GET",
-                f"/search/{search_id}",
-                request_timeout=request_timeout,
-                deadline=deadline,
-                max_retries=max_retries,
-                max_retry_wait=max_retry_wait,
-            )
-            wire = self.errors.body_json(response)
-            if not isinstance(wire, dict):
-                return False
-            typed = cast("dict[str, object]", wire)
-            return typed.get("deleted") is True
-        except (DecodeError, AlsoAskedError):
-            return False
-
-    async def _confirm_deleted_async(
-        self,
-        client: httpx2.AsyncClient,
-        search_id: str,
-        *,
-        request_timeout: float,
-        max_retries: int,
-        max_retry_wait: float,
-    ) -> bool:
-        try:
-            response, _ = await self.request_async(
-                client,
-                "GET",
-                f"/search/{search_id}",
-                request_timeout=request_timeout,
-                max_retries=max_retries,
-                max_retry_wait=max_retry_wait,
-            )
-            wire = self.errors.body_json(response)
-            if not isinstance(wire, dict):
-                return False
-            typed = cast("dict[str, object]", wire)
-            return typed.get("deleted") is True
-        except (DecodeError, AlsoAskedError):
-            return False

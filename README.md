@@ -265,7 +265,7 @@ with AlsoAskedClient.from_env(environment=Environment.SANDBOX, max_retries=0) as
 | Option | Default | What it does |
 |---|---|---|
 | `environment` | from the key | Insist on `Environment.SANDBOX` or `Environment.LIVE`; a key for the other one raises. Use it in tests. |
-| `request_timeout` | 30, or 130 for `perform_search()` | How long to wait for each response. |
+| `request_timeout` | 30, or 130 for `perform_search()` | httpx2's native timeout per socket operation (connect, read, write, pool), not a total to the response headers. |
 | `max_retries` | 2 | Automatic retries. 0 turns them off. |
 | `max_retry_wait` | 60 | The longest rate-limit wait the SDK sleeps through before it raises instead. |
 | `http_client` | created by the SDK | Your own `httpx2.Client` (`httpx2.AsyncClient` for the async client). The SDK turns redirects off on every request, so a redirect can't send your API key to another host. |
@@ -276,7 +276,10 @@ with AlsoAskedClient.from_env(environment=Environment.SANDBOX, max_retries=0) as
 Every method that calls the API also takes `request_timeout=`, `max_retries=` and `max_retry_wait=` overrides for that
 call, including its retries and polls. It also takes `deadline=`, a number of seconds that bounds the whole call,
 retries included; the async client has none, so use `asyncio.timeout()` there. `perform_search()` and
-`wait_for_search()` take `wait_timeout=`, 20 minutes by default.
+`wait_for_search()` take `wait_timeout=`, 20 minutes by default. Timeouts are httpx2's native per-operation timeouts,
+not totals: a trickling server can extend a call while each read stays inside the timeout, and reading a response
+body uses the read timeout with a 30-second inactivity limit. `deadline` and `wait_timeout` lower each attempt's
+timeout as they approach.
 
 ### Network
 
