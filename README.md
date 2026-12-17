@@ -166,8 +166,9 @@ def alsoasked_webhook(request: HttpRequest) -> HttpResponse:
   queued job.
 - Deduplicate on `event.event_id`, and let the job check `is_complete` on the search it fetches.
 - One signing key signs live and sandbox events, so the handler ignores the events of the other environment.
-- An event carries the whole search, so a large search is a large request. Raise Django's
-  `DATA_UPLOAD_MAX_MEMORY_SIZE`, or pass `notify_webhooks=False` and collect large searches with `get_search()`.
+- An event carries the whole search, so a large search is a large request: about 250 MB for 1,000 terms at depth 3.
+  Raise Django's `DATA_UPLOAD_MAX_MEMORY_SIZE`, or pass `notify_webhooks=False` and collect large searches with
+  `get_search()`.
 - Keep `@csrf_exempt` on the Django view, or CSRF protection rejects the POST with a 403.
 
 Complete handlers for [Django](https://github.com/AlsoAsked/also-asked-python/tree/main/examples/webhooks/django),

@@ -375,6 +375,9 @@ def _common_observation(
         observation["requests"] = inprocess.requests
     seam = getattr(client._transport, "key_factory", None)
     observation["keysAsked"] = seam.asked if isinstance(seam, KeySeam) else 0
+    if "loggerCalled" in expected:
+        logger = getattr(client, "_conformance_logger", None)
+        observation["loggerCalled"] = bool(getattr(logger, "called", False))
     if session_id is not None:
         assert server is not None
         verdict = server.verdict(session_id)

@@ -50,4 +50,5 @@ direct dependencies.
   the bytes differ.
 - A blocking connect, write or header read in an injected sync `http_client` is still bounded by httpx2's own
   per-operation timeout. The SDK enforces the attempt's `request_timeout`, `deadline` and `wait_timeout` over the
-  body read and between reads for both clients.
+  body read and between reads for both clients. The sync client can still overrun while response headers or body
+  bytes trickle in; the async client bounds the whole call with `asyncio.timeout()`.
