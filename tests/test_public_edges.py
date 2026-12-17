@@ -169,6 +169,52 @@ def test_a_closed_sync_http_client_is_a_configuration_error() -> None:
         _ = client.get_account()
 
 
+def test_a_sync_attempt_past_its_total_timeout_is_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 0.0
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal now
+        now = 2.0
+        return httpx2.Response(200, json={"id": "acct"})
+
+    client = AlsoAskedClient(
+        KEY,
+        base_url=BASE,
+        request_timeout=1,
+        max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+    )
+    monkeypatch.setattr(client._transport.clock, "monotonic", lambda: now)
+    with pytest.raises(APITimeoutError):
+        _ = client.get_account()
+
+
+@pytest.mark.anyio
+async def test_an_async_attempt_past_its_total_timeout_is_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 0.0
+
+    async def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal now
+        now = 2.0
+        return httpx2.Response(200, json={"id": "acct"})
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    client = AsyncAlsoAskedClient(
+        KEY,
+        base_url=BASE,
+        request_timeout=1,
+        max_retries=0,
+        http_client=http,
+    )
+    monkeypatch.setattr(client._transport.clock, "monotonic", lambda: now)
+    with pytest.raises(APITimeoutError):
+        _ = await client.get_account()
+
+
 def test_an_injected_transport_exception_is_a_connection_error() -> None:
     def fail(_request: httpx2.Request) -> httpx2.Response:
         raise RuntimeError("boom")
