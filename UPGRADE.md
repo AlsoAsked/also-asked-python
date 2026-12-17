@@ -14,8 +14,8 @@ Version 2.0 follows API v1.1 and the v1.1 webhook format. See [CHANGELOG.md](CHA
 - `request_timeout` is now a total limit for each attempt, including the response body, and defaults to 130 seconds for
   every operation. It was 30 seconds for requests other than a synchronous one-term `perform_search`.
 - After response headers arrive, reading a body must still receive bytes within the 30-second inactivity limit.
-- If you relied on the old 30-second default, pass `request_timeout=30` to keep it. If you download large searches,
-  raise `request_timeout` or pass `deadline=` where you need a longer bound.
+- If you relied on the old 30-second default, pass `request_timeout=30` for a 30-second total attempt limit. If you
+  download large searches, raise `request_timeout` or pass `deadline=` where you need a longer bound.
 - `request_timeout=0` is now refused with `ConfigurationError`; pass a positive timeout instead.
 - Both clients accept `deadline=` on every API method. The sync client already did; the async client now matches it.
 - The sync client can exceed a total timeout (`request_timeout`, `deadline` or `wait_timeout`) while response headers

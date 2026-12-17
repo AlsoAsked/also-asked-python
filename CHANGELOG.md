@@ -6,6 +6,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-17
+
 ### Added
 
 - The async client accepts a `deadline=` bound on every API method, as the sync client already did.
@@ -19,7 +21,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 ### Changed
 
 - **Breaking:** `request_timeout` is now a total per-attempt limit, including the response body, and defaults to 130
-  seconds for every operation. Once response headers arrive, a body read also has a 30-second inactivity limit.
+  seconds for every operation. Once response headers arrive, a body read also has a 30-second inactivity limit. The
+  synchronous client can still overrun while headers or body bytes trickle in; the async client does not.
 - **Breaking:** `verify_webhook` rejects API v1 webhook bodies with `WebhookMalformedBodyError`, and
   `WebhookFormat.V1` is removed.
 - **Breaking:** `Search.is_deleted` and `SearchSummary.is_deleted` are removed; use `deleted`.

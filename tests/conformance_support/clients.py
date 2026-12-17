@@ -97,8 +97,11 @@ class MarkerTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
 class ThrowingLogger(logging.Logger):
     """A native logger whose debug call raises, to prove the SDK drops logger errors."""
 
+    called = False
+
     @override
     def debug(self, msg: object, *args: object, **kwargs: object) -> None:
+        self.called = True
         raise RuntimeError("scripted logger failure")
 
 
@@ -224,8 +227,10 @@ def build_client(
     if base_url is not None:
         kwargs["base_url"] = base_url
     seam = client_spec.get("seams", {})
+    logger: ThrowingLogger | None = None
     if seam.get("logger") == "throwing":
-        kwargs["logger"] = ThrowingLogger("alsoasked.conformance.throwing")
+        logger = ThrowingLogger("alsoasked.conformance.throwing")
+        kwargs["logger"] = logger
     if transport is None:
         transport = InProcessTransport(
             scenario, clock, base_path=base_path(base_url or "http://127.0.0.1/v1.1")
@@ -268,6 +273,7 @@ def build_client(
         )
     client._transport.clock = cast("Any", clock)
     client._transport.random = sequence(scenario.get("random", [0]))
+    object.__setattr__(client, "_conformance_logger", logger)
     if isinstance(transport, InProcessTransport):
         original_build_request = http.build_request
 
