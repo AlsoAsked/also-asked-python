@@ -42,4 +42,4 @@ def test_the_manifest_lists_every_vector_file() -> None:
 
 def test_the_central_checker_agrees_with_the_checker_vectors() -> None:
     _require_conformance()
-    assert checker.module().checker_vectors.check() == []
+    assert checker.checker_vectors() == []
