@@ -335,10 +335,12 @@ jobs:
           name: dist
           path: dist/
       # END template: download-dist
+      # BEGIN template: finish-sums
       - name: Write the build job's SHA256SUMS
         env:
           SUMS: ${{ needs.build.outputs.sums }}
         run: printf '%s\n' "$SUMS" > SHA256SUMS
+      # END template: finish-sums
       - name: Check the registry serves the same bytes
         env:
           TAG: ${{ github.ref_name }}
