@@ -6,6 +6,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project fo
 
 ## [Unreleased]
 
+### Fixed
+
+- The Django webhook example allows 1 GiB request bodies, since a large search's webhook is about 250 MB.
+
 ## [2.0.0] - 2026-12-17
 
 ### Added
